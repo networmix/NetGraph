@@ -1,4 +1,4 @@
-# A four-node full mesh, the smallest bundled scenario. Links N1-N3 and N2-N4 have
+# Four-node full mesh for the half-up fixture. Links N1-N3 and N2-N4 have
 # capacity 1, the others 2. The workflow finds the maximum supported demand of a
 # pairwise traffic matrix, places the matrix at that multiplier under 1000 draws of one
 # link failure, and computes a pairwise capacity matrix under the same failures, with

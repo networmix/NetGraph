@@ -2,8 +2,9 @@
 
 - Setup: `bash .superset/workspace.sh setup`. Each worktree gets its own venv;
   setup does not replace the Git hooks shared by worktrees.
-- Superset **Run**: `bash .superset/workspace.sh check` runs lint, types, schemas,
-  all tests, checks the generated API reference and builds documentation.
+- Superset **Run**: `bash .superset/workspace.sh check` checks formatting, lint,
+  types and a CLI answers round trip. It runs all tests, checks the generated
+  API reference and builds the documentation in strict mode.
 - After changing docstrings, run `make docs` and review the generated diff.
 - For changes involving Core, run
   `bash dev/check_core_integration.sh /absolute/path/to/NetGraph-Core-worktree`.

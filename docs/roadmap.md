@@ -48,12 +48,12 @@ available until its row says so.
 | NG-8 | Bind typed forwarding and mesh declarations, routes, supports, weights, controller groups and domain defaults by indexed identities. Share each mesh head–tail LSP set under its members’ common hard restrictions and retain separate demand claims. | NG-7 | [Placement](reference/api.md#placement-and-installed-forwarding) | implemented | [Forwarding tests](../tests/frontend/test_domain_forwarding.py), [mesh placement](../tests/analysis/test_mesh_placement.py) |
 | NG-9 | Resolve model endpoints consistently in placement and maximum-flow questions. Enforce routing-domain transit on each flow's own endpoints. | NG-8 | [Python API](reference/api.md#capacity), [Routing-domain transit](reference/api.md#routing-domain-transit) | implemented | [Indexed query tests](../tests/analysis/test_indexed_queries.py), [Transit tests](../tests/analysis/test_transit.py) |
 | NG-10 | Evaluate cases with reduced link capacities on separate graphs at the prepared resolution. Compute saturation at each row’s snapshot under the delivery case. | NG-9 | [Python API](reference/api.md#failure-cases) | implemented | [Capacity arrays and installed forwarding](../tests/analysis/test_typed_capacity.py) |
-| NG-12a | Replace the scenario reader, workflow and independent indexed Python questions with model questions over the engine. Keep graph descriptions in model inspection. | NG-10, NetLab-Model:M-5, NetLab-Model:M-6, NetLab-Model:M-7 | [Python API](reference/api.md), [Answers File](reference/answers.md) | implemented | [Model questions](../tests/frontend/test_model_api_boundary.py), [CLI](../tests/cli/test_cli.py) |
+| NG-12a | Run NetLab-Model questions through the engine and show graph descriptions in model inspection. | NG-10, NetLab-Model:M-5, NetLab-Model:M-6, NetLab-Model:M-7 | [Python API](reference/api.md), [Answers File](reference/answers.md) | implemented | [Model questions](../tests/frontend/test_model_api_boundary.py), [CLI](../tests/cli/test_cli.py) |
 | NG-11 | Report engine input errors with a common exception family and an input path. Identify the corresponding model field in the front end. | NG-12a | [Python API](reference/api.md#netlab-model-questions) | implemented | [Engine refusal tests](../tests/analysis/test_exact_number_inputs.py), [Frontend refusal tests](../tests/frontend/test_signed_frontend.py) |
 | NG-13 | Document and test the model question API, its result types and CLI examples. | NG-11 | [Python API](reference/api.md), [Model questions](reference/questions.md), [Command Line](reference/cli.md) | implemented | [Executable documentation examples](../tests/integration/test_documented_clients.py), [Answers publication](../tests/cli/test_answers.py) |
 | NG-14 | Replay bound forwarding tables in NetGraph, using whole-unit admission on the capture where needed and sharing floored directed capacity on the capture and each target case. | NG-2 | [Recorded forwarding](reference/api.md#placement-and-installed-forwarding) | implemented | [Replay tests](../tests/frontend/test_replay_capacity.py) |
 | NG-15 | Read recorded tables through NetLab-Model's public replay plan. | NG-14, NetLab-Model:M-8 | [Recorded forwarding](reference/api.md#placement-and-installed-forwarding) | implemented | [Replay tests](../tests/frontend/test_replay_capacity.py), [table cases](../tests/frontend/fixtures/cases-tables.yaml) |
-| NG-16 | Read exclusions from NetLab-Model 0.3. Apply per-demand node, link and direction exclusions in placement and maximum scale. Reject conflicting routes and preserve installation restrictions and loss causes in replay. Apply maximum-flow exclusions to every case and the healthy reference. | NetLab-Model:M-15 | [Engine contract](reference/api.md#per-demand-exclusions), [Model questions](reference/questions.md#keep-traffic-off-selected-elements) | implemented | [Engine tests](../tests/analysis/test_demand_exclusions.py), [Frontend tests](../tests/frontend/test_exclusions.py) |
+| NG-16 | Apply per-demand node, link and direction exclusions in placement and maximum scale. Reject conflicting routes and preserve installation restrictions and loss causes in replay. Apply maximum-flow exclusions to every case and the healthy reference. | NetLab-Model:M-15 | [Engine contract](reference/api.md#per-demand-exclusions), [Model questions](reference/questions.md#keep-traffic-off-selected-elements) | implemented | [Engine tests](../tests/analysis/test_demand_exclusions.py), [Frontend tests](../tests/frontend/test_exclusions.py) |
 | NG-17 | Publish exact delivered path delays and delay-bound counts on placement questions. | NetLab-Model:M-16 | [Python API](reference/api.md#netlab-model-questions) | implemented | [Typed delay readings](../tests/analysis/test_delay_distribution.py), [model answers and refusals](../tests/frontend/test_delay_publication.py). |
 | NG-18 | Retain each placement leaf's least healthy path cost on request for stretch measurements. | NG-2, NG-16 | [Python API](reference/api.md#healthy-reference-path-cost) | implemented | [Reference path cost](../tests/frontend/test_model_api_boundary.py) |
 
@@ -107,9 +107,8 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
 - **Offline NetGraph setup**: let `.superset/workspace.sh setup` prepare constrained dependency wheels so a worktree
   prepared once online can run its checks offline, including its required Core package; pursue this when preparing
   workers without network rather than relying on an incidental pip cache.
-- **Documented-client gate guidance**. When updating maintainer instructions, name
-  `tests/integration/test_documented_clients.py` so changes to public records and documentation
-  include running the Python and YAML examples.
+- **Documented-client gate guidance**. Point maintainers changing public records to the
+  [executable examples](../tests/integration/test_documented_clients.py) when documenting the review process.
 - **Publishing trigger instructions**. Document the published GitHub release trigger and the manual
   Test PyPI route in the release instructions. A tag alone does not publish the package.
 - **In-domain group failure states**: support converged forwarding for `group` scope at a programmed router
@@ -120,13 +119,13 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
 - **Runtime errors identify their question**: attach the question's name to exceptions raised while it runs, preserving
   the original exception type and cause; construction errors already carry locations, and this becomes worthwhile when
   several questions of the same type cannot otherwise be distinguished.
-- **Schema presence with impossible values**: make the answers-schema presence checker refuse unsupported
-  impossible-valued properties or account for their feasibility before deciding a field can be absent; the current
-  schema does not need this form, so implement the smallest separating check when such a definition is introduced.
-- **Small-scenario execution overhead**. Measure fixed topology compilation, construction and export
+- **Field presence in answers**. If a schema-based check is needed, test whether a property can have
+  a valid value before using it to decide which fields can be absent. NetLab-Model validates the
+  [answers document](reference/schemas.md).
+- **Small-model execution overhead**. Measure fixed topology compilation, construction and export
   costs for small combined demands before choosing a phase to optimize.
 - **Optional WCMP weight recipes**: offer clearly named configured or advertised link-bandwidth and
-  disjoint-chain-bottleneck recipes alongside controller-derived weights if a scenario needs them, without treating
+  disjoint-chain-bottleneck recipes alongside controller-derived weights if a model needs them, without treating
   independent next-hop maximum flows as jointly deliverable capacity; the existing controller and explicit-weight inputs
   cover current uses, so no additional recipe is scheduled.
 - **Explain flattened whole-unit groups**: document that flattening nested forwarding-group shares is an approximation
@@ -136,8 +135,10 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
 - **Default failure states**. Decide whether placement should return both recomputed and previously
   installed forwarding by default. Reporting both increases computation and the number of result rows.
 - **Python work under the interpreter lock**. Measure time waiting for the lock during failure analysis
-  on the 96-pod DC-BB input (in the `v0.27.0` tag under `docs/design/`) with eight workers. Compare with
+  on a 96-pod DC-BB model with eight workers. Compare with
   free-threaded CPython 3.14t. CPU time outside Core calls alone cannot establish that the lock limits
   throughput.
-- **Adapter for NetGraph-Core's baseline route-program reuse**. If Core offers reuse, adapt placement for ordered lossless equal splits on shortest paths. The 96-pod DC-BB gain was 18% at one worker with per-step reuse and 4.6% at eight with per-run reuse. Decide how to enable it, schedule the baseline and limit retained memory across runs.
+- **Reuse of baseline routes**. Evaluate NetGraph-Core's route reuse for controlled equal splits on shortest
+  paths. Check how priority turns affect reuse, how to schedule the baseline and how much memory to retain.
+  Compare single-worker and parallel placement before enabling it.
 - **Precision bounds beyond equal splits**. Find an inexpensive bound for supplied programs with repeated split contexts and for weighted, controller-built or interacting lossy programs, without per-case propagation. Graph counts alone cannot bound repeated contexts (`supplied_dags` in `docs/design/static-q/`).

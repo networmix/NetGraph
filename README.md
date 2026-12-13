@@ -6,9 +6,9 @@ failures in a NetLab-Model file, then run questions from the command line or Pyt
 
 ## Install
 
-Use Python 3.11 or later. To run the example below, install this version
-with `python -m pip install .` from the repository root. NetGraph releases
-through 0.27.0 use the older scenario format and cannot run this model.
+Use Python 3.11 or later. In a virtual environment, run
+`python -m pip install ngraph`. To install from a checkout, run
+`python -m pip install .` from the repository root.
 
 ## How much can two links carry?
 
@@ -36,10 +36,10 @@ Both links can carry traffic at once. The single pair in
 `quickstart.answers.json` has `delivered_units` equal to **12**.
 Each unit is 1 Gb/s here, so the maximum flow is 2 + 10 = **12 Gb/s**.
 
-The [tutorial](docs/getting-started/tutorial.md) shows why equal splitting
+The [tutorial](https://github.com/networmix/NetGraph/blob/v0.28.0/docs/getting-started/tutorial.md) shows why equal splitting
 delivers only 4 Gb/s on these links. You can also
-[ask questions in Python](docs/reference/questions.md),
-[run selected questions](docs/reference/cli.md) or
-[read the answers file](docs/reference/answers.md).
+[ask questions in Python](https://github.com/networmix/NetGraph/blob/v0.28.0/docs/reference/questions.md),
+[run selected questions](https://github.com/networmix/NetGraph/blob/v0.28.0/docs/reference/cli.md) or
+[read the answers file](https://github.com/networmix/NetGraph/blob/v0.28.0/docs/reference/answers.md).
 
-See [development](dev/dev.md) for setup and checks.
+See [development](https://github.com/networmix/NetGraph/blob/v0.28.0/dev/dev.md) for setup and checks.

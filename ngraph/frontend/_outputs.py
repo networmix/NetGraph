@@ -343,7 +343,7 @@ class _Edges:
 
 
 def _capacity_readings(edges: _Edges, cases, flags, pair_count, failures):
-    """Expose the current study readings over the unchanged native capacity API."""
+    """Map native capacity results to readings by case and endpoint pair."""
     from netlab_model import (
         CaseOutputs,
         DenseOutput,

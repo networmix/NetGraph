@@ -100,7 +100,7 @@ def test_pool_attachments_at_q_2_minus_13_are_finite_and_inside_the_range():
     # At q = 2^-13 a capacity of 100 is 819,200 units. Each source's private ingress
     # attachment is its outgoing capacity plus one unit,
     # cost 1. Graph sum: four directed link edges and two attachments of 819,201 =
-    # 4,915,202 < 2^62. The old cost-0 sentinel of 10^15 would be 8.192e18 > 2^62.
+    # 4,915,202 < 2^62.
     physical = Network(("s1", "s2", "t"), (0, 1), (2, 2), (100, 100), (1, 1))
     demand = Demand(
         "d",

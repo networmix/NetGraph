@@ -69,8 +69,9 @@ A capacity reduction applies before [rounding](../concepts.md).
 To read `saturated_boundary_edges`, start at the row's sources and follow
 directions with spare capacity. The boundary consists of eligible,
 positive-capacity directions leaving the reachable set. It uses the row's
-snapshot in the delivery case. A [minimum cut](https://github.com/networmix/NetGraph-Core/blob/v0.13.0/docs/semantics.md#6-the-ledger)
-also depends on the destinations.
+snapshot in the delivery case. A [minimum cut](https://github.com/networmix/NetGraph-Core/blob/v0.14.0/docs/semantics.md#the-result)
+instead uses the residual network of a maximum flow, including the option
+to undo flow. Its boundary can include directions with zero capacity.
 
 ### Routing-domain transit
 
@@ -106,9 +107,9 @@ Demands at the same priority must use the same admission mode.
   grant and `a` the offer. Ties follow demand address and branch order.
   Two offers of 10 on a link of capacity 9 get 5 and 4. The controller
   releases unused capacity between rounds and retries short requests.
-  See [Placing one controlled priority](https://github.com/networmix/NetGraph-Core/blob/v0.13.0/docs/semantics.md#placing-one-controlled-priority).
+  See [Placing one controlled priority](https://github.com/networmix/NetGraph-Core/blob/v0.14.0/docs/semantics.md#placing-one-controlled-priority).
 - With **`admission: none`**, forwarding sends the full offers. A congested
-  direction shares its capacity by [highest averages](https://github.com/networmix/NetGraph-Core/blob/v0.13.0/docs/semantics.md#losses-on-shared-edges).
+  direction shares its capacity by [highest averages](https://github.com/networmix/NetGraph-Core/blob/v0.14.0/docs/semantics.md#losses-on-shared-edges).
   The next unit goes to the demand with the largest
   `arriving_units / (granted_units + 1)`. If sharing cycles or reaches the iteration
   limit, the case has a forwarding failure and no loss measurement.
@@ -116,7 +117,8 @@ Demands at the same priority must use the same admission mode.
 ### Replay
 
 `forwarding: {from: question}` uses an earlier installation under new
-failures or drains. A route cut after installation causes path loss.
+failures or drains. Traffic that cannot reach its destination after a route is cut counts
+as path loss.
 Traffic turned away at admission for lack of capacity counts as capacity
 loss. Device settings can enable local repair or LSP switchover. If the
 outcome depends on a missing setting, NetGraph refuses the question.
@@ -173,14 +175,16 @@ check the bound alone.
 `max_scale` tests positive multiples of the question's `resolution`, a
 step in scale factors separate from the network's bandwidth unit.
 An optional `up_to` must be a whole multiple of the step. The search
-finds the largest fitting factor for each case. A smaller factor can fail
+finds the largest fitting grid point within the limit and the engine's
+offer range for each bounded case. A smaller factor can fail
 even when a larger one fits. The [search record](answers.md#check-a-scale-result)
 shows which factors were tested and why the search stopped.
 
 `answer.scalar` is the least finite maximum over the cases that count.
 These include case zero in each study and cases with positive probability
 or a positive draw count. A case where every multiple fits imposes no
-limit. If no positive factor fits in a counted case, the answer is `None`.
+limit. If no positive factor fits in a counted case,
+`answer.scalar` is `None`.
 
 If every counted case is unbounded, `attach` raises `netlab_model.Refused`
 and asks for `up_to`.

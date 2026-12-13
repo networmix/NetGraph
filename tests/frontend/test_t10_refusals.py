@@ -95,7 +95,7 @@ def test_cli_declared_invalid_route_has_no_traceback(tmp_path):
     import yaml
 
     doc = _pinned_route("AC")
-    # Use placement so the unchanged answers format can publish valid questions.
+    # Check that a placement refusal leaves the existing answers file intact.
     doc["questions"]["most"]["type"] = "placement"
     doc["questions"]["most"].pop("resolution")
     model = tmp_path / "input.yaml"

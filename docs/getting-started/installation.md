@@ -15,5 +15,4 @@ In the same environment, check that the command accepts model questions.
 ngraph run --help
 ```
 
-Look for `--question NAME`. If you have the older scenario-based CLI, install
-from the repository root before running the [tutorial](tutorial.md).
+Look for `--question NAME` to select a question in the [tutorial](tutorial.md).

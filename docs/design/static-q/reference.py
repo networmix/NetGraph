@@ -1,7 +1,7 @@
 """Independent reference for the examples of README.md.
 
-Written from the design's rule text and from the documented routing rules; standard library only. It never imports
-NetGraph or NetGraph-Core. Every amount is an exact Fraction; binary64 inputs are read exactly.
+The reference uses half-up rounding and only the standard library.
+It represents binary64 inputs as exact fractions.
 
 - `rule`: the choice of q from counts (README.md).
 - `Net`, `Program`: a network of physical links (two directions each), shortest-path DAGs toward a destination set,

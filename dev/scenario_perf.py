@@ -1,8 +1,7 @@
-"""Qualified scenario comparisons with immutable inputs and replayed failures.
+"""Compare commands on fixed inputs and replayed failures.
 
-The manifest supplies independent old/new command lines and frozen artifacts.
-Each command writes the measurement protocol documented in dev/dev.md.
-Run through the machine's heavy slot only during an owner-granted window.
+The manifest supplies the commands and artifact hashes. Each command
+writes one report with the measurements and digests checked by validate_report.
 """
 
 from __future__ import annotations

@@ -151,11 +151,6 @@ def _record(cls: type[_RecordT]) -> type[_RecordT]:
     return result
 
 
-# A record field's declaration is also its output schema: its field metadata adds
-# JSON Schema keywords to the schema of its type, and states when the field is null
-# (``null_when``); the results generator reads both. The type stays plain for users.
-
-
 @_record
 class Endpoints(_ResultRecord):
     """The source and destination node names of a row.
@@ -414,7 +409,8 @@ class SplitCountConstraint(_ResultRecord):
     group: InputPath | None = field(metadata={"null_when": "the floor sets the count"})
     """The roster or query that sets the count. The floor wins ties."""
     demands: int
-    """Lossless shared equal-split leaves in the winning group, or zero for the floor."""
+    """Number of controlled equal-split leaves in the winning group, or all
+    replay leaves for a recorded table. Zero when the floor sets the count."""
     tunnels: int
     """Heads times declared tunnels per head in the winning group, or zero for the floor."""
     count: Fraction
@@ -444,7 +440,7 @@ class UnitsReport(_ResultRecord):
     display_convention: ClassVar[Literal["units_authoritative_binary64_display"]] = (
         "units_authoritative_binary64_display"
     )
-    """Whole-unit bandwidth results are authoritative. Physical displays derived from these units use binary64."""
+    """Whole-unit counts are authoritative when displaying rounded binary64 rates."""
     scope: PreparationScope
     """What the preparation covered."""
     limited_by: Literal[
@@ -454,7 +450,9 @@ class UnitsReport(_ResultRecord):
     achieved_precision: Fraction | None = field(
         metadata={"null_when": "there is no positive input or capacity"}
     )
-    """The maximum of q/v for offers, q/(2*v) for other inputs, and q*count/c_min over present denominators; an input/count budget, not a general answer guarantee."""
+    """The larger of q/v_min and q*count/c_min, using the smallest positive
+    input and capacity. Omit absent terms and return None if both are
+    absent. This budget does not guarantee delivery accuracy."""
     input_bound: InputConstraint | None = field(
         metadata={"null_when": "there is no positive prepared bandwidth input"}
     )
@@ -497,9 +495,9 @@ class OutputSelection(_ResultRecord):
     native: ngc.OutputOptions
     """The user's native output flags; internal report requests are not echoed."""
     cost_distribution: bool
-    """Whether cost reports are exported."""
+    """Whether the capacity calculation requests cost reports."""
     details: bool = False
-    """Whether native per-source, per-tunnel, plan and call fields are exported."""
+    """Whether the capacity calculation requests native details."""
 
 
 @_record
@@ -642,7 +640,7 @@ class _PreparedResult(_ResultRecord):
 
 @_record
 class _CapacityCapture(_PreparedResult):
-    """The answer of ``capacity``: the question asked and one result per failure case."""
+    """The capacity query and one result per failure case."""
 
     kind: ClassVar[Literal["capacity"]] = "capacity"
     prepared: Prepared
