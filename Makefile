@@ -39,14 +39,14 @@ help:
 	@echo "  make clean-venv    - Remove virtual environment"
 	@echo ""
 	@echo "Code Quality & Testing:"
-	@echo "  make check         - Run pre-commit (auto-fix) + schema + tests, then lint"
+	@echo "  make check         - Run pre-commit (auto-fix) + answers round trip + tests, then lint"
 	@echo "  make check-ci      - Run non-mutating checks and tests (CI entrypoint)"
 	@echo "  make lint          - Run only linting (non-mutating: ruff + pyright)"
 	@echo "  make format        - Auto-format code with ruff"
 	@echo "  make test          - Run tests with coverage (includes slow tests)"
 	@echo "  make qt            - Run quick tests only (excludes slow tests)"
 	@echo "  make perf          - Scenario comparison driver (PERF_ARGS='--help')"
-	@echo "  make validate      - Validate YAML schemas"
+	@echo "  make validate      - Check a CLI answer with the module reader"
 	@echo ""
 	@echo "Documentation:"
 	@echo "  make docs          - Generate API documentation"
@@ -83,8 +83,6 @@ dev:
 		fi; \
 		$(VENV_BIN)/python -m pip install -U pip setuptools; \
 	fi
-	@echo "🔗 Checking out the skills submodule..."
-	@if [ -e .git ]; then git submodule update --init; fi
 	@echo "📦 Installing dev dependencies..."
 	@$(VENV_BIN)/python -m pip install -e .'[dev]'
 	@echo "🔗 Installing pre-commit hooks..."
@@ -120,7 +118,7 @@ check:
 	@$(MAKE) lint
 
 check-ci:
-	@echo "🔍 Running CI checks (non-mutating lint + schema validation + tests + docs)..."
+	@echo "🔍 Running CI checks (non-mutating lint + answers round trip + tests + docs)..."
 	@$(MAKE) lint
 	@$(MAKE) validate
 	@$(MAKE) test
@@ -159,9 +157,7 @@ perf-tool-test:
 	@$(PYTEST) -o addopts= tests/dev/test_scenario_perf.py
 
 validate:
-	@echo "📋 Validating YAML schemas..."
-	@$(PYTHON) -c "import json, yaml, jsonschema, pathlib; from importlib import resources as res; f=res.files('ngraph.schemas').joinpath('scenario.json').open('r', encoding='utf-8'); schema=json.load(f); f.close(); scenario_files=sorted(set(pathlib.Path('scenarios').rglob('*.yaml')) | set(pathlib.Path('scenarios').rglob('*.yml'))); integration_files=sorted(set(pathlib.Path('tests/integration').glob('*.yaml')) | set(pathlib.Path('tests/integration').glob('*.yml'))); all_files=scenario_files+integration_files; [jsonschema.validate(yaml.safe_load(open(fp)), schema) for fp in all_files]; print(f'✅ Validated {len(all_files)} YAML files against schema ({len(scenario_files)} scenarios, {len(integration_files)} integration tests)')"
-	@$(PYTHON) dev/generate_results_schema.py --check
+	@$(PYTEST) -o addopts= tests/cli/test_cli.py::test_capacity_units_and_stdout
 
 # Documentation
 docs:
@@ -250,7 +246,7 @@ info:
 	@echo "  Python (active): $$($(PYTHON) --version)"
 	@echo "  Python (best):   $$($(PY_BEST) --version 2>/dev/null || echo 'missing')"
 	@$(MAKE) check-python
-	@echo "  Package version: $$($(PYTHON) -c 'import importlib.metadata; print(importlib.metadata.version("ngraph"))' 2>/dev/null || echo 'Not installed')"
+	@echo "  Package version: $$($(PYTHON) -c 'import ngraph; print(ngraph.__version__)' 2>/dev/null || echo 'Not importable')"
 	@echo "  Virtual environment: $$(echo $$VIRTUAL_ENV | sed 's|.*/||' || echo 'None active')"
 	@echo ""
 	@echo "🔧 Development Tools:"

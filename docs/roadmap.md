@@ -36,72 +36,95 @@ available until its row says so.
 
 ## Planned
 
-Nothing is scheduled yet.
-
 | ID | Work | Needs | Contract | Implementation | Evidence |
 |---|---|---|---|---|---|
+| NG-1 | Answer ordered node, link and directed-edge exclusion cases on one preparation for placement, capacity and maximum scale, with requested outputs and errors that identify the input path. Exclude traffic with failed endpoints from maximum-scale totals. | — | not needed | implemented | [Python API](reference/api.md#failure-cases), [explicit case tests](../tests/analysis/test_explicit_cases.py), [scale queries](../tests/analysis/test_max_scale.py) |
+| NG-2 | Answer model placement, capacity, maximum-scale and recorded-table requests. Place each controlled priority by whole-unit turns on actual remaining service and reservable bandwidth. | NG-1, NetLab-Model:M-1 | [Python API](reference/api.md#netlab-model-questions) | implemented | [Front-end tests](../tests/frontend/) |
+| NG-3 | Publish NetLab-Model answers with atomic writes, proofs for maximum-scale grid answers and optional delivered path-cost bins. Refuse time questions before solving. | NG-2 | [Answers File](reference/answers.md) | implemented | [CLI tests](../tests/cli/test_cli.py), [answers round trips](../tests/cli/test_answers.py) |
+| NG-4 | Use exact amounts for resolution, placement, capacity, maximum scale and network statistics, including exact degrees. Refuse positive capacities below one quantum. Otherwise round available capacity down, and offers, design amounts and minimum unreserved bandwidth up. Use the search quantum in placements that read a scale answer. | NG-3 | [Precision and the choice of q](concepts.md#precision-and-the-choice-of-q) | implemented | [Unit rule tests](../tests/analysis/test_units_rule.py), [inspection statistics](../tests/cli/test_cli.py) |
+| NG-5 | Compute WCMP source weights from exact amounts. | NG-4 | [Weight approximation](concepts.md#weight-approximation) | implemented | [Controller tests](../tests/controller/test_all_routers.py) |
+| NG-6 | Prepare a typed network from owned columns with directional capacities and metrics and stable indexed identities. | NG-5 | [Network values](reference/api.md#network-values) | implemented | [Column network tests](../tests/analysis/test_typed_network.py), [directional input tests](../tests/analysis/test_amended_contract.py) |
+| NG-7 | Bind disjoint model demand leaves into rosters and split whole units after scaling a demand's rate. | NG-6 | [Model questions](reference/questions.md) | implemented | [Demand tree tests](../tests/analysis/test_demand_trees.py), [preparation and pool tests](../tests/analysis/test_preparation_pools.py) |
+| NG-8 | Bind typed forwarding and mesh declarations, routes, supports, weights, controller groups and domain defaults by indexed identities. Share each mesh head–tail LSP set under its members’ common hard restrictions and retain separate demand claims. | NG-7 | [Placement](reference/api.md#placement-and-installed-forwarding) | implemented | [Forwarding tests](../tests/frontend/test_domain_forwarding.py), [mesh placement](../tests/analysis/test_mesh_placement.py) |
+| NG-9 | Resolve model endpoints consistently in placement and maximum-flow questions. Enforce routing-domain transit on each flow's own endpoints. | NG-8 | [Python API](reference/api.md#capacity), [Routing-domain transit](reference/api.md#routing-domain-transit) | implemented | [Indexed query tests](../tests/analysis/test_indexed_queries.py), [Transit tests](../tests/analysis/test_transit.py) |
+| NG-10 | Evaluate cases with reduced link capacities on separate graphs at the prepared resolution. Compute saturation at each row’s snapshot under the delivery case. | NG-9 | [Python API](reference/api.md#failure-cases) | implemented | [Capacity arrays and installed forwarding](../tests/analysis/test_typed_capacity.py) |
+| NG-12a | Replace the scenario reader, workflow and independent indexed Python questions with model questions over the engine. Keep graph descriptions in model inspection. | NG-10, NetLab-Model:M-5, NetLab-Model:M-6, NetLab-Model:M-7 | [Python API](reference/api.md), [Answers File](reference/answers.md) | implemented | [Model questions](../tests/frontend/test_model_api_boundary.py), [CLI](../tests/cli/test_cli.py) |
+| NG-11 | Report engine input errors with a common exception family and an input path. Identify the corresponding model field in the front end. | NG-12a | [Python API](reference/api.md#netlab-model-questions) | implemented | [Engine refusal tests](../tests/analysis/test_exact_number_inputs.py), [Frontend refusal tests](../tests/frontend/test_signed_frontend.py) |
+| NG-13 | Document and test the model question API, its result types and CLI examples. | NG-11 | [Python API](reference/api.md), [Model questions](reference/questions.md), [Command Line](reference/cli.md) | implemented | [Executable documentation examples](../tests/integration/test_documented_clients.py), [Answers publication](../tests/cli/test_answers.py) |
+| NG-14 | Replay bound forwarding tables in NetGraph, using whole-unit admission on the capture where needed and sharing floored directed capacity on the capture and each target case. | NG-2 | [Recorded forwarding](reference/api.md#placement-and-installed-forwarding) | implemented | [Replay tests](../tests/frontend/test_replay_capacity.py) |
+| NG-15 | Read recorded tables through NetLab-Model's public replay plan. | NG-14, NetLab-Model:M-8 | [Recorded forwarding](reference/api.md#placement-and-installed-forwarding) | implemented | [Replay tests](../tests/frontend/test_replay_capacity.py), [table cases](../tests/frontend/fixtures/cases-tables.yaml) |
+| NG-16 | Read exclusions from NetLab-Model 0.3. Apply per-demand node, link and direction exclusions in placement and maximum scale. Reject conflicting routes and preserve installation restrictions and loss causes in replay. Apply maximum-flow exclusions to every case and the healthy reference. | NetLab-Model:M-15 | [Engine contract](reference/api.md#per-demand-exclusions), [Model questions](reference/questions.md#keep-traffic-off-selected-elements) | implemented | [Engine tests](../tests/analysis/test_demand_exclusions.py), [Frontend tests](../tests/frontend/test_exclusions.py) |
+| NG-17 | Publish exact delivered path delays and delay-bound counts on placement questions. | NetLab-Model:M-16 | [Python API](reference/api.md#netlab-model-questions) | implemented | [Typed delay readings](../tests/analysis/test_delay_distribution.py), [model answers and refusals](../tests/frontend/test_delay_publication.py). |
+| NG-18 | Retain each placement leaf's least healthy path cost on request for stretch measurements. | NG-2, NG-16 | [Python API](reference/api.md#healthy-reference-path-cost) | implemented | [Reference path cost](../tests/frontend/test_model_api_boundary.py) |
 
 ## Deferred
 
 Not scheduled. One entry per item: what it is, and why it is not scheduled or what would make it worth doing.
 
-- **Small-scenario loading**: profile loading on small Clos and single-router inputs and compare with the earlier
-  release before optimizing; an earlier comparison found roughly 1.2 ms of extra work, but the current loader has
-  changed and small inputs need a fresh user-visible cost witness.
-- **Large-scenario loading**: profile and reduce loading and model building on large inputs. On the 96-pod DC-BB
-  scenario of `docs/design/perf-0.24-vs-0.26/` (3,833 nodes) it takes 6.94 s of the 10.40 s default run at 8 workers
-  and 7.05 s of 18.37 s at one worker (one exploratory run each, NetGraph 0.27.0 on CPython 3.14 with NetGraph-Core
-  0.13.0, a 28-CPU Mac), spent in regular expressions, node selection and YAML parsing. It is the largest measured part
-  of a user's run on that workload and no NetGraph-Core change can remove it; unlike the fixed cost of
-  "Small-scenario loading", it grows with the scenario. A profile of the loader and a qualified command-line comparison
-  decide it.
+- **Path costs for hop-by-hop tables and replay**: attribute final delivered units to actual path costs
+  for mixed-cost DAGs, WCMP controller tables, and native or recorded replay. Start when a study needs
+  this reading on one of those forwardings. The [placement tests](../tests/analysis/test_final_path_attribution.py)
+  show that final directed loads and source delivery suffice for the tested WCMP tree and installed shortest
+  paths; installed explicit paths and optimized shortest paths keep delivery by entry. Pinned split supports
+  need Core to keep delivery and carried units by route. After a merge and split, attribution depends
+  on whether computed forwarding fixes how arrivals pair with departures. Refuse an undetermined histogram.
+  [Recorded replay](../tests/frontend/test_recorded_path_attribution.py) keeps each walk's final units per
+  directed link but publishes them summed over demands. It does not accumulate cost along each walk.
+- **Path delays for other forwarding modes**: Enable WCMP and installed forwarding
+  after testing the installed program and final delivery for each mode. Recorded-table
+  replay needs final directed loads published separately for each demand leaf, and
+  pinned split supports need final delivery and carried units per route from Core.
+- **Delay verdicts with an uncertain count**: A question can be refused even when every feasible reading
+  gives the same verdict. If 95 units arrive at 3 ms and a further four can contribute zero to two within
+  5 ms, between 95 and 97 of 99 are within 5 ms. The 95% bound always holds, but is refused today.
+  The two counts in an `ambiguous` refusal can be interior values. One example shows 1 and 2 within
+  the bound while the feasible counts run from 0 to 3. Agree a result contract
+  with NetLab-Model for proven group bounds `L ≤ within ≤ U`. The bound holds when `L` meets the
+  required share. It is violated when `U` falls below that share. A threshold between them still
+  requires a refusal.
+- **Exact delay counts beyond the current projection**: A split after a merge can report `not-covered`
+  even when the data settle the count. The current projection passes classes through parallel
+  directions that carry the whole input, share a next node and add equal delay. To extend this rule, prove
+  that every unit entering the split reaches delivery with the same added delay. Loss at the split
+  or farther along can hide which units arrived. Changing those refusals to counts requires agreement
+  with NetLab-Model.
+- **Unexercised input and forwarding errors**. Identify refusals that lack a test case. Exercise each
+  reachable refusal and remove only branches proved unreachable. Preserve the public error for valid
+  refusal paths.
+- **An agent skill for `ngraph run` and the typed API**. Teach agents to write NetLab-Model files, run and inspect
+  them with the CLI, and call the typed Python analysis API. Keep the examples executable against the current
+  entry points when an agent skill is published.
+- **Native fixed walks with shared physical direction budgets**: admit recorded-table walks across domain handoffs
+  even when a physical router is visited in more than one forwarding context. A compiled walk must charge each used direction
+  to its real shared budget. Until then use recorded offers or uncontrolled delivery for such walks.
+- **IGP fallback for unestablished LSPs**: instead of dropping the affected traffic at the source, let the
+  head forward it with the IGP when the model explicitly chooses that behavior.
+- **Combined mesh replay as one claim**: replay a combined demand whose LSP passes another of its tails after
+  Core accepts an explicit tunnel path through another destination. Until then, replay refuses when the
+  fragments must share a congested direction that carries traffic.
+- **Common route tie rule across engines**: define this only if engines must produce identical lower-priority
+  outcomes. Equal earlier service can use different routes and leave different residual capacities.
 - **Offline NetGraph setup**: let `.superset/workspace.sh setup` prepare constrained dependency wheels so a worktree
   prepared once online can run its checks offline, including its required Core package; pursue this when preparing
   workers without network rather than relying on an incidental pip cache.
-- **Historical 0.26 reference comparison**: directly compare unchanged NetGraph 0.26.0 with the corrected 0.24.1
-  reference on both recorded data-center/backbone workloads if a decision needs that historical baseline; the later
-  implementation has its own direct reference comparison, and its measurements do not replace the original release's
-  historical ratios.
-- **DSL skill reference drift**: synchronize the DSL skill's units explanation and tunnel-count example with the
-  maintained reference pages as part of release preparation; use a manual release sync unless recurring drift
-  demonstrates that an additional check is worthwhile.
-- **Documented-client gate guidance**: name `tests/integration/test_documented_clients.py` in maintainer instructions
-  for changes to public records and documentation, so executable Python and YAML examples are checked with those
-  changes; the test already exists and the remaining work is a small instruction change.
-- **Publishing trigger instructions**: document that package publication follows a published GitHub release and
-  distinguish its manual Test PyPI path, matching `.github/workflows/publish.yml`; add this when maintaining release
-  instructions so a maintainer does not mistake a pushed tag for publication.
-- **In-domain group failure states**: support converged and repaired forwarding for `group` scope at a programmed router
+- **Documented-client gate guidance**. When updating maintainer instructions, name
+  `tests/integration/test_documented_clients.py` so changes to public records and documentation
+  include running the Python and YAML examples.
+- **Publishing trigger instructions**. Document the published GitHub release trigger and the manual
+  Test PyPI route in the release instructions. A tag alone does not publish the package.
+- **In-domain group failure states**: support converged forwarding for `group` scope at a programmed router
   inside the IGP domain without spilling a dead group's cap, dropping unrelated transit traffic or creating a cycle; the
   current explicit refusal stays until a representation can satisfy all three constraints.
-- **Automatic placement worker count**: compare representative placement and capacity workloads at several worker counts
-  before changing `workers: auto`, which currently uses every CPU; earlier measurements favored fewer workers for one
-  backbone workload, but the placement implementation has since changed. On NetGraph 0.27.0 one exploratory run per
-  count gave: the 96-pod DC-BB placement 18.37 s at 1 worker and 10.40 s at 8; `scenarios/backbone_clos.yml` 0.42 /
-  0.34 / 0.34 s at 1 / 8 / 28, the last being `auto` on a 28-CPU Mac. Qualified comparisons at several counts are
-  still needed before choosing a default.
-- **Runtime errors identify their step**: attach the workflow step's name to exceptions raised while it runs, preserving
+- **Automatic placement worker count**. Compare placement and capacity workloads at several worker
+  counts before changing the CPU-count default. The best setting may depend on the workload.
+- **Runtime errors identify their question**: attach the question's name to exceptions raised while it runs, preserving
   the original exception type and cause; construction errors already carry locations, and this becomes worthwhile when
-  several runtime steps of the same type cannot otherwise be distinguished.
-- **Schema presence with impossible values**: make the results-schema presence checker refuse unsupported
+  several questions of the same type cannot otherwise be distinguished.
+- **Schema presence with impossible values**: make the answers-schema presence checker refuse unsupported
   impossible-valued properties or account for their feasibility before deciding a field can be absent; the current
   schema does not need this form, so implement the smallest separating check when such a definition is introduced.
-- **Private loader provenance**: remove loader-only `yaml_label`, `declaration_ordinal`, `expand_leaf_index`,
-  `derived_seed`, `_membership_raw` and `CapacityQuery.declaration` from public constructor signatures while preserving
-  identity through `dataclasses.replace` and binding to prepared capacity-query pools; this spans model and workflow
-  construction and should wait for a concrete API simplification need.
-- **Small-scenario execution overhead**: profile fixed topology compilation, construction and export costs on
-  representative small combine workloads before optimizing them; retained profiles identify these boundaries, but
-  historical study slowdowns and old setup timings have not been re-established on the current release.
-- **Inspect effective MaxFlow model**: make `ngraph inspect --detail` show the effective `TE_MAXFLOW_UNLIM` model when a
-  MaxFlow step omits both `preset` and `model`; it currently shows the raw `None` fields, and this fits a small CLI
-  usability change.
-- **Inspect parallel link IDs**: include each link's ID in the detailed inspection table so parallel links with
-  identical endpoints and attributes can be distinguished; defer until the next CLI usability pass.
-- **Bundled NSFNET output size**: assess the output a newcomer gets from `scenarios/nsfnet.yaml` and the cost of
-  validating its pairwise failure results, then choose fewer requested results or representative schema validation while
-  retaining coverage of every case shape; the scenario's geography has changed, so measure its current output before
-  choosing a reduction.
+- **Small-scenario execution overhead**. Measure fixed topology compilation, construction and export
+  costs for small combined demands before choosing a phase to optimize.
 - **Optional WCMP weight recipes**: offer clearly named configured or advertised link-bandwidth and
   disjoint-chain-bottleneck recipes alongside controller-derived weights if a scenario needs them, without treating
   independent next-hop maximum flows as jointly deliverable capacity; the existing controller and explicit-weight inputs
@@ -110,31 +133,11 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
   to nested whole-unit splitting, with an offer of 2 giving flat `[2,0,0]` instead of nested `[1,1,0]`; the
   implementation and regression already distinguish the answers, so the remaining change is an explanation beside the
   group rules, not a native group splitter.
-- **Default failure states**: decide whether placement without explicit failure states should report converged and stale
-  results together instead of the current converged-only default; both phases already exist, but changing the default
-  adds computation and result rows, so reconcile the intended default before changing behavior.
-- **Export cost of max-flow analyses**: reduce the per-pair object building when exporting capacity analyses. On
-  `scenarios/nsfnet.yaml` the export takes 1.01 s of the 1.87 s run at one worker (54 %), more than the analyses' own
-  run phase (0.69 s); NetGraph builds 393,244 integers, 87,696 floats and 175,392 lists, 51 MB in all, and reads Core
-  getters for 0.227 s over 1,227,789 getter events at one worker (excluding enum reads) or 0.289 s over 1,315,488
-  events including 87,699 enum reads in a run at eight workers: two exploratory bases, not one cost. Distinct from
-  "Bundled NSFNET output size", which is about what is requested; this is what each exported pair costs. A NetGraph
-  profile decides it; a columnar result form from NetGraph-Core would need that project's contract decision first.
-- **Python work under the interpreter lock**: measure whether the interpreter lock is the critical path of failure
-  analysis at eight workers, and compare a free-threaded CPython 3.14t build. On the 96-pod DC-BB scenario the case
-  threads' CPU outside NetGraph-Core calls, a proxy for lock-held Python work, is 1.68 s by one timer correction and
-  1.83-1.92 s by another, against a 2.72 s analysis; inside its calls NetGraph-Core holds the lock for 0.19 s of CPU and
-  releases it for 10.47 s, and latency added to its calls on the case threads reaches the analysis wall in full. Lock
-  waiting itself was not measured. Lock waits instrumented at their boundaries and a free-threaded build compared on
-  that scenario at 8 workers decide it.
-- **Adapter for NetGraph-Core's baseline route-program reuse**: if NetGraph-Core adopts its opt-in reuse of a workflow
-  step's baseline route programs, `ngraph/analysis/placement.py` must use it. The adapter it was measured with (+155/−5
-  lines, branch `prototype/baseline-reuse-adapter`) passes `preparation=`, captures the baseline policies before they
-  are removed, derives each case's hints, threads the shared preparation through the state and case functions, and
-  solves each step's baseline before its failure cases unless an earlier capture is reused, a scheduling change under
-  which `test_converged_only_builds_no_baseline_and_schedules_cases_alone` fails by design. It keeps per-run captures
-  for the life of the process in a module-level dictionary, is switched by `NETGRAPH_REUSE_LIFETIME`, and applies only
-  to ordered, converged lists of lossless equal-split shortest-path demands. A landing chooses the user-facing switch,
-  the capture's owner and lifetime, accepts or redesigns the scheduling change, and checks retained memory across
-  scenarios for persistent processes such as NetLab's worker pool. With that adapter the 96-pod DC-BB run was 18 %
-  faster at one worker (per-step capture) and 4.6 % at eight (per-run capture).
+- **Default failure states**. Decide whether placement should return both recomputed and previously
+  installed forwarding by default. Reporting both increases computation and the number of result rows.
+- **Python work under the interpreter lock**. Measure time waiting for the lock during failure analysis
+  on the 96-pod DC-BB input (in the `v0.27.0` tag under `docs/design/`) with eight workers. Compare with
+  free-threaded CPython 3.14t. CPU time outside Core calls alone cannot establish that the lock limits
+  throughput.
+- **Adapter for NetGraph-Core's baseline route-program reuse**. If Core offers reuse, adapt placement for ordered lossless equal splits on shortest paths. The 96-pod DC-BB gain was 18% at one worker with per-step reuse and 4.6% at eight with per-run reuse. Decide how to enable it, schedule the baseline and limit retained memory across runs.
+- **Precision bounds beyond equal splits**. Find an inexpensive bound for supplied programs with repeated split contexts and for weighted, controller-built or interacting lossy programs, without per-case propagation. Graph counts alone cannot bound repeated contexts (`supplied_dags` in `docs/design/static-q/`).

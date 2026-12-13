@@ -1,841 +1,500 @@
-"""Simultaneous placement: one native SIMULTANEOUS list per case and state.
+"""Full-offer delivery shares within the priority selected by the network."""
 
-Every participant forwards LOSSY on a fixed program: models that can be LOSSY
-join as LOSSY copies (tunnel models set up first, then forwarded), live
-controllers are prepared, exported and imported as LOSSY Pinned. Expected values
-are derived by hand in each test.
-"""
+from dataclasses import replace
+from itertools import permutations
 
-from __future__ import annotations
-
-import itertools
-
-import netgraph_core as ngc
+import netgraph_core as core
 import pytest
+from netlab_model import ForwardingFailure
 
-import ngraph.analysis.placement as placement
-from ngraph import (
-    DemandSet,
-    DemandSpec,
-    FlowPolicyPreset,
-    Network,
-    Node,
-    PinnedRoutes,
-    PlacementQuery,
-    RouteSpec,
-    Scenario,
-    Selector,
-    UnitsSettings,
-    place,
-    prepare,
-    run,
-)
-from ngraph.analysis.topology import compile_topology
-from ngraph.model.network import Link
-from ngraph.results import ForwardingFailure, SyntheticIngress
-from ngraph.workflow.maximum_supported_demand_step import MaximumSupportedDemand
-from ngraph.workflow.traffic_matrix_placement_step import TrafficMatrixPlacement
-from tests.analysis.test_failure_states import (
-    ALL,
-    PERIOD_2,
-    ROUND_LIMIT,
-    demand,
-    links_failing,
-    prepared,
-)
-from tests.controller.test_failure_tables import r30, request
-
-LOSSY = ngc.Admission.LOSSY
+import ngraph as ng
+from ngraph.analysis.max_scale import MaxScaleQuery
+from ngraph.analysis.placement import PlacementQuery
+from ngraph.analysis.units import UnitsSettings
+from ngraph.model._typed_network import Network
+from ngraph.model.demand import Demand, Split, Unplaced
+from tests.analysis.test_failure_states import PERIOD_2, ROUND_LIMIT, physical
+from tests.controller.helpers import physical_case
+from tests.prepared import prepare, run_scale
+from tests.prepared import prepare as ng_prepare
 
 
-def simultaneous(prep, failures=None, states=("converged", "stale"), **kw):
-    query = PlacementQuery(
-        prep.demand_sets["d"],
-        failures=failures,
-        workers=1,
-        states=states,
-        interaction="simultaneous",
-        **kw,
-    )
-    return place(prep, query)
-
-
-def delivered(state):
-    return [row.result.delivered for row in state.rows]
-
-
-def test_interaction_defaults_to_ordered_and_refuses_other_values():
-    prep = prepared([("S", "T", 10)], [demand("^S$", "^T$", 4)])
-    assert PlacementQuery(prep.demand_sets["d"]).interaction == "ordered"
-    with pytest.raises(ValueError, match="placement.interaction: expected ordered"):
-        PlacementQuery(prep.demand_sets["d"], interaction="parallel")
-    with pytest.raises(ValueError, match="workflow.tm.interaction: expected ordered"):
-        TrafficMatrixPlacement(name="tm", demand_set="d", interaction="parallel")
+def test_interaction_is_not_a_query_argument():
+    assert PlacementQuery("d").demands == "d"
+    for old in ("ordered", "simultaneous", "parallel"):
+        with pytest.raises(
+            TypeError, match="unexpected keyword argument 'interaction'"
+        ):
+            PlacementQuery("d", interaction=old)
 
 
 def test_one_list_shares_losses_where_the_ordered_list_gives_priority():
-    # One link of 10, two ECMP demands of 10. Ordered: 10 and 0, and stale replays
-    # offers 10 and 0. Simultaneous: one list shares the link, 5 and 5, stale 5/5.
-    prep = prepared(
-        [("S", "T", 10)],
-        [
-            demand("^S$", "^T$", 10, id="d1"),
-            demand("^S$", "^T$", 10, id="d2", priority=1),
-        ],
-    )
-    query = PlacementQuery(
-        prep.demand_sets["d"], workers=1, states=["converged", "stale"]
-    )
-    ordered = place(prep, query).cases[0]
-    assert [delivered(ordered.states[s]) for s in ("converged", "stale")] == [
-        [10, 0]
-    ] * 2
-    (case,) = simultaneous(prep).cases
-    assert [delivered(case.states[s]) for s in ("converged", "stale")] == [[5, 5]] * 2
-    assert all(row.result.offered == 10 for row in case.states["converged"].rows)
-
-
-def test_the_r30_lossy_figures_through_the_product():
-    # LOSSY 300 over the four-branch domain: one member down 250 / 225 / 250; a whole
-    # group down 150 in every state (caps kept, nothing spilled).
-    prep = r30()
-    one = simultaneous(prep, request("link", "^S\\|A1$"), states=ALL).cases[1]
-    assert [delivered(one.states[s]) for s in ALL] == [[250], [225], [250]]
-    for path in ("^S\\|A[12]$", "^S\\|A[34]$"):
-        dead = simultaneous(prep, request("link", path), states=ALL).cases[1]
-        assert [delivered(dead.states[s]) for s in ALL] == [[150], [150], [150]]
-
-
-@pytest.mark.parametrize(
-    "live",
-    [FlowPolicyPreset.TE_MAXFLOW_UNLIM, FlowPolicyPreset.SHORTEST_PATHS_MAXFLOW],
-)
-def test_a_live_controller_is_imported_after_the_roster(live):
-    # One link of 9; the live controller (priority 0) and ECMP (priority 1) offer 5
-    # each. The controller is prepared, exported and imported as LOSSY Pinned,
-    # created after the ECMP copy, so H(9, [5, 5]) gives the odd unit to ECMP. Stale
-    # and repair create the controller's participant last too, so the baseline and a
-    # failure case (the unused S-U fails) give 4 and 5 in every state.
-    prep = prepared(
-        [("S", "T", 9), ("S", "U", 1)],
-        [
-            demand("^S$", "^T$", 5, live, id="live"),
-            demand("^S$", "^T$", 5, id="ecmp", priority=1),
-        ],
-    )
-    analysis = simultaneous(prep, links_failing("^S\\|U$"), states=ALL)
-    for case in analysis.cases:
-        assert [delivered(case.states[s]) for s in ALL] == [[4, 5]] * 3
-    controller = analysis.cases[0].states["converged"].rows[0].result
-    assert controller.offered == 5
-    ordered = place(
-        prep, PlacementQuery(prep.demand_sets["d"], workers=1, states=["converged"])
-    )
-    assert delivered(ordered.cases[0].states["converged"]) == [5, 4]
-
-
-def t1(count, admission):
-    return ngc.FlowPolicyConfig(
-        routing=ngc.DistributedTE(ngc.TunnelCount(count)), admission=admission
-    )
-
-
-def test_a_tunnel_model_is_set_up_on_the_ledger_and_keeps_its_holds():
-    # One link of 10: the LOSSY T1 reserves 10 and a LOSSY pinned route offers 10;
-    # forwarded together they share the link 5 and 5, the T1 hold stays.
-    prep = prepared(
-        [("S", "T", 10)],
-        [
-            demand("^S$", "^T$", 10, t1(1, LOSSY), id="t1"),
-            demand(
-                "^S$",
-                "^T$",
-                10,
-                PinnedRoutes(("st",), admission=LOSSY),
-                id="pin",
-                priority=1,
-            ),
-        ],
-        routes={"st": RouteSpec("S", nodes=("S", "T"))},
-    )
-    outputs = ngc.OutputOptions(edge_reservations=True)
-    (case,) = simultaneous(prep, states=["converged"], outputs=outputs).cases
-    tunnel, pinned = (row.result for row in case.states["converged"].rows)
-    assert (tunnel.delivered, pinned.delivered) == (5, 5)
-    forward = prep.topology.edges_by_link["S|T|0"][0]
-    assert tunnel.edge_reservations[forward] == 10
-
-
-@pytest.mark.parametrize("tunnels", ["T1", "T2"])
-def test_a_lossless_tunnel_model_joins_as_a_lossy_copy(tunnels):
-    # S-A-T (cost 2) and S-B-T (cost 4), links 10. d1, two tunnels for 12, joins as a
-    # LOSSY copy: its setup reserves 6 per tunnel (T1); beside an ECMP offer of 10 the
-    # list gives d1 10 and d2 6. An import would hold none.
-    model = (
-        ngc.DistributedTE(ngc.TunnelCount(2))
-        if tunnels == "T1"
-        else ngc.CentralizedTE(
-            source_allocation=ngc.SourceAllocation.EQUAL,
-            tunnel_count=ngc.TunnelCount(2),
+    model = ng.ForwardingModel(ng.ShortestPaths(), admission="none")
+    net = Network(("S", "T"), (0,), (1,), (10,), (1,))
+    for priorities, expected in (((0, 0), [5, 5]), ((0, 1), [10, 0])):
+        demands = tuple(
+            Demand(name, 10, ng.Flow((0,), (1,)), model, priority)
+            for name, priority in zip("ab", priorities, strict=True)
         )
-    )
-    links = [("S", "A", 10, 1), ("A", "T", 10, 1), ("S", "B", 10, 2), ("B", "T", 10, 2)]
-    prep = prepared(
-        links,
-        [
-            demand("^S$", "^T$", 12, ngc.FlowPolicyConfig(routing=model), id="d1"),
-            demand(
-                "^S$",
-                "^T$",
-                10,
-                FlowPolicyPreset.SHORTEST_PATHS_ECMP_LOSSY,
-                id="d2",
-                priority=1,
-            ),
-        ],
-    )
-    outputs = ngc.OutputOptions(edge_reservations=True)
-    (case,) = simultaneous(prep, states=["converged"], outputs=outputs).cases
-    rows = {row.id: row.result for row in case.states["converged"].rows}
-    assert (rows["d1|0"].delivered, rows["d2|0"].delivered) == (10, 6)
-    assert rows["d1|0"].plan is not None
-    held = [
-        int(
-            rows["d1|0"].edge_reservations[prep.topology.edges_by_link[f"{u}|{v}|0"][0]]
+        prep = ng_prepare(net, demands={"d": demands}, units=UnitsSettings(1))
+        value = PlacementQuery("d").run(prep, outputs=ng.Outputs(forwarding=True))
+        assert value.requested.tolist() == [[10, 10]]
+        assert value.delivered.tolist() == [expected]
+        replayed = value.outputs.forwarding[0]._run()
+        assert replayed.delivered.tolist() == [expected]
+        assert replayed.edge_drops.tolist() == [[10 - units for units in expected]]
+
+
+def test_permuting_declarations_does_not_change_the_labelled_integer_shares():
+    model = ng.ForwardingModel(ng.ShortestPaths(), admission="none")
+    net = Network(("S", "T"), (0,), (1,), (2,), (1,))
+    for names in permutations("abc"):
+        rows = [Demand(name, 2, ng.Flow((0,), (1,)), model) for name in names]
+        p = ng_prepare(net, units=UnitsSettings(1), demands={"d": rows})
+        r = PlacementQuery("d").run(p, outputs=ng.Outputs(forwarding=True))
+        expected = {"a": 1, "b": 1, "c": 0}
+        assert dict(zip(names, r.delivered[0], strict=True)) == expected
+        assert (
+            dict(zip(names, r.outputs.forwarding[0]._run().delivered[0], strict=True))
+            == expected
         )
-        for u, v, *_ in links
-    ]
-    assert held == ([6, 6, 6, 6] if tunnels == "T1" else [0, 0, 0, 0])
-
-
-RESIDUAL = ngc.FlowPolicyConfig(
-    routing=ngc.ShortestPaths(
-        allocation=ngc.RouteAllocation.WEIGHTED,
-        weight_basis=ngc.WeightBasis.RESIDUAL_SNAPSHOT,
-    ),
-    admission=LOSSY,
-)
-AVAILABLE = ngc.FlowPolicyConfig(
-    routing=ngc.ShortestPaths(
-        multipath=False, tie_break=ngc.RouteTieBreak.HIGHER_AVAILABLE_CAPACITY
-    ),
-    admission=LOSSY,
-)
-
-
-def permutation_fixtures():
-    two = [("S", "T", 10), ("S", "T", 10)]
-    pinned = PinnedRoutes(("st",), admission=LOSSY)
-    yield (
-        "residual snapshot",
-        prepared(
-            two,
-            [
-                demand("^S$", "^T$", 10, RESIDUAL, id="a"),
-                demand("^S$", "^T$", 10, RESIDUAL, id="b"),
-            ],
-        ),
-        None,
-    )
-    yield (
-        "available tie",
-        prepared(
-            two,
-            [
-                demand("^S$", "^T$", 10, AVAILABLE, id="a"),
-                demand("^S$", "^T$", 10, AVAILABLE, id="b"),
-            ],
-        ),
-        None,
-    )
-    yield (
-        "pinned and t1",
-        prepared(
-            [("S", "T", 10)],
-            [
-                demand("^S$", "^T$", 10, t1(1, LOSSY), id="t"),
-                demand("^S$", "^T$", 10, pinned, id="p"),
-            ],
-            routes={"st": RouteSpec("S", nodes=("S", "T"))},
-        ),
-        None,
-    )
-    yield "r30 stale programs", r30(), request("link", "^S\\|A1$")
-    # T1C: T1 with two LOSSLESS tunnels for 12, an ECMP LOSSY copy and a pinned route.
-    square = [
-        ("S", "A", 10, 1),
-        ("A", "T", 10, 1),
-        ("S", "B", 10, 2),
-        ("B", "T", 10, 2),
-    ]
-    yield (
-        "t1c, ecmp and pinned",
-        prepared(
-            square,
-            [
-                demand("^S$", "^T$", 12, t1(2, ngc.Admission.LOSSLESS), id="d1"),
-                demand(
-                    "^S$",
-                    "^T$",
-                    10,
-                    FlowPolicyPreset.SHORTEST_PATHS_ECMP_LOSSY,
-                    id="d2",
-                    priority=1,
-                ),
-                demand(
-                    "^S$",
-                    "^T$",
-                    4,
-                    PinnedRoutes(("sbt",), admission=LOSSY),
-                    id="d3",
-                    priority=2,
-                ),
-            ],
-            routes={"sbt": RouteSpec("S", nodes=("S", "B", "T"))},
-        ),
-        links_failing("^A\\|T$"),
-    )
-    yield (
-        "live controller among direct members",
-        prepared(
-            [("S", "T", 9)],
-            [
-                demand("^S$", "^T$", 5, FlowPolicyPreset.TE_MAXFLOW_UNLIM, id="te"),
-                demand("^S$", "^T$", 5, id="ecmp", priority=1),
-                demand("^S$", "^T$", 3, pinned, id="pin", priority=2),
-            ],
-            routes={"st": RouteSpec("S", nodes=("S", "T"))},
-        ),
-        None,
-    )
-
-
-def permuted(order, real=ngc.apply_actions):
-    """``apply_actions`` submitting a SIMULTANEOUS list in ``order``; results in list order."""
-
-    def apply(ledger, actions, *, mode, outputs=None):
-        if mode != ngc.BatchMode.SIMULTANEOUS:
-            return real(ledger, actions, mode=mode, outputs=outputs)
-        listed = real(ledger, [actions[i] for i in order], mode=mode, outputs=outputs)
-        by_position = dict(zip(order, listed, strict=True))
-        return tuple(by_position[i] for i in range(len(actions)))
-
-    return apply
-
-
-def signature(analysis):
-    return [
-        [
-            (
-                name,
-                row.id,
-                row.result.delivered,
-                row.result.edge_drops,
-                row.result.source_drops,
-                tuple(row.result.edge_flows),
-            )
-            for name, state in case.states.items()
-            for row in state.rows
-        ]
-        for case in analysis.cases
-    ]
-
-
-def test_permuting_the_submitted_participants_changes_nothing(monkeypatch):
-    # The common view: residual-snapshot weights and availability ties
-    # are read once for every participant; ties follow creation order, never the list.
-    outputs = ngc.OutputOptions(edge_flows=True)
-    for name, prep, failures in permutation_fixtures():
-        expected = signature(simultaneous(prep, failures, states=ALL, outputs=outputs))
-        if name == "residual snapshot":
-            rows = [
-                r.result
-                for r in simultaneous(prep, outputs=outputs)
-                .cases[0]
-                .states["converged"]
-                .rows
-            ]
-            assert [r.delivered for r in rows] == [10, 10]
-            assert [sorted(int(x) for x in r.edge_flows if x) for r in rows] == [
-                [5, 5],
-                [5, 5],
-            ]
-        if name == "available tie":
-            # Both read the same view and pick the same link: 5 and 5 on it.
-            rows = [
-                r.result
-                for r in simultaneous(prep, outputs=outputs)
-                .cases[0]
-                .states["converged"]
-                .rows
-            ]
-            assert [r.delivered for r in rows] == [5, 5]
-            used = [[e for e, x in enumerate(r.edge_flows) if x] for r in rows]
-            assert used[0] == used[1] and len(used[0]) == 1
-        n = len(prep.demand_sets["d"].demands)
-        for order in itertools.permutations(range(n)):
-            monkeypatch.setattr(ngc, "apply_actions", permuted(order))
-            assert (
-                signature(simultaneous(prep, failures, states=ALL, outputs=outputs))
-                == expected
-            ), (name, order)
-        monkeypatch.undo()
-    # A failed list leaves nothing behind; the retry gives the same answer.
-    prep = r30()
-    calls = []
-    real = ngc.apply_actions
-
-    def fail_once(ledger, actions, *, mode, outputs=None):
-        if mode == ngc.BatchMode.SIMULTANEOUS and not calls:
-            calls.append(1)
-            raise MemoryError("planted")
-        return real(ledger, actions, mode=mode, outputs=outputs)
-
-    monkeypatch.setattr(ngc, "apply_actions", fail_once)
-    with pytest.raises(MemoryError):
-        simultaneous(prep, request("link", "^S\\|A1$"), states=ALL, outputs=outputs)
-    assert signature(
-        simultaneous(prep, request("link", "^S\\|A1$"), states=ALL, outputs=outputs)
-    ) == signature(
-        place(
-            prep,
-            PlacementQuery(
-                prep.demand_sets["d"],
-                failures=request("link", "^S\\|A1$"),
-                workers=1,
-                states=ALL,
-                interaction="simultaneous",
-                outputs=outputs,
-            ),
-        )
-    )
-
-
-DC_LINKS = [("P", "Q", 1), ("Q", "R", 10), ("R", "S", 2), ("S", "P", 10), ("W", "P", 9)]
-DC_ROUTES = {
-    "a": RouteSpec("P", nodes=("P", "Q", "R", "S")),
-    "b": RouteSpec("R", nodes=("R", "S", "P", "Q")),
-    "z": RouteSpec("W", nodes=("W", "P", "Q")),
-}
 
 
 def ring(z_volume):
-    def lossy(name):
-        return PinnedRoutes((name,), admission=LOSSY)
-
-    return prepared(
-        DC_LINKS,
-        [
-            demand("^P$", "^S$", 1, lossy("a"), id="a"),
-            demand("^R$", "^Q$", 2, lossy("b"), id="b"),
-            demand("^W$", "^Q$", z_volume, lossy("z"), id="z"),
-        ],
-        routes=DC_ROUTES,
+    links = (
+        ("P", "Q", 1, 1),
+        ("Q", "R", 10, 1),
+        ("R", "S", 2, 1),
+        ("S", "P", 10, 1),
+        ("W", "P", 9, 1),
     )
+    net = physical(links)
+    ids = {x: i for i, x in enumerate(net.node_names)}
+    paths = (
+        ("a", ("P", "Q", "R", "S"), 1),
+        ("b", ("R", "S", "P", "Q"), 2),
+        ("z", ("W", "P", "Q"), z_volume),
+    )
+    demands = tuple(
+        Demand(
+            name,
+            rate,
+            ng.Flow((ids[path[0]],), (ids[path[-1]],)),
+            ng.ForwardingModel(
+                ng.PinnedRoutes((name,)),
+                admission="none",
+                routes={name: ng.RouteSpec(nodes=tuple(ids[node] for node in path))},
+            ),
+        )
+        for name, path, rate in paths
+    )
+    return ng_prepare(net, demands={"d": demands}, units=UnitsSettings(1))
 
 
 def test_a_simultaneous_cycle_is_that_case_and_states_outcome():
-    # Two crossing LOSSY routes (a, b) that cycle on their own, plus Z on its own
-    # link W-P: Z's load settles the baseline (A 0, B 1, Z 0); with W-P failed
-    # Z's traffic is dead and the two routes cycle.
-    analysis = simultaneous(ring(2), links_failing("^W\\|P$"))
-    assert delivered(analysis.cases[0].states["converged"]) == [0, 1, 0]
-    for name in ("converged", "stale"):
-        state = analysis.cases[1].states[name]
-        assert state.failure == ForwardingFailure(PERIOD_2)
-        assert state.rows == () and state.totals is None
+    p = ring(2)
+    cut = physical_case(p, links=("W|P|0",))
+    q = PlacementQuery("d")
+    a = q.run(p, cases=(ng.Case(), cut), outputs=ng.Outputs(forwarding=True))
+    assert a.delivered[0].tolist() == [0, 1, 0]
+    assert a.failures == {1: ForwardingFailure("loss_iteration", PERIOD_2)}
+    assert a.outputs.forwarding[1] == ng.Unavailable("failed")
+    replayed = a.outputs.forwarding[0]._run(cases=(cut,))
+    assert replayed.failures == {0: ForwardingFailure("loss_iteration", PERIOD_2)}
 
 
 def test_a_simultaneous_baseline_outcome_with_converged_only():
-    # With Z's volume 1 the baseline cycles. Converged alone records it; the P-Q case
-    # fails every route, whose heads then reach nothing: NO_ROUTE, source drops 1, 2, 1.
-    prep = ring(1)
-    with pytest.raises(ValueError, match="case baseline: " + PERIOD_2):
-        simultaneous(prep, links_failing("^P\\|Q$"))
-    analysis = simultaneous(prep, links_failing("^P\\|Q$"), states=["converged"])
-    assert analysis.cases[0].states["converged"].failure == ForwardingFailure(PERIOD_2)
-    rows = [row.result for row in analysis.cases[1].states["converged"].rows]
-    assert [(r.delivered, r.source_drops, r.termination) for r in rows] == [
-        (0, 1, ngc.Termination.NO_ROUTE),
-        (0, 2, ngc.Termination.NO_ROUTE),
-        (0, 1, ngc.Termination.NO_ROUTE),
-    ]
-
-
-# --- pool offer budgets ------------------------------------------------------------------------------------------
-
-
-def test_a_pool_budget_lets_a_lossy_offer_pass_its_attachment():
-    # Head h over source s; s-T 1 (cost 1) and s-T 100 (cost 2): B_s = 101. Two tunnels
-    # sized for 2 take one route each; a LOSSY offer of 1,000 splits 500/500. Through
-    # an attachment of 101 each tunnel gets about 50: 1 + 50 = 51. With the budget
-    # 1,000 the attachment passes it all: 1 + 100 = 101, nothing dropped on it.
-    net = Network(nodes={"s": Node("s"), "T": Node("T")})
-    net.add_link(Link("s", "T", 1, 1))
-    net.add_link(Link("s", "T", 100, 2))
-    tunnels = ngc.FlowPolicyConfig(
-        routing=ngc.CentralizedTE(
-            source_allocation=ngc.SourceAllocation.EQUAL,
-            tunnel_count=ngc.TunnelCount(2),
-        ),
-        admission=LOSSY,
+    p = ring(1)
+    cut = physical_case(p, links=("P|Q|0",))
+    result = PlacementQuery("d").run(
+        p, cases=(ng.Case(), cut), outputs=ng.Outputs(forwarding=True)
     )
-    got = {}
-    for budget in (0, 1000):
-        topology = compile_topology(net, 1, pools={"p": ("s",)}, budgets={"p": budget})
-        assert topology.pool_budgets == {"p": budget}
-        ledger = ngc.FlowLedger(topology.graph)
-        policy = ngc.FlowPolicy(
-            ledger, [topology.pool_heads["p"]], [topology.node_id_by_name["T"]], tunnels
-        )
-        try:
-            policy.replace(2, design_demand=2)
-            (result,) = ngc.apply_actions(
-                ledger, [ngc.Forward(policy, 1000)], mode=ngc.BatchMode.SIMULTANEOUS
-            )
-        finally:
-            policy.remove()
-        attachment = next(
-            e
-            for e, ref in enumerate(topology.edge_refs)
-            if isinstance(ref, SyntheticIngress)
-        )
-        got[budget] = (result.delivered, dict(result.edge_drops).get(attachment, 0))
-    assert got[0][0] == 51 and got[0][1] > 0
-    assert got[1000] == (101, 0)
+    assert result.failures == {0: ForwardingFailure("loss_iteration", PERIOD_2)}
+    assert result.outputs.forwarding[0] == ng.Unavailable("failed")
+    assert result.delivered[1].tolist() == [0, 0, 0]
+    assert result.source_drops[1].tolist() == [1, 2, 1]
 
 
-def pool_scenario(volume, steps, group_mode="per_group", units=None):
-    """A TE_ECMP_16_LSP combine over S0, S1, S2 (one pool per source with per_group)."""
-    sources = ("S0", "S1", "S2")
-    net = Network(nodes={name: Node(name) for name in (*sources, "T")})
-    for source in sources:
-        net.add_link(Link(source, "T", 200, 1))
-    spec = DemandSpec(
-        Selector("^S", group_by="name"),
-        Selector("^T$"),
+def pool_prepared(volume, queries, combine=False, units=None, *, admission="none"):
+    """Three sources, with one pool per leaf or a single combined pool."""
+    net = Network(
+        ("S0", "S1", "S2", "T")
+        if combine
+        else ("S0", "S1", "S2", "T", "X0", "X1", "X2"),
+        (0, 1, 2),
+        (3, 3, 3),
+        (200, 200, 200),
+        (1, 1, 1),
+    )
+    flows = (
+        ng.Flow((0, 1, 2), (3,))
+        if combine
+        else Split(
+            tuple(ng.Flow((i, i + 4), (3,)) for i in range(3)),
+        )
+    )
+    traffic = Demand(
+        "pooled",
         volume,
-        FlowPolicyPreset.TE_ECMP_16_LSP,
-        id="pooled",
-        mode="combine",
-        group_mode=group_mode,
+        flows,
+        ng.Mesh(
+            "te-16",
+            16,
+            ng.CentralizedTE("optimized", prefer_headroom=True),
+            admission=admission,
+        ),
     )
-    return Scenario(
+    return ng_prepare(
         net,
-        tuple(steps),
-        demand_sets={"d": DemandSet("d", (spec,))},
+        demands={"d": (traffic,)},
+        queries=queries,
         units=units or UnitsSettings(1),
     )
 
 
-def step(name, **kw):
-    return TrafficMatrixPlacement(
-        name=name, demand_set="d", workers=1, interaction="simultaneous", **kw
+def test_planned_and_unplanned_calls_rescale_the_original_tree():
+    query = PlacementQuery("d")
+    prep = pool_prepared(1, (query,))
+    assert query.run(prep).delivered.tolist() == [[1, 0, 0]]
+    for have_plan in (False, True):
+        for factor, expected in ((0.5, (2, 2, 1)), (1, (4, 3, 3)), (2, (7, 7, 6))):
+            question = PlacementQuery("d", scale=factor)
+            prep = pool_prepared(10, (question,) if have_plan else ())
+            result = question.run(prep)
+            assert tuple(result.delivered[0]) == expected
+            assert not result.edge_drops.any()
+
+
+def test_max_scale_uncontrolled_without_a_pool():
+    net = Network(("S", "T", "U"), (0, 2), (1, 1), (100, 100), (1, 1))
+    plain = Demand(
+        "plain", 10, ng.Flow((0,), (1,)), ng.ForwardingModel(ng.ShortestPaths())
     )
-
-
-def test_pool_budgets_come_from_the_runs_own_expansion():
-    # Volume 1 over three pooled sources at q = 1: the run's split gives 1, 0, 0, so
-    # the budgets are [1, 0, 0] (rounding each third alone would give [0, 0, 0] and
-    # refuse the first). Volume 10 with steps at alpha 1 and 0.5: requests 4, 3, 3
-    # and 2, 2, 1; budgets [4, 3, 3].
-    value = pool_scenario(1, [step("tm")])
-    prep = prepare(value)
-    assert [d.pool.offer_limit_units for d in prep.demand_sets["d"].demands] == [
-        1,
-        0,
-        0,
-    ]
-    rows = run(prep).steps[0].result.cases[0].states["converged"].rows
-    assert [r.result.delivered for r in rows] == [1, 0, 0]
-    value = pool_scenario(10, [step("one", alpha=1.0), step("half", alpha=0.5)])
-    prep = prepare(value)
-    assert [d.pool.offer_limit_units for d in prep.demand_sets["d"].demands] == [
-        4,
-        3,
-        3,
-    ]
-    for result in run(prep).steps:
-        for row in result.result.cases[0].states["converged"].rows:
-            assert row.result.source_drops == 0 and not row.result.edge_drops
-
-
-def test_pool_budgets_refuse_unknown_and_larger_offers():
-    # A simultaneous scale from an MSD step is unknown at preparation; a library
-    # query above the prepared budget is refused at run.
-    msd = MaximumSupportedDemand(name="msd", demand_set="d")
-    value = pool_scenario(10, [msd, step("tm", alpha_from_step="msd")])
-    with pytest.raises(
-        ValueError,
-        match="interaction = 'simultaneous': demand pooled\\|0: its scale comes from MSD step "
-        "msd, unknown at preparation, so TE ingress pool pooled\\|0 has no lossy offer budget",
-    ):
-        prepare(value)
-    value = pool_scenario(10, [step("tm", alpha=1.0)])
-    prep = prepare(value)
-    with pytest.raises(
-        ValueError,
-        match="placement.interaction: demand pooled\\|0: offer 7 units exceeds the "
-        "prepared lossy budget 4 units of TE ingress pool pooled\\|0",
-    ):
-        place(
-            prep,
-            PlacementQuery(
-                prep.demand_sets["d"], alpha=2.0, interaction="simultaneous", workers=1
-            ),
-        )
-    # Ordered placement needs no budget; an ordered-only preparation keeps budgets 0.
-    ordered = prepare(
-        pool_scenario(
-            10, [TrafficMatrixPlacement(name="tm", demand_set="d", workers=1)]
-        )
+    dead_pool = Demand(
+        "pooled",
+        10,
+        Unplaced("empty_selection"),
+        ng.Mesh("te-16", 16, ng.CentralizedTE("optimized")),
     )
-    assert [d.pool.offer_limit_units for d in ordered.demand_sets["d"].demands] == [
-        0,
-        0,
-        0,
-    ]
-    place(ordered, PlacementQuery(ordered.demand_sets["d"], alpha=2.0, workers=1))
-
-
-def test_an_msd_scaled_simultaneous_step_without_a_pool_runs():
-    # The pooled demand's sources select nothing, so no pool needs a budget: the
-    # MSD-scaled simultaneous step prepares and runs like the ordered one.
-    net = Network(nodes={name: Node(name) for name in ("S", "T", "U")})
-    net.add_link(Link("S", "T", 100, 1))
-    net.add_link(Link("U", "T", 100, 1))
-    specs = (
-        DemandSpec(Selector("^S$"), Selector("^T$"), 10, id="plain"),
-        DemandSpec(
-            Selector("^NONE"),
-            Selector("^T$"),
-            10,
-            FlowPolicyPreset.TE_ECMP_16_LSP,
-            id="pooled",
-            mode="combine",
-        ),
-    )
-    msd = MaximumSupportedDemand(name="msd", demand_set="d")
-    value = Scenario(
+    search = MaxScaleQuery("d")
+    value = ng_prepare(
         net,
-        (msd, step("tm", alpha_from_step="msd")),
-        demand_sets={"d": DemandSet("d", specs)},
+        demands={"d": (plain, dead_pool)},
+        queries=(search,),
         units=UnitsSettings(1),
     )
-    rows = run(prepare(value)).steps[1].result.cases[0].states["converged"].rows
-    assert [row.id for row in rows] == ["plain|0"]
+    alpha = run_scale(search, value)[0].scale
+    next_p = prepare(
+        value.network,
+        units=UnitsSettings(value.q),
+        demands={
+            "next": (
+                replace(plain, forwarding=replace(plain.forwarding, admission="none")),
+                dead_pool,
+            )
+        },
+    )
+    result = PlacementQuery("next", alpha).run(next_p)
+    assert [row.demand for row in result.rows] == ["plain"]
+    assert result.admission == ("none",)
+    assert result.ingress == ()
 
 
-def test_a_budget_counts_in_the_range_check():
-    # One pool over three sources with volume 2^61: each attachment carries the whole
-    # budget, so the augmented capacity sum is about 3 * 2^61 / q. The precision
-    # target wants q <= 0.25 (links of 200); the budget needs q >= 2, so preparation
-    # keeps the finest range-valid q and reports the capacity sum as binding.
+def test_lossy_ingress_counts_in_the_range_check():
     volume = float(2**61)
     auto = UnitsSettings("auto")
-    ordered = TrafficMatrixPlacement(name="tm", demand_set="d", workers=1)
-    plain = prepare(pool_scenario(volume, [ordered], "flatten", auto))
-    lossy = prepare(pool_scenario(volume, [step("tm")], "flatten", auto))
-    assert lossy.topology.q > plain.topology.q
-    assert int(lossy.topology.graph.edge_capacity_units().sum()) < 2**62
-    (pooled,) = lossy.demand_sets["d"].demands
-    assert pooled.pool.offer_limit_units > 0
-    assert lossy.units_report.range_limit.label == "topology.augmented_capacity_sum"
+    planned = (PlacementQuery("d"),)
+    plain = pool_prepared(volume, planned, True, auto, admission="controlled")
+    lossy = pool_prepared(volume, planned, True, auto)
+    assert lossy._topology.q > plain._topology.q
+    assert sum(map(int, lossy._topology.graph.edge_capacity_units())) < 2**62
+    assert lossy.units_report.range_limit.kind == "capacity_sum"
 
 
 def test_automatic_resolution_passes_a_q_whose_budget_does_not_fit():
-    # Volume 1 at the known alpha 2^62 in one pool over three sources: at q = 1 the
-    # budget 2^62 is outside the native range, which rejects that q like any other
-    # range failure; the search goes on to the legal q = 4 (budget 2^60).
-    args = (1, [step("tm", alpha=float(2**62))], "flatten")
-    explicit = prepare(pool_scenario(*args, UnitsSettings(4)))
-    automatic = prepare(pool_scenario(*args, UnitsSettings("auto")))
-    for prep in (explicit, automatic):
-        assert prep.topology.q == 4
-        (pooled,) = prep.demand_sets["d"].demands
-        assert pooled.pool.offer_limit_units == 2**60
-    assert int(automatic.topology.graph.edge_capacity_units().sum()) < 2**62
+    args = (1, (PlacementQuery("d", float(2**62)),), True)
+    for prep in (
+        pool_prepared(*args, UnitsSettings(4)),
+        pool_prepared(*args, UnitsSettings("auto")),
+    ):
+        assert prep._topology.q == 4
+        assert prep.units_report.augmented_capacity_sum_units == 3 * 2**60 + 300
 
 
 def test_the_range_check_counts_only_what_a_budget_adds():
-    # Each source also has a link of capacity 1e17, so its outgoing capacity exceeds
-    # the budget 9e16: the budgets add nothing to the attachments, and the
-    # simultaneous step keeps the ordered step's q.
-    net = Network(nodes={n: Node(n) for n in ("S0", "S1", "S2", "T", "X0", "X1", "X2")})
-    for i in range(3):
-        net.add_link(Link(f"S{i}", "T", 200, 1))
-        net.add_link(Link(f"S{i}", f"X{i}", 1.0e17, 1))
-    spec = DemandSpec(
-        Selector("^S"),
-        Selector("^T$"),
-        9.0e16,
-        FlowPolicyPreset.TE_ECMP_16_LSP,
-        id="pooled",
-        mode="combine",
+    net = physical(
+        [(f"S{i}", "T", 200, 1) for i in range(3)]
+        + [(f"S{i}", f"X{i}", 1.0e17, 1) for i in range(3)]
     )
+    indices = {name: index for index, name in enumerate(net.node_names)}
     chosen = []
-    for interaction in ("ordered", "simultaneous"):
-        placement = TrafficMatrixPlacement(
-            name="tm", demand_set="d", workers=1, interaction=interaction
+    for admission in ("controlled", "none"):
+        spec = Demand(
+            "pooled",
+            9.0e16,
+            ng.Flow(tuple(indices[f"S{i}"] for i in range(3)), (indices["T"],)),
+            ng.Mesh(
+                "te-16",
+                16,
+                ng.CentralizedTE("optimized", prefer_headroom=True),
+                admission=admission,
+            ),
         )
-        value = Scenario(
-            net,
-            (placement,),
-            demand_sets={"d": DemandSet("d", (spec,))},
-            units=UnitsSettings("auto"),
-        )
-        chosen.append(prepare(value).topology.q)
+        value = ng_prepare(net, demands={"d": (spec,)}, queries=(PlacementQuery("d"),))
+        chosen.append(value._topology.q)
     assert chosen == [0.25, 0.25]
 
 
-def test_imports_are_released_when_a_list_fails_and_a_retry_matches(monkeypatch):
-    # A live controller's program is imported into a LOSSY participant created after
-    # the roster. Every created policy, the imports included, is removed and holds no
-    # program after the run, whichever list fails (setup or simultaneous, any case
-    # and state), and a retry gives the clean answer.
-    prep = prepared(
-        [("S", "T", 9), ("S", "U", 1)],
-        [
-            demand("^S$", "^T$", 5, FlowPolicyPreset.TE_MAXFLOW_UNLIM, id="te"),
-            demand("^S$", "^T$", 5, id="ecmp", priority=1),
-        ],
-    )
-    outputs = ngc.OutputOptions(edge_flows=True)
+@pytest.mark.parametrize("failure_point", [0, 1, 2, 3])
+def test_imports_are_released_when_a_list_fails_and_a_retry_matches(
+    monkeypatch, failure_point
+):
+    p = ring(2)
+    query = PlacementQuery("d")
+    outputs = ng.Outputs(edge_flows=True, drops_by_edge=True)
+    from tests.result_values import snapshot
 
     def go():
-        return simultaneous(prep, links_failing("^S\\|U$"), states=ALL, outputs=outputs)
+        return query.run(p, outputs=outputs, workers=1)
 
-    fresh = signature(go())
-    created, removed, calls = [], [], []
-    real, real_apply = ngc.FlowPolicy, ngc.apply_actions
-    original_remove = placement.remove_policies
+    def signature(analysis):
+        return snapshot(
+            (
+                analysis.delivered,
+                analysis.admitted,
+                analysis.source_drops,
+                analysis.edge_drops,
+                analysis.outputs.edge_flows.links,
+                analysis.outputs.drops_by_edge.tolist(),
+            )
+        )
+
+    expected = signature(go())
+    owners = []
+    calls = []
+    real_owner = core.FlowPolicy
+
+    def observe(*args, **kwargs):
+        owner = real_owner(*args, **kwargs)
+        owners.append(owner)
+
+        class Participant:
+            config = owner.config
+            remove = owner.remove
+
+            def evaluate(self, *args, **kwargs):
+                index = len(calls)
+                calls.append(index)
+                if index == failure_point:
+                    raise MemoryError("setup")
+                return owner.evaluate(*args, **kwargs)
+
+        return Participant()
+
+    def fail(*args, **kwargs):
+        raise MemoryError("joint delivery")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(core, "FlowPolicy", observe)
+        if failure_point == 3:
+            patch.setattr(core, "replay_forwarding", fail)
+        with pytest.raises(MemoryError, match="setup|joint delivery"):
+            go()
+    assert len(owners) == 3
+    assert all(owner.program is None and not owner.records() for owner in owners)
+    assert calls == list(range(min(failure_point + 1, 3)))
+    assert signature(go()) == expected
+
+
+def test_a_loss_iteration_outcome_belongs_to_its_case_and_state(monkeypatch):
+    p = ring(2)
+    q = PlacementQuery("d")
+    f = q.run(p, outputs=ng.Outputs(forwarding=True)).outputs.forwarding[0]
+    real = core.replay_forwarding
+    calls = []
+
+    def fail_second(*args, **kwargs):
+        calls.append(True)
+        if len(calls) == 2:
+            raise core.ForwardingConvergenceError(ROUND_LIMIT)
+        return real(*args, **kwargs)
+
+    cases = (ng.Case(), ng.Case(), ng.Case())
+    with monkeypatch.context() as patch:
+        patch.setattr(core, "replay_forwarding", fail_second)
+        result = f._run(cases=cases, workers=1)
+    assert result.failures == {1: ForwardingFailure("loss_iteration", ROUND_LIMIT)}
+    assert result.failed.tolist() == [False, True, False]
+    assert result.delivered[0].tolist() == result.delivered[2].tolist() == [0, 1, 0]
+
+
+def test_without_a_pool_the_range_screen_needs_no_outgoing_pass(monkeypatch):
+    import ngraph.analysis.preparation as planning
+
+    scans = []
+    original = planning._outgoing
     monkeypatch.setattr(
-        placement,
-        "remove_policies",
-        lambda owners: removed.extend(owners) or original_remove(owners),
+        planning, "_outgoing", lambda net, q: scans.append(q) or original(net, q)
     )
-
-    def recording(*args):
-        policy = real(*args)
-        created.append(policy)
-        return policy
-
-    def apply(ledger, actions, *, mode, outputs=None):
-        calls.append(mode)
-        if len(calls) == fail_at:
-            raise MemoryError("planted")
-        return real_apply(ledger, actions, mode=mode, outputs=outputs)
-
-    monkeypatch.setattr(ngc, "FlowPolicy", recording)
-    monkeypatch.setattr(ngc, "apply_actions", apply)
-    fail_at = None
-    go()
-    lists = len(calls)
-    assert ngc.BatchMode.ORDERED in calls and len(created) == 2 * (2 + 1 + 2 + 2)
-    for fail_at in (*range(1, lists + 1), None):
-        created.clear(), removed.clear(), calls.clear()
-        if fail_at is None:
-            assert signature(go()) == fresh
-        else:
-            with pytest.raises(MemoryError):
-                go()
-        assert created and {id(p) for p in created} <= {id(p) for p in removed}
-        assert all(policy.program is None for policy in created)
+    ng_prepare(physical((("S", "T", 10, 1),)))
+    assert not scans
+    pool_prepared(10, (PlacementQuery("d"),), True)
+    assert scans
 
 
 @pytest.mark.parametrize(
-    ("interaction", "mode"),
-    [
-        ("ordered", ngc.BatchMode.ORDERED),
-        ("simultaneous", ngc.BatchMode.ORDERED),
-        ("simultaneous", ngc.BatchMode.SIMULTANEOUS),
-    ],
+    ("routing", "held"),
+    [(ng.DistributedTE(), 6), (ng.CentralizedTE("equal"), 0)],
 )
-@pytest.mark.parametrize("target", ALL)
-def test_a_loss_iteration_outcome_belongs_to_its_case_and_state(
-    monkeypatch, interaction, mode, target
-):
-    # The round-limit outcome raised by the failure case's list of one state (in a
-    # simultaneous converged state, also by the live controller's setup list) is that
-    # case and state's outcome: no rows, no totals; every policy is released and a
-    # retry gives the clean answer.
-    prep = prepared(
-        [("S", "T", 9), ("S", "U", 1)],
-        [
-            demand("^S$", "^T$", 5, FlowPolicyPreset.TE_MAXFLOW_UNLIM, id="te"),
-            demand("^S$", "^T$", 5, id="ecmp", priority=1),
-        ],
+def test_explicitly_uncontrolled_tunnel_setup_keeps_its_holds(routing, held):
+    net = physical(
+        (("S", "A", 10, 1), ("A", "T", 10, 1), ("S", "B", 10, 2), ("B", "T", 10, 2))
     )
-    outputs = ngc.OutputOptions(edge_flows=True)
-    query = PlacementQuery(
-        prep.demand_sets["d"],
-        failures=links_failing("^S\\|U$"),
-        workers=1,
-        states=ALL,
-        interaction=interaction,
-        outputs=outputs,
+    index = {name: i for i, name in enumerate(net.node_names)}
+    flow = ng.Flow((index["S"],), (index["T"],))
+    demands = (
+        Demand("d1", 12, flow, ng.Mesh("m", 2, routing, admission="none")),
+        Demand(
+            "d2", 10, flow, ng.ForwardingModel(ng.ShortestPaths(), admission="none")
+        ),
     )
-    fresh = signature(place(prep, query))
-    current, created = {}, []
-    real, real_apply, real_state = (
-        ngc.FlowPolicy,
-        ngc.apply_actions,
-        placement._place_state,
+    prep = ng_prepare(net, demands={"d": demands}, units=UnitsSettings(1))
+    result = PlacementQuery("d").run(
+        prep, outputs=ng.Outputs(edge_reservations=True, plan=True)
+    )
+    assert result.delivered.tolist() == [[10, 6]]
+    assert result.outputs.plan[0, 0].tunnels_per_head == 2
+    from tests.prepared import direction_name
+
+    holds = result.outputs.edge_reservations.links[0, 0]
+    for i, ends in enumerate(zip(net.link_source, net.link_target, strict=True)):
+        for side, node in enumerate(ends):
+            direction = direction_name(net, ng.DirectedLink(i, int(node)))
+            assert int(holds[i, side]) == (held if direction == "forward" else 0)
+
+
+def _permutation_fixture(kind):
+    if kind == "available":
+        net = Network(("S", "T"), (0, 0), (1, 1), (10, 10), (1, 1))
+        flow = ng.Flow((0,), (1,))
+        fwd = ng.ForwardingModel(
+            ng.ShortestPaths(multipath=False, tie_break="higher_available_capacity"),
+            admission="none",
+        )
+        return net, tuple(Demand(name, 10, flow, fwd) for name in "ab"), ng.Case()
+
+    links = (
+        (("S", "T", 10, 1),)
+        if kind == "pinned and T1"
+        else (
+            ("S", "A", 10, 1),
+            ("A", "T", 10, 1),
+            ("S", "B", 10, 2),
+            ("B", "T", 10, 2),
+        )
+    )
+    net = physical(links)
+    ids = {x: i for i, x in enumerate(net.node_names)}
+    flow = ng.Flow((ids["S"],), (ids["T"],))
+    route = tuple(ids[node] for node in ("S", "T") if node in ids)
+    if kind != "pinned and T1":
+        route = tuple(ids[node] for node in ("S", "B", "T"))
+    admission = "controlled" if kind == "controller and pinned ECMP" else "none"
+    pinned = ng.ForwardingModel(
+        ng.PinnedRoutes(("p",)),
+        admission=admission,
+        routes={"p": ng.RouteSpec(nodes=route)},
+    )
+    te = (
+        ng.Mesh("te", 1, ng.DistributedTE(), admission=admission)
+        if kind == "pinned and T1"
+        else ng.Mesh("te", 2, ng.DistributedTE(), admission=admission)
+        if kind == "T1 and pinned ECMP"
+        else ng.ForwardingModel(ng.CentralizedTE("optimized"))
+    )
+    items = [
+        Demand("pin", 10 if kind == "pinned and T1" else 4, flow, pinned),
+        Demand("te", 10 if kind == "pinned and T1" else 12, flow, te),
+    ]
+    if kind != "pinned and T1":
+        items.append(
+            Demand(
+                "ecmp",
+                10,
+                flow,
+                ng.ForwardingModel(ng.ShortestPaths(), admission=admission),
+            )
+        )
+    prep = ng_prepare(net, demands={"d": tuple(items)}, units=UnitsSettings(1))
+    return (
+        net,
+        tuple(items),
+        (
+            ng.Case()
+            if kind != "T1 and pinned ECMP"
+            else physical_case(prep, links=("A|T|0",))
+        ),
     )
 
-    real_case = placement._place_case
 
-    def tracking_case(prepared, query, case, *rest):
-        current["kind"] = case.kind
-        return real_case(prepared, query, case, *rest)
+@pytest.mark.parametrize(
+    "kind",
+    ["available", "pinned and T1", "T1 and pinned ECMP", "controller and pinned ECMP"],
+)
+def test_permuting_the_submitted_participants_changes_nothing(kind, monkeypatch):
+    net, rows, cut = _permutation_fixture(kind)
+    prepared = ng_prepare(net, demands={"d": rows}, units=UnitsSettings(1))
+    query = PlacementQuery("d")
+    opts = ng.Outputs(forwarding=True, edge_flows=True, loads=True, drops_by_edge=True)
+    from tests.result_values import snapshot
 
-    def tracking(prepared, query, mask, state, *rest):
-        current["state"] = state
-        return real_state(prepared, query, mask, state, *rest)
+    def go():
+        value = query.run(prepared, cases=(ng.Case(), cut), outputs=opts, workers=1)
+        installed = value.outputs.forwarding[0]._run(
+            cases=(cut,), outputs=replace(opts, forwarding=False), workers=1
+        )
+        return value, installed
 
-    def recording(*args):
-        created.append(real(*args))
-        return created[-1]
+    def readings(result):
+        return snapshot(
+            (
+                result.delivered,
+                result.admitted,
+                result.source_drops,
+                result.edge_drops,
+                result.outputs.edge_flows.links,
+                result.outputs.drops_by_edge.tolist(),
+            )
+        )
 
-    def apply(ledger, actions, *, mode, outputs=None, raises=mode):
-        if (current["kind"], current["state"], mode) == ("failure", target, raises):
-            raise ValueError(ROUND_LIMIT)
-        return real_apply(ledger, actions, mode=mode, outputs=outputs)
+    baseline = go()
+    expected = tuple(map(readings, baseline))
+    if kind == "available":
+        assert baseline[0].delivered.tolist() == [[5, 5], [5, 5]]
+        assert baseline[0].outputs.loads[0].tolist() == [[10, 0], [0, 0]]
+        assert baseline[0].outputs.edge_flows.links[0].tolist() == [
+            [[5, 0], [0, 0]],
+            [[5, 0], [0, 0]],
+        ]
+    place = core.place_priority
+    replay = core.replay_forwarding
+    for order in permutations(range(len(rows))):
 
-    monkeypatch.setattr(placement, "_place_case", tracking_case)
-    monkeypatch.setattr(placement, "_place_state", tracking)
-    monkeypatch.setattr(ngc, "FlowPolicy", recording)
-    monkeypatch.setattr(ngc, "apply_actions", apply)
-    analysis = place(prep, query)
-    monkeypatch.undo()
-    assert all(policy.program is None for policy in created)
-    raised = interaction == "ordered" or mode == ngc.BatchMode.SIMULTANEOUS
-    raised = raised or target == "converged"  # only converged sets up the controller
-    for case in analysis.cases:
-        for name, state in case.states.items():
-            if (case.case.kind, name) == ("failure", target) and raised:
-                assert state.failure == ForwardingFailure(ROUND_LIMIT)
-                assert state.rows == () and state.totals is None
-            else:
-                assert state.failure is None and state.rows
-    assert signature(place(prep, query)) == fresh
+        def permute_replay(graph, replays, order=order, **kwargs):
+            if isinstance(replays, core.PriorityPlacement):
+                return replay(graph, replays, **kwargs)
+            result = replay(graph, tuple(replays[j] for j in order), **kwargs)
+            return tuple(result[order.index(j)] for j in range(len(order)))
 
+        def permute_place(graph, claims, order=order, **kwargs):
+            rank = tuple(claims)
+            return place(
+                graph,
+                {rank[i]: claims[rank[i]] for i in order if i < len(rank)},
+                **kwargs,
+            )
 
-def test_without_a_budget_the_range_screen_scans_no_link(monkeypatch):
-    # Outgoing capacities enter the range screen only through a pool budget: an
-    # ordered step (no budget) never scans the links; a simultaneous one does.
-    import ngraph.analysis.preparation as preparation
-
-    scans = []
-    original = preparation.outgoing_units
-    monkeypatch.setattr(
-        preparation,
-        "outgoing_units",
-        lambda network, q: scans.append(q) or original(network, q),
-    )
-    ordered = TrafficMatrixPlacement(name="tm", demand_set="d", workers=1)
-    auto = UnitsSettings("auto")
-    prepare(pool_scenario(10, [ordered], "flatten", auto))
-    assert scans == []
-    prepare(pool_scenario(10, [step("tm")], "flatten", auto))
-    assert scans
+        with monkeypatch.context() as patch:
+            patch.setattr(core, "place_priority", permute_place)
+            patch.setattr(core, "replay_forwarding", permute_replay)
+            assert tuple(map(readings, go())) == expected, (kind, order)

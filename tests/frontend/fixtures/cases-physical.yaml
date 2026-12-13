@@ -1,0 +1,19 @@
+cases:
+- id: M05-twin-a-unit-of-rate-is-unavailable
+  use: ordinary
+  rules:
+  - s6-096
+  - s1-231
+  - s6-224
+  docs:
+  - |-
+    units: {rate: Mb/s}
+    network: {nodes: {a: {}, b: {}}, links: {l: {ends: [a, b], capacity: 10}}}
+    demands:
+      d: {source: a, rate: 5, destination: b}
+    questions:
+      fit: {type: placement, demands: d}
+    domains:
+      net: {nodes: '**', forwarding: {routing: shortest_paths}}
+  expect:
+  - answer: {question: fit, rate_unit: Mb/s, demands: {d: {asked: 5, delivered: 5, lost_capacity: 0, lost_path: 0, excused: 0}}}

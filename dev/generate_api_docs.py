@@ -18,6 +18,7 @@ import re
 import sys
 import types
 import typing
+from functools import cached_property
 from pathlib import Path
 
 
@@ -204,7 +205,11 @@ if os.path.exists("ngraph"):
 
 
 # The public API: each module's __all__, in page order. Nothing else is documented.
-PUBLIC_MODULES = ("ngraph", "ngraph.workflow", "ngraph.hardware", "ngraph.logging")
+PUBLIC_MODULES = (
+    "ngraph",
+    "ngraph.frontend",
+    "ngraph.logging",
+)
 
 
 def _defined_value(module_name, name):
@@ -266,7 +271,7 @@ def _entry_kind(name, obj):
     """``class``, ``enum``, ``function``, ``version`` or ``alias`` for a public name.
 
     A class or function is documented as itself only under its own name; any other
-    public value (``PhysicalAmount = float``, a union, a literal) is a type alias.
+    public value (``Number = float``, a union, a literal) is a type alias.
     """
     if name == "__version__":
         return "version"
@@ -333,12 +338,48 @@ def _union_text(annotation):
     )
 
 
+def _annotation(annotation, module):
+    """Render a type using importable names and expand private literal aliases."""
+    if annotation is inspect.Signature.empty:
+        return annotation
+    text = (
+        annotation
+        if isinstance(annotation, str)
+        else _union_text(annotation) or inspect.formatannotation(annotation)
+    )
+    model = sys.modules.get("netlab_model")
+    if model is not None:
+        for name, value in vars(model).items():
+            owner = getattr(value, "__module__", "")
+            if (
+                not name.startswith("_")
+                and owner.startswith("netlab_model.")
+                and getattr(value, "__name__", None) == name
+            ):
+                text = text.replace(f"{owner}.{name}", f"netlab_model.{name}")
+    root = sys.modules.get("ngraph")
+    if root is not None:
+        for name, owner in root._EXPORTS.items():
+            text = text.replace(f"{owner}.{name}", f"ngraph.{name}")
+    if module:
+
+        def resolve(match):
+            value = vars(module).get(match[0])
+            if typing.get_origin(value) is typing.Literal:
+                return inspect.formatannotation(value).removeprefix("typing.")
+            return match[0]
+
+        text = re.sub(r"\b_[A-Za-z]\w*\b", resolve, text)
+    return text
+
+
 def _signature(obj):
-    """``str(inspect.signature(obj))`` with unions rendered by ``_union_text``."""
+    """Print signatures with the same type spellings on supported interpreters."""
+    module = inspect.getmodule(obj)
 
     def shown(annotation):
-        text = _union_text(annotation)
-        return annotation if text is None else _Shown(text)
+        value = _annotation(annotation, module)
+        return value if value is inspect.Signature.empty else _Shown(value)
 
     sig = inspect.signature(obj)
     params = [
@@ -396,9 +437,7 @@ def get_class_info(cls):
         for field_name, field in cls.__dataclass_fields__.items():
             if field_name.startswith("_"):
                 continue
-            field_type = _union_text(field.type) or getattr(
-                field.type, "__name__", str(field.type)
-            )
+            field_type = _annotation(field.type, inspect.getmodule(cls))
 
             if field.default is not dataclasses.MISSING:
                 default_val = field.default
@@ -434,6 +473,29 @@ def get_class_info(cls):
                 }
             )
 
+    for name, descriptor in inspect.getmembers_static(cls):
+        if name.startswith("_"):
+            continue
+        if isinstance(descriptor, property):
+            getter = descriptor.fget
+        elif isinstance(descriptor, cached_property):
+            getter = descriptor.func
+        else:
+            continue
+        if getter is None:
+            continue
+        annotation = _annotation(
+            inspect.signature(getter).return_annotation, inspect.getmodule(getter)
+        )
+        info["attributes"].append(
+            {
+                "name": name,
+                "type": annotation if isinstance(annotation, str) else None,
+                "default": None,
+                "doc": inspect.getdoc(getter),
+            }
+        )
+
     return info
 
 
@@ -460,7 +522,7 @@ def document_entry(entry):
         doc += f"Also importable as {also}.\n\n"
 
     if kind == "version":
-        return doc + "The installed package version, a string.\n\n"
+        return doc + "The version of the loaded NetGraph package, a string.\n\n"
 
     if kind == "alias":
         doc += f"```python\n{entry['name']} = {entry['definition']}\n```\n\n"
@@ -485,7 +547,7 @@ def document_entry(entry):
     if info["attributes"]:
         doc += "**Attributes:**\n\n"
         for attr in info["attributes"]:
-            type_info = f" ({attr['type']})" if attr["type"] != "typing.Any" else ""
+            type_info = f" ({attr['type']})" if attr["type"] else ""
             default_info = f" = {attr['default']}" if attr["default"] else ""
             when = attr.get("none_when")
             none_info = (
@@ -496,7 +558,8 @@ def document_entry(entry):
                 else f": None when {when}"
             )
             # Keep attributes as a single-level list line to satisfy Markdown linters
-            doc += f"- `{attr['name']}`{type_info}{default_info}{none_info}\n"
+            detail = f" — {attr['doc'].splitlines()[0]}" if attr.get("doc") else ""
+            doc += f"- `{attr['name']}`{type_info}{default_info}{none_info}{detail}\n"
         doc += "\n"
 
     if info["methods"]:
@@ -532,10 +595,12 @@ def generate_api_documentation(output_to_file=False, modules=PUBLIC_MODULES):
 
 # Python API (generated)
 
-Every public name of NetGraph, generated from the docstrings: the `__all__` of `ngraph`, `ngraph.workflow`, `ngraph.hardware` and `ngraph.logging`, and nothing else. The [Python API](api.md) guide shows the same API by task, with examples.
+The public names in each module are listed in its `__all__` and documented in its docstrings. The [Python API](api.md) guide shows the API by task, with examples.
 
 """
     for module_name, entries in sections:
+        if not entries:
+            continue
         doc += f"## {module_name}\n\n"
         for entry in entries:
             doc += document_entry(entry)
@@ -543,7 +608,7 @@ Every public name of NetGraph, generated from the docstrings: the `__all__` of `
 
     doc += """## Errors
 
-`Scenario.from_yaml` refuses invalid input with `ValueError`, whose message starts with the field's path and value. A constructor refuses an invalid field with `ValueError` naming the field. Each entry's Raises section lists its other cases.
+Typed constructors identify invalid fields in their exceptions. The model reader in NetLab-Model reports invalid model documents. Each entry's Raises section describes its own errors.
 """
 
     if output_to_file:

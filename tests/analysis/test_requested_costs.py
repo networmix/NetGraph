@@ -1,25 +1,21 @@
 """Cost reports use delivered traffic and preserve marginal/path meanings."""
 
 import netgraph_core as ngc
+from netlab_model import DeliveredByPathCost, MarginalCurve
 
+import ngraph as t3api
+from ngraph import Flow
 from ngraph.analysis.costs import cost_distribution
-from ngraph.analysis.demands import resolve_demands
 from ngraph.analysis.placement import policy_roster, remove_policies, replace_matrix
-from ngraph.analysis.topology import compile_topology
-from ngraph.model.demand import DemandSet, DemandSpec, FlowPolicyPreset
-from ngraph.model.network import Link, Network, Node
-from ngraph.model.selectors import Selector
-from ngraph.results import DeliveredByPathCost, MarginalCurve
-from tests.prepared import prepare_network
+from ngraph.analysis.units import UnitsSettings
+from ngraph.model._typed_network import Network
+from ngraph.model.demand import Demand
+from tests.prepared import native_topology, prepare, prepare_network
 
 
 def test_shortest_sources_have_distinct_exact_cost_bins():
-    network = Network()
-    for name in ("a", "b", "t"):
-        network.add_node(Node(name))
-    network.add_link(Link("a", "t", 3, 2))
-    network.add_link(Link("b", "t", 4, 5))
-    topology = compile_topology(network, 1)
+    network = Network(("a", "b", "t"), (0, 1), (2, 2), (3, 4), (2, 5))
+    topology = native_topology(network, 1)
     config = ngc.FlowPolicyConfig(routing=ngc.ShortestPaths())
     destinations = [topology.node_id_by_name["t"]]
     result = ngc.evaluate_demand(
@@ -58,33 +54,29 @@ def test_shortest_sources_have_distinct_exact_cost_bins():
 
 
 def test_controller_curve_is_not_a_path_histogram():
-    network = Network()
-    for name in ("a", "b", "t"):
-        network.add_node(Node(name))
-    network.add_link(Link("a", "b", 2, 1))
-    network.add_link(Link("b", "t", 2, 2))
-    network.add_link(Link("a", "t", 3, 5))
+    network = Network(("a", "b", "t"), (0, 1, 0), (1, 2, 2), (2, 2, 3), (1, 2, 5))
     prepared = prepare_network(network)
-    topology = prepared.topology
-    demands = resolve_demands(
-        prepared,
-        DemandSet(
-            "load",
-            (
-                DemandSpec(
-                    Selector("^a$"),
-                    Selector("^t$"),
+    topology = prepared._topology
+    prepared = prepare(
+        prepared.network,
+        units=UnitsSettings(prepared.q),
+        demands={
+            "load": (
+                Demand(
+                    "controller",
                     5,
-                    FlowPolicyPreset.TE_MAXFLOW_UNLIM,
+                    Flow((0,), (2,)),
+                    forwarding=t3api.ForwardingModel(t3api.CentralizedTE("optimized")),
                 ),
-            ),
-        ),
+            )
+        },
     )
-    ledger, policies = policy_roster(topology, demands.demands, topology.disabled)
+    demands = prepared.rosters["load"]
+    ledger, policies = policy_roster(topology, demands._demands, topology.disabled)
     try:
         (result,) = replace_matrix(ledger, policies, [5])
         report, unavailable = cost_distribution(
-            topology, demands.demands[0].config, result, [2], topology.disabled
+            topology, demands._demands[0].config, result, [2], topology.disabled
         )
         assert isinstance(report, MarginalCurve)
         assert [(row.marginal_cost, row.units) for row in report.bins] == [

@@ -1,485 +1,648 @@
-"""Immutable demand declarations and native preset values."""
+"""Immutable forwarding and demand declarations."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import KW_ONLY, dataclass, field
-from enum import StrEnum
+from dataclasses import dataclass, field
 from fractions import Fraction
+from numbers import Integral
 from types import MappingProxyType
 from typing import Literal, TypeAlias
 
 import netgraph_core as ngc
 import numpy as np
+from numpy.typing import ArrayLike
 
-from ngraph.model.network import DirectedLink
-from ngraph.model.selectors.schema import Selector
+from ngraph._errors import InputError, InputPath, InputTypeError
+from ngraph.model._typed_network import DirectedLink
+from ngraph.model.elements import Elements
 from ngraph.utils.values import (
-    JSONValue,
+    Number,
+    as_fraction,
+    choice,
     collection,
-    exact_fraction,
-    frozen_attrs,
+    flag,
     integer,
-    optional_integer,
     optional_text,
     own,
-    physical,
-    shared_copy,
+    physical_amount,
     text,
 )
 
-PhysicalAmount = float
-"""A physical amount, such as a capacity or a volume, in whatever unit the scenario
-uses (for example Gbit/s), never in units of ``q``.
-"""
-
-
-class FlowPolicyPreset(StrEnum):
-    """Named questions with one immutable native configuration each."""
-
-    SHORTEST_PATHS_ECMP = "SHORTEST_PATHS_ECMP"
-    SHORTEST_PATHS_ECMP_LOSSY = "SHORTEST_PATHS_ECMP_LOSSY"
-    SHORTEST_PATHS_WCMP = "SHORTEST_PATHS_WCMP"
-    SHORTEST_PATHS_MAXFLOW = "SHORTEST_PATHS_MAXFLOW"
-    TE_MAXFLOW_UNLIM = "TE_MAXFLOW_UNLIM"
-    TE_ECMP_16_LSP = "TE_ECMP_16_LSP"
-    TE_ECMP_UP_TO_256_LSP = "TE_ECMP_UP_TO_256_LSP"
-
-
-PRESETS = MappingProxyType(
-    {
-        FlowPolicyPreset.SHORTEST_PATHS_ECMP: ngc.FlowPolicyConfig(
-            routing=ngc.ShortestPaths()
-        ),
-        FlowPolicyPreset.SHORTEST_PATHS_ECMP_LOSSY: ngc.FlowPolicyConfig(
-            routing=ngc.ShortestPaths(), admission=ngc.Admission.LOSSY
-        ),
-        FlowPolicyPreset.SHORTEST_PATHS_WCMP: ngc.FlowPolicyConfig(
-            routing=ngc.ShortestPaths(
-                allocation=ngc.RouteAllocation.WEIGHTED,
-                weight_basis=ngc.WeightBasis.CAPACITY,
-            )
-        ),
-        FlowPolicyPreset.SHORTEST_PATHS_MAXFLOW: ngc.FlowPolicyConfig(
-            routing=ngc.ShortestPaths(
-                allocation=ngc.RouteAllocation.OPTIMIZED,
-                source_allocation=ngc.SourceAllocation.OPTIMIZED,
-            )
-        ),
-        FlowPolicyPreset.TE_MAXFLOW_UNLIM: ngc.FlowPolicyConfig(
-            routing=ngc.CentralizedTE(source_allocation=ngc.SourceAllocation.OPTIMIZED)
-        ),
-        FlowPolicyPreset.TE_ECMP_16_LSP: ngc.FlowPolicyConfig(
-            routing=ngc.CentralizedTE(
-                source_allocation=ngc.SourceAllocation.OPTIMIZED,
-                tunnel_count=ngc.TunnelCount(16),
-                prefer_headroom=True,
-            )
-        ),
-        FlowPolicyPreset.TE_ECMP_UP_TO_256_LSP: ngc.FlowPolicyConfig(
-            routing=ngc.CentralizedTE(
-                source_allocation=ngc.SourceAllocation.OPTIMIZED,
-                tunnel_count=ngc.TunnelCount(256, up_to=True),
-                prefer_headroom=True,
-            )
-        ),
-    }
+_ALLOCATIONS = ("equal", "weighted", "optimized")
+_TIES = (
+    "fewer_hops",
+    "higher_capacity",
+    "higher_available_capacity",
+    "higher_headroom",
 )
-
-
-@dataclass(frozen=True)
-class SupportSpec:
-    """A named DAG of directed links that pinned routes can follow (``supports`` in
-    YAML).
-    """
-
-    edges: tuple[DirectedLink, ...]
-
-    def __post_init__(self) -> None:
-        edges = collection(self.edges, "support.edges")
-        if not edges:
-            raise ValueError(
-                f"support.edges: expected at least one edge, got {self.edges!r}"
-            )
-        if not all(isinstance(edge, DirectedLink) for edge in edges):
-            raise TypeError(
-                f"support.edges: expected DirectedLink values, got {self.edges!r}"
-            )
-        object.__setattr__(self, "edges", edges)
-
-
-@dataclass(frozen=True)
-class EdgeWeight:
-    """One explicit integer weight on a directed link."""
-
-    edge: DirectedLink
-    value: int
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.edge, DirectedLink):
-            raise TypeError(f"weight.edge: expected DirectedLink, got {self.edge!r}")
-        own(self, value=integer(self.value, "weight.value", maximum=1 << 62))
-
-
-@dataclass(frozen=True)
-class WeightSpec:
-    """A named vector of explicit edge weights (``weights`` in YAML); unlisted edges
-    weigh 0.
-    """
-
-    entries: tuple[EdgeWeight, ...]
-
-    def __post_init__(self) -> None:
-        entries = collection(self.entries, "weights.entries")
-        if not all(isinstance(entry, EdgeWeight) for entry in entries):
-            raise TypeError(
-                f"weights.entries: expected EdgeWeight values, got {self.entries!r}"
-            )
-        object.__setattr__(self, "entries", entries)
+_LIMIT = 1 << 62
 
 
 @dataclass(frozen=True)
 class RouteSpec:
-    """A named route from its head: a node path, an edge path or a named support, with
-    an integer weight.
-    """
+    """One physical node path, link path or named support."""
 
-    head: str
-    nodes: tuple[str, ...] | None = None
-    edges: tuple[DirectedLink, ...] | None = None
+    nodes: Sequence[int] | None = None
+    links: Sequence[int] | None = None
     support: str | None = None
+    head: int | None = None
     weight: int = 1
 
     def __post_init__(self) -> None:
-        if sum((v is not None for v in (self.nodes, self.edges, self.support))) != 1:
-            raise ValueError("route: specify exactly one of nodes, edges or support")
-        nodes = edges = None
+        if sum(v is not None for v in (self.nodes, self.links, self.support)) != 1:
+            raise InputError((), "write exactly one of nodes, links or support", self)
+        head = None if self.head is None else integer(self.head, ("head",))
         if self.nodes is not None:
             nodes = tuple(
-                text(node, "route.nodes")
-                for node in collection(self.nodes, "route.nodes")
+                integer(node, ("nodes", i))
+                for i, node in enumerate(collection(self.nodes, ("nodes",)))
             )
             if len(nodes) < 2:
-                raise ValueError(
-                    f"route.nodes: a node route needs at least two nodes, got {nodes!r}"
+                raise InputError(
+                    ("nodes",), "a node route needs at least two nodes", nodes
                 )
-        if self.edges is not None:
-            edges = collection(self.edges, "route.edges")
-            if not all(isinstance(edge, DirectedLink) for edge in edges):
-                raise TypeError(
-                    f"route.edges: expected DirectedLink values, got {self.edges!r}"
+            if head is not None:
+                reason = (
+                    "head disagrees with the first node"
+                    if head != nodes[0]
+                    else "omit head on a node route"
                 )
-            if not edges:
-                raise ValueError("route.edges: an edge route needs at least one edge")
+                raise InputError(("head",), reason, head)
+            own(self, nodes=nodes)
+        if self.links is not None:
+            links = tuple(
+                integer(link, ("links", i))
+                for i, link in enumerate(collection(self.links, ("links",)))
+            )
+            if not links:
+                raise InputError(
+                    ("links",), "a link route needs at least one link", links
+                )
+            if len(links) == 1 and head is None:
+                raise InputError(
+                    ("head",), "write the sending node for a one-link route", head
+                )
+            own(self, links=links)
+        if self.support is not None and head is None:
+            raise InputError(
+                ("head",), "write the sending node for a support route", head
+            )
         own(
             self,
-            head=text(self.head, "route.head"),
-            nodes=nodes,
-            edges=edges,
-            support=optional_text(self.support, "route.support"),
-            weight=integer(self.weight, "route.weight", maximum=1 << 62),
+            head=head,
+            support=optional_text(self.support, ("support",)),
+            weight=integer(self.weight, ("weight",), maximum=_LIMIT),
         )
+
+
+def _pinned_options(record: PinnedRoutes | PinnedDAG) -> None:
+    allocation = (
+        None
+        if record.allocation is None
+        else choice(record.allocation, ("allocation",), ("equal", "weighted"))
+    )
+    weights = optional_text(record.edge_weights, ("edge_weights",))
+    if weights is not None and allocation != "weighted":
+        raise InputError(
+            ("edge_weights",),
+            "write allocation='weighted' to use edge_weights",
+            weights,
+        )
+    residual = None
+    if record.residual is not None:
+        if weights is not None:
+            raise InputError(
+                ("residual",), "write edge_weights or residual", record.residual
+            )
+        if allocation != "weighted":
+            raise InputError(
+                ("residual",),
+                "write allocation='weighted' to use residual",
+                record.residual,
+            )
+        value = np.asarray(record.residual, dtype=object)
+        if value.ndim != 2 or value.shape[1] != 2:
+            raise InputError(
+                ("residual",), "expected [link, 2] residual units", record.residual
+            )
+        residual = tuple(
+            tuple(
+                integer(v, ("residual", i, j), maximum=_LIMIT)
+                for j, v in enumerate(row)
+            )
+            for i, row in enumerate(value)
+        )
+    own(record, allocation=allocation, edge_weights=weights, residual=residual)
 
 
 @dataclass(frozen=True)
 class PinnedRoutes:
-    """A pinned model over named routes, in order: its admission and, for a DAG, its
-    allocation and weights.
-    """
+    """Each named route has its own split context."""
 
-    routes: tuple[str, ...]
-    admission: ngc.Admission = ngc.Admission.LOSSLESS
-    allocation: ngc.RouteAllocation | None = None
-    weight_basis: ngc.WeightBasis | None = None
+    routes: Sequence[str]
+    allocation: Literal["equal", "weighted"] | None = None
     edge_weights: str | None = None
+    residual: ArrayLike | None = None
 
     def __post_init__(self) -> None:
         routes = tuple(
-            text(name, "pinned.routes")
-            for name in collection(self.routes, "pinned.routes")
+            text(name, ("routes", i))
+            for i, name in enumerate(collection(self.routes, ("routes",)))
         )
         if not routes:
-            raise ValueError("pinned.routes: expected a nonempty ordered list")
-        if not isinstance(self.admission, ngc.Admission):
-            raise ValueError(
-                f"pinned.admission: expected lossless or lossy, got {self.admission!r}"
-            )
-        if self.allocation not in (
-            None,
-            ngc.RouteAllocation.EQUAL,
-            ngc.RouteAllocation.WEIGHTED,
-        ):
-            raise ValueError(
-                f"pinned.allocation: expected equal or weighted, got {self.allocation!r}"
-            )
-        if self.weight_basis not in (
-            None,
-            ngc.WeightBasis.CAPACITY,
-            ngc.WeightBasis.EXPLICIT,
-        ):
-            raise ValueError(
-                "pinned.weight_basis: expected capacity or explicit, "
-                f"got {self.weight_basis!r}"
-            )
-        edge_weights = optional_text(self.edge_weights, "pinned.edge_weights")
-        if self.allocation != ngc.RouteAllocation.WEIGHTED and (
-            self.weight_basis is not None or edge_weights is not None
-        ):
-            raise ValueError("pinned: weights require weighted allocation")
-        if (self.weight_basis == ngc.WeightBasis.EXPLICIT) != (
-            edge_weights is not None
-        ):
-            raise ValueError(
-                "pinned: explicit basis requires named edge_weights and conversely"
-            )
-        own(self, routes=routes, edge_weights=edge_weights)
+            raise InputError(("routes",), "expected a nonempty ordered list", routes)
+        own(self, routes=routes)
+        _pinned_options(self)
 
 
 @dataclass(frozen=True)
-class _ShortestPathsInput:
-    allocation: ngc.RouteAllocation = ngc.RouteAllocation.EQUAL
-    source_allocation: ngc.SourceAllocation | None = None
-    weight_basis: ngc.WeightBasis | None = None
+class PinnedDAG:
+    """One named support shares a split context across all sources."""
+
+    support: str
+    allocation: Literal["equal", "weighted"] | None = None
     edge_weights: str | None = None
-    tie_break: ngc.RouteTieBreak = ngc.RouteTieBreak.FEWER_HOPS
+    residual: ArrayLike | None = None
+
+    def __post_init__(self) -> None:
+        own(self, support=text(self.support, ("support",)))
+        _pinned_options(self)
+
+
+@dataclass(frozen=True)
+class ShortestPaths:
+    """Route on shortest paths with equal, weighted or optimized allocation.
+
+    Equal splitting is the default. Weighted splitting uses link capacities
+    or a named set of edge weights.
+    """
+
+    allocation: Literal["equal", "weighted", "optimized"] = "equal"
+    source_allocation: Literal["equal", "weighted", "optimized"] | None = None
+    edge_weights: str | None = None
+    tie_break: Literal[
+        "fewer_hops", "higher_capacity", "higher_available_capacity", "higher_headroom"
+    ] = "fewer_hops"
     multipath: bool = True
     parallel_edges: bool = True
 
-
-@dataclass(frozen=True)
-class _DistributedTEInput:
-    tunnel_count: ngc.TunnelCount
-    cost_ceiling: ngc.AbsoluteCost | ngc.CostStretch | None = None
-    min_unreserved_bandwidth: PhysicalAmount = 0
-    tie_break: ngc.RouteTieBreak = ngc.RouteTieBreak.FEWER_HOPS
-    parallel_edges: bool = True
-
-
-@dataclass(frozen=True)
-class _CentralizedTEInput:
-    source_allocation: ngc.SourceAllocation
-    tunnel_count: ngc.TunnelCount | None = None
-    prefer_headroom: bool = False
-
-
-@dataclass(frozen=True)
-class _ParsedModel:
-    routing: _ShortestPathsInput | _DistributedTEInput | _CentralizedTEInput
-    admission: ngc.Admission = ngc.Admission.LOSSLESS
-
-
-DemandPolicy: TypeAlias = (
-    ngc.FlowPolicyConfig | FlowPolicyPreset | PinnedRoutes | _ParsedModel
-)
-"""A demand's declared model: a native config, a preset, named pinned routes
-or a parsed YAML model."""
-
-
-@dataclass(frozen=True)
-class DemandSpec:
-    """One declared demand: endpoints, physical volume, model, identity, priority and
-    expansion modes.
-    """
-
-    source: Selector
-    target: Selector
-    volume: PhysicalAmount
-    policy: DemandPolicy = FlowPolicyPreset.SHORTEST_PATHS_ECMP
-    id: str | None = None
-    priority: int = 0
-    mode: Literal["combine", "pairwise"] = "combine"
-    group_mode: Literal["flatten", "per_group", "group_pairwise"] = "flatten"
-    attrs: Mapping[str, JSONValue] = field(default_factory=dict)
-    _: KW_ONLY
-    # Its YAML declaration, kept by dataclasses.replace: refusal label,
-    # position in the declared list and row of an expand block.
-    yaml_label: str | None = field(default=None, compare=False, repr=False)
-    declaration_ordinal: int | None = field(default=None, compare=False, repr=False)
-    expand_leaf_index: int | None = field(default=None, compare=False, repr=False)
-    __copy__ = __deepcopy__ = shared_copy
-
     def __post_init__(self) -> None:
-        if not isinstance(self.source, Selector) or not isinstance(
-            self.target, Selector
-        ):
-            raise TypeError(
-                f"demand endpoints require Selector values, got {(self.source, self.target)!r}"
-            )
-        if not isinstance(self.mode, str) or self.mode not in ("combine", "pairwise"):
-            raise ValueError(
-                f"demand.mode: expected combine or pairwise, got {self.mode!r}"
-            )
-        if not isinstance(self.group_mode, str) or self.group_mode not in (
-            "flatten",
-            "per_group",
-            "group_pairwise",
-        ):
-            raise ValueError(f"demand.group_mode: unknown mode {self.group_mode!r}")
         own(
             self,
-            volume=physical(self.volume, "demand.volume"),
-            id=optional_text(self.id, "demand.id"),
-            priority=integer(self.priority, "demand.priority", minimum=-(1 << 63)),
-            mode=str.__str__(self.mode),
-            group_mode=str.__str__(self.group_mode),
-            yaml_label=optional_text(self.yaml_label, "demand.yaml_label"),
-            declaration_ordinal=optional_integer(
-                self.declaration_ordinal, "demand.declaration_ordinal"
-            ),
-            expand_leaf_index=optional_integer(
-                self.expand_leaf_index, "demand.expand_leaf_index"
-            ),
+            allocation=choice(self.allocation, ("allocation",), _ALLOCATIONS),
+            source_allocation=None
+            if self.source_allocation is None
+            else choice(self.source_allocation, ("source_allocation",), _ALLOCATIONS),
+            edge_weights=optional_text(self.edge_weights, ("edge_weights",)),
+            tie_break=choice(self.tie_break, ("tie_break",), _TIES),
+            multipath=flag(self.multipath, ("multipath",)),
+            parallel_edges=flag(self.parallel_edges, ("parallel_edges",)),
         )
-        if not isinstance(
-            self.policy,
-            (ngc.FlowPolicyConfig, FlowPolicyPreset, PinnedRoutes, _ParsedModel),
-        ):
-            raise TypeError(
-                f"demand.policy: expected a native configuration, preset or declared routing model, got {self.policy!r}"
+        if self.edge_weights is not None and self.allocation != "weighted":
+            raise InputError(
+                ("edge_weights",),
+                "write allocation='weighted' to use edge_weights",
+                self.edge_weights,
             )
-        object.__setattr__(self, "attrs", frozen_attrs(self.attrs, "attrs"))
+        self._native(None if self.edge_weights is None else [0])
+
+    def _native(self, edge_weights) -> ngc.ShortestPaths:
+        basis = None
+        if self.allocation == "weighted":
+            basis = (
+                ngc.WeightBasis.EXPLICIT
+                if edge_weights is not None
+                else ngc.WeightBasis.CAPACITY
+            )
+        return ngc.ShortestPaths(
+            allocation=ngc.RouteAllocation.__members__[self.allocation.upper()],
+            source_allocation=None
+            if self.source_allocation is None
+            else ngc.SourceAllocation.__members__[self.source_allocation.upper()],
+            weight_basis=basis,
+            edge_weights=edge_weights,
+            tie_break=ngc.RouteTieBreak.__members__[self.tie_break.upper()],
+            multipath=self.multipath,
+            parallel_edges=self.parallel_edges,
+        )
+
+
+def _cost_stretch(value: int | Fraction) -> Fraction:
+    path = ("max_stretch",)
+    if isinstance(value, (bool, np.bool_, np.timedelta64)) or not isinstance(
+        value, (Integral, Fraction)
+    ):
+        raise InputTypeError(path, "expected an integer or Fraction", value)
+    stretch = Fraction(physical_amount(value, path))
+    if stretch < 1:
+        raise InputError(path, "stretch must be at least one", value)
+    if stretch.numerator >= 1 << 63 or stretch.denominator >= 1 << 63:
+        raise InputError(path, "stretch fraction components must be below 2^63", value)
+    return stretch
 
 
 @dataclass(frozen=True)
-class DemandSet:
-    """A named list of demand declarations."""
+class DistributedTE:
+    """Constraint-based routing for an exact-count mesh."""
 
-    name: str
-    demands: tuple[DemandSpec, ...]
+    max_metric: int | None = None
+    max_stretch: int | Fraction | None = None
+    min_unreserved_bandwidth: Number = 0
+    tie_break: Literal[
+        "fewer_hops", "higher_capacity", "higher_available_capacity", "higher_headroom"
+    ] = "fewer_hops"
+    parallel_edges: bool = True
 
     def __post_init__(self) -> None:
-        name = text(self.name, "demand set name")
-        demands = collection(self.demands, f"demand set {name}.demands")
-        if not all(isinstance(demand, DemandSpec) for demand in demands):
-            raise TypeError(
-                f"demand set {name}.demands: expected DemandSpec values, got {self.demands!r}"
+        metric = (
+            None
+            if self.max_metric is None
+            else integer(self.max_metric, ("max_metric",), maximum=1 << 63)
+        )
+        stretch = None
+        if self.max_stretch is not None:
+            if metric is not None:
+                raise InputError(
+                    ("max_stretch",),
+                    "write max_metric or max_stretch",
+                    self.max_stretch,
+                )
+            stretch = _cost_stretch(self.max_stretch)
+        own(
+            self,
+            max_metric=metric,
+            max_stretch=stretch,
+            min_unreserved_bandwidth=physical_amount(
+                self.min_unreserved_bandwidth, ("min_unreserved_bandwidth",)
+            ),
+            tie_break=choice(self.tie_break, ("tie_break",), _TIES),
+            parallel_edges=flag(self.parallel_edges, ("parallel_edges",)),
+        )
+
+
+@dataclass(frozen=True)
+class CentralizedTE:
+    """Centralized routing, with LSPs only when used in a mesh."""
+
+    source_allocation: Literal["equal", "weighted", "optimized"]
+    source_weights: Mapping[int, int] | None = field(default=None, hash=False)
+    support: str | None = None
+    prefer_headroom: bool = False
+
+    def __post_init__(self) -> None:
+        allocation = choice(
+            self.source_allocation, ("source_allocation",), _ALLOCATIONS
+        )
+        weights = self.source_weights
+        if (weights is not None) != (allocation == "weighted"):
+            raise InputError(
+                ("source_weights",),
+                "source_weights are required with weighted source allocation only",
+                weights,
             )
-        own(self, name=name, demands=demands)
+        if weights is not None:
+            if not isinstance(weights, Mapping):
+                raise InputTypeError(
+                    ("source_weights",),
+                    "expected a mapping from source to weight",
+                    weights,
+                )
+            weights = MappingProxyType(
+                {
+                    integer(key, ("source_weights",)): integer(
+                        value, ("source_weights", key), maximum=_LIMIT
+                    )
+                    for key, value in weights.items()
+                }
+            )
+        own(
+            self,
+            source_allocation=allocation,
+            source_weights=weights,
+            support=optional_text(self.support, ("support",)),
+            prefer_headroom=flag(self.prefer_headroom, ("prefer_headroom",)),
+        )
 
 
-ExactShare: TypeAlias = int | str | Fraction
-"""An exact share: an integer, a ``p/q`` or decimal string, or a Fraction."""
+def _mapping(values, path, convert):
+    if not isinstance(values, Mapping):
+        raise InputTypeError(path, "expected a mapping", values)
+    return MappingProxyType(
+        {text(key, path): convert(value, (*path, key)) for key, value in values.items()}
+    )
 
 
-def _share(value: object, label: str) -> Fraction:
-    if isinstance(value, (float, np.floating)):
-        try:
-            share = Fraction(integer(value, label, minimum=None))
-        except ValueError as exc:
-            raise ValueError(
-                f"{label}: expected an exact share (integer, fraction string or Fraction), got {value!r}"
-            ) from exc
-    else:
-        share = exact_fraction(value, label)
-    if share < 0:
-        raise ValueError(f"{label}: expected a nonnegative share, got {value!r}")
-    return share
+def _directed(value, path) -> DirectedLink:
+    if not isinstance(value, DirectedLink):
+        raise InputTypeError(path, "expected DirectedLink", value)
+    return value
 
 
-def _children(values: Sequence[object], label: str) -> tuple[GroupChild, ...]:
-    raw_values = values
-    values = collection(values, label)
-    children = tuple(child for child in values if isinstance(child, GroupChild))
-    if len(children) != len(values):
-        raise TypeError(f"{label}: expected GroupChild values, got {raw_values!r}")
-    if not children:
-        raise ValueError(f"{label}: expected at least one child")
-    return children
+def _support(values, path):
+    return tuple(
+        _directed(value, (*path, i)) for i, value in enumerate(collection(values, path))
+    )
 
 
-@dataclass(frozen=True, init=False)
-class GroupChild:
-    """A member edge, or a conditional subtree, with its share within its parent.
+def _weights(values, path):
+    result = []
+    for i, value in enumerate(collection(values, path)):
+        loc = (*path, i)
+        pair = collection(value, loc)
+        if len(pair) != 2:
+            raise InputError(loc, "expected a (DirectedLink, weight) pair", value)
+        result.append(
+            (_directed(pair[0], (*loc, 0)), integer(pair[1], (*loc, 1), maximum=_LIMIT))
+        )
+    return tuple(result)
 
-    Exactly one of ``edge`` and ``children`` is set, and the share is
-    nonnegative, stored as a Fraction; preparation checks the tree against the
-    network (edges leaving the router, zero shares, duplicates).
+
+def _route(value, path) -> RouteSpec:
+    if not isinstance(value, RouteSpec):
+        raise InputTypeError(path, "expected RouteSpec", value)
+    return value
+
+
+@dataclass(frozen=True)
+class ForwardingModel:
+    """Routing and admission for traffic not laid out as a mesh."""
+
+    routing: ShortestPaths | CentralizedTE | PinnedRoutes | PinnedDAG | WCMPController
+    admission: Literal["controlled", "none"] = "controlled"
+    name: str | None = None
+    routes: Mapping[str, RouteSpec] = field(default_factory=dict, hash=False)
+    supports: Mapping[str, Sequence[DirectedLink]] = field(
+        default_factory=dict, hash=False
+    )
+    weights: Mapping[str, Sequence[tuple[DirectedLink, int]]] = field(
+        default_factory=dict, hash=False
+    )
+
+    def __post_init__(self) -> None:
+        routing = self.routing
+        if isinstance(routing, DistributedTE):
+            raise InputError(
+                ("routing",), "distributed TE lays LSPs: write it in a Mesh", routing
+            )
+        if not isinstance(
+            routing,
+            (ShortestPaths, CentralizedTE, PinnedRoutes, PinnedDAG, WCMPController),
+        ):
+            raise InputTypeError(("routing",), "write a typed routing record", routing)
+        if isinstance(routing, CentralizedTE) and routing.prefer_headroom:
+            raise InputError(
+                ("routing", "prefer_headroom"), "prefer_headroom requires a Mesh", True
+            )
+        admission = choice(self.admission, ("admission",), ("controlled", "none"))
+        if isinstance(routing, WCMPController) and admission != "controlled":
+            raise InputError(
+                ("admission",),
+                "WCMPController requires controlled admission",
+                admission,
+            )
+        own(
+            self,
+            admission=admission,
+            name=optional_text(self.name, ("name",)),
+            routes=_mapping(self.routes, ("routes",), _route),
+            supports=_mapping(self.supports, ("supports",), _support),
+            weights=_mapping(self.weights, ("weights",), _weights),
+        )
+
+
+@dataclass(frozen=True)
+class Mesh:
+    """A named counted TE forwarding declaration. Only centralized TE reads supports."""
+
+    name: str
+    count: int
+    routing: CentralizedTE | DistributedTE
+    up_to: bool = False
+    admission: Literal["controlled", "none"] = "controlled"
+    supports: Mapping[str, Sequence[DirectedLink]] = field(
+        default_factory=dict, hash=False
+    )
+
+    def __post_init__(self) -> None:
+        count = integer(self.count, ("count",), minimum=1, maximum=10001)
+        routing = self.routing
+        if not isinstance(routing, (CentralizedTE, DistributedTE)):
+            raise InputTypeError(
+                ("routing",), "write CentralizedTE or DistributedTE", routing
+            )
+        up_to = flag(self.up_to, ("up_to",))
+        if isinstance(routing, DistributedTE) and up_to:
+            raise InputError(
+                ("count",),
+                "an up-to count is supported for CentralizedTE only; write an exact count",
+                count,
+            )
+        supports = _mapping(self.supports, ("supports",), _support)
+        if isinstance(routing, DistributedTE) and supports:
+            raise InputError(
+                ("supports",), "only CentralizedTE reads a support", self.supports
+            )
+        if (
+            isinstance(routing, CentralizedTE)
+            and routing.source_allocation == "weighted"
+        ):
+            raise InputError(
+                ("routing", "source_allocation"),
+                "weighted source allocation requires a ForwardingModel without LSPs",
+                "weighted",
+            )
+        own(
+            self,
+            name=text(self.name, ("name",)),
+            count=count,
+            up_to=up_to,
+            admission=choice(self.admission, ("admission",), ("controlled", "none")),
+            supports=supports,
+        )
+
+
+def native_admission(admission: Literal["controlled", "none"]) -> ngc.Admission:
+    """Lower the engine's admission control setting to the native API."""
+    return ngc.Admission.LOSSLESS if admission == "controlled" else ngc.Admission.LOSSY
+
+
+DemandPolicy: TypeAlias = ForwardingModel | Mesh
+
+
+@dataclass(frozen=True)
+class Flow:
+    """Ordered physical endpoints of a demand leaf or query row.
+
+    The nonempty sets are disjoint, or both name the same single node.
     """
 
-    share: Fraction
-    edge: DirectedLink | None
-    children: tuple[GroupChild, ...] | None
+    sources: Sequence[int]
+    destinations: Sequence[int]
 
-    def __init__(
-        self,
-        share: ExactShare = 1,
-        edge: DirectedLink | None = None,
-        children: Sequence[GroupChild] | None = None,
-    ) -> None:
-        object.__setattr__(self, "share", _share(share, "group_child.share"))
-        if edge is not None and not isinstance(edge, DirectedLink):
-            raise TypeError(f"group_child.edge: expected DirectedLink, got {edge!r}")
-        if (edge is None) == (children is None):
-            raise ValueError("group_child: expected exactly one of edge and children")
-        object.__setattr__(self, "edge", edge)
-        if children is not None:
-            children = _children(children, "group_child.children")
-        object.__setattr__(self, "children", children)
+    def __post_init__(self) -> None:
+        sources = _flow_end(self.sources, ("sources",))
+        path = ("destinations",)
+        destinations = _flow_end(self.destinations, path)
+        if not (len(sources) == 1 and sources == destinations) and not set(
+            sources
+        ).isdisjoint(destinations):
+            raise InputError(
+                path,
+                "sources and destinations must be disjoint or one node",
+                self.destinations,
+            )
+        own(self, sources=sources, destinations=destinations)
 
 
-@dataclass(frozen=True, init=False)
+def _flow_end(values, path: InputPath) -> tuple[int, ...]:
+    indices = tuple(
+        integer(index, (*path, i)) for i, index in enumerate(collection(values, path))
+    )
+    if not indices or len(indices) != len(set(indices)):
+        raise InputError(path, "expected nonempty distinct node indices", values)
+    return indices
+
+
+@dataclass(frozen=True)
+class Unplaced:
+    """A share accounted for under the caller's reason."""
+
+    reason: str
+
+    def __post_init__(self) -> None:
+        own(self, reason=text(self.reason, ("reason",)))
+
+
+@dataclass(frozen=True)
+class Split:
+    """Divide units equally over children, with extras assigned in given order."""
+
+    children: tuple[Flow | Unplaced | Split, ...]
+
+    def __post_init__(self) -> None:
+        children = collection(self.children, ("children",))
+        if not children:
+            raise InputError(("children",), "expected at least one child", children)
+        if not all(isinstance(child, (Flow, Unplaced, Split)) for child in children):
+            raise InputTypeError(
+                ("children",), "expected Flow, Unplaced or Split values", children
+            )
+        own(self, children=children)
+
+
+@dataclass(frozen=True)
+class Demand:
+    """An exact physical offer divided by the caller's flow tree.
+
+    Every leaf avoids the physical nodes, links and directions in `exclude`.
+    """
+
+    id: str
+    rate: Number
+    flows: Flow | Unplaced | Split
+    forwarding: DemandPolicy
+    priority: int = 0
+    exclude: Elements = Elements()
+
+    def __post_init__(self) -> None:
+        name = text(self.id, ("id",))
+        rate = physical_amount(self.rate, ("rate",))
+        if not isinstance(self.flows, (Flow, Unplaced, Split)):
+            raise InputTypeError(
+                ("flows",), "expected Flow, Unplaced or Split", self.flows
+            )
+        if not isinstance(self.exclude, Elements):
+            raise InputTypeError(("exclude",), "expected Elements", self.exclude)
+        own(
+            self,
+            id=name,
+            rate=rate,
+            priority=integer(self.priority, ("priority",), minimum=-(1 << 63)),
+        )
+
+
+@dataclass(frozen=True)
 class ControllerGroup:
-    """A root group of one router: its share is a fixed cap, normalized once."""
+    """A member edge or a subtree and its share within its parent."""
 
-    children: tuple[GroupChild, ...]
-    share: Fraction
+    share: Number = 1
+    edge: DirectedLink | None = None
+    children: Sequence[ControllerGroup] = ()
 
-    def __init__(self, children: Sequence[GroupChild], share: ExactShare = 1) -> None:
-        object.__setattr__(self, "share", _share(share, "controller_group.share"))
-        object.__setattr__(
-            self, "children", _children(children, "controller_group.children")
+    def __post_init__(self) -> None:
+        children = collection(self.children, ("children",))
+        for i, child in enumerate(children):
+            if not isinstance(child, ControllerGroup):
+                raise InputTypeError(("children", i), "expected ControllerGroup", child)
+        if self.edge is not None:
+            _directed(self.edge, ("edge",))
+        if (self.edge is None) == (not children):
+            raise InputError((), "write exactly one of edge and children", self)
+        own(
+            self,
+            share=as_fraction(physical_amount(self.share, ("share",))),
+            children=children,
         )
 
 
 @dataclass(frozen=True)
 class ForwardingGroup:
-    """The declared root groups of one router."""
+    """The root groups of one router."""
 
-    router: str
-    groups: tuple[ControllerGroup, ...]
-
-    def __post_init__(self) -> None:
-        router = text(self.router, "forwarding_group.router")
-        groups = collection(self.groups, "forwarding_group.groups")
-        if not all(isinstance(group, ControllerGroup) for group in groups):
-            raise TypeError(
-                f"forwarding_group.groups: expected ControllerGroup values, got {self.groups!r}"
-            )
-        if not groups:
-            raise ValueError("forwarding_group.groups: expected at least one group")
-        own(self, router=router, groups=groups)
-
-
-@dataclass(frozen=True)
-class RoutingDomain:
-    """One IGP domain and the BGP-edge routers around it."""
-
-    igp_domain: Selector
-    bgp_edge: Selector
+    router: int
+    groups: Sequence[ControllerGroup]
 
     def __post_init__(self) -> None:
-        if not isinstance(self.igp_domain, Selector) or not isinstance(
-            self.bgp_edge, Selector
+        groups = collection(self.groups, ("groups",))
+        if not groups or any(
+            not isinstance(group, ControllerGroup) for group in groups
         ):
-            raise TypeError(
-                f"routing: expected Selector populations, got {(self.igp_domain, self.bgp_edge)!r}"
+            raise InputError(
+                ("groups",),
+                "write one or more ControllerGroups",
+                groups,
             )
+        own(self, router=integer(self.router, ("router",)), groups=groups)
 
 
 @dataclass(frozen=True)
 class WCMPController:
-    """Which routers the controller programs for SHORTEST_PATHS_WCMP demands."""
+    """Program weighted shortest paths for a roster."""
 
     scope: Literal["next_hop", "group", "all_routers"] = "next_hop"
+    igp_domain: Sequence[int] = ()
+    bgp_edge: Sequence[int] = ()
+    forwarding_groups: Sequence[ForwardingGroup] = ()
 
     def __post_init__(self) -> None:
-        if not isinstance(self.scope, str) or self.scope not in (
-            "next_hop",
-            "group",
-            "all_routers",
-        ):
-            raise ValueError(
-                "wcmp_controller.scope: expected next_hop, group or all_routers, "
-                f"got {self.scope!r}"
+        for name in ("igp_domain", "bgp_edge"):
+            own(
+                self,
+                **{
+                    name: tuple(
+                        integer(node, (name, i))
+                        for i, node in enumerate(
+                            collection(getattr(self, name), (name,))
+                        )
+                    )
+                },
             )
-        own(self, scope=str.__str__(self.scope))
+        groups = collection(self.forwarding_groups, ("forwarding_groups",))
+        seen = set()
+        for i, group in enumerate(groups):
+            path = ("forwarding_groups", i)
+            if not isinstance(group, ForwardingGroup):
+                raise InputTypeError(path, "expected ForwardingGroup", group)
+            if group.router in seen:
+                raise InputError(
+                    (*path, "router"),
+                    f"router {group.router} is named twice",
+                    group.router,
+                )
+            seen.add(group.router)
+        own(
+            self,
+            scope=choice(self.scope, ("scope",), ("next_hop", "group", "all_routers")),
+            forwarding_groups=groups,
+        )

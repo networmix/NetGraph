@@ -6,16 +6,16 @@ from types import MappingProxyType
 from typing import Literal
 
 import netgraph_core as ngc
-
-from ngraph.analysis.topology import PreparedTopology
-from ngraph.results import (
-    CostReport,
-    CostUnavailableReason,
+import numpy as np
+from netlab_model import (
     DeliveredByPathCost,
     MarginalCostBin,
     MarginalCurve,
     PathCostBin,
 )
+
+from ngraph.analysis.topology import _Topology
+from ngraph.results import CostReport, CostUnavailableReason
 
 
 def uses_marginal_curve(model) -> bool:
@@ -28,8 +28,19 @@ def uses_marginal_curve(model) -> bool:
     )
 
 
+def path_cost_report(bins: Mapping[int, int], *, pooled: bool) -> DeliveredByPathCost:
+    """Publish nonempty bins in cost order, excluding the pool's virtual hop from physical cost."""
+    return DeliveredByPathCost(
+        "analysis_graph" if pooled else "physical_network",
+        tuple(
+            PathCostBin(cost, cost - int(pooled), delivered)
+            for cost, delivered in sorted(bins.items())
+        ),
+    )
+
+
 def cost_distribution(
-    topology: PreparedTopology,
+    topology: _Topology,
     config: ngc.FlowPolicyConfig,
     result: ngc.PlacementResult,
     destinations,
@@ -38,17 +49,11 @@ def cost_distribution(
     pool=None,
     program=None,
     shortest_costs=None,
-    programmed=False,
+    terminal_cost=False,
 ) -> tuple[
     CostReport | None, Mapping[Literal["cost_distribution"], CostUnavailableReason]
 ]:
-    """Project only determined costs; callers invoke this only when requested.
-
-    A demand the WCMP controller ``programmed`` forwards on a pooled table,
-    which does not attribute delivery to walk costs.
-    """
-    if programmed:
-        return None, MappingProxyType({"cost_distribution": "controller_table"})
+    """Project an independent capacity pair's requested path or marginal costs."""
     model = config.routing
     domain: Literal["analysis_graph", "physical_network"] = (
         "analysis_graph" if pool is not None else "physical_network"
@@ -61,7 +66,10 @@ def cost_distribution(
             )
         return MarginalCurve(
             domain,
-            tuple(MarginalCostBin(cost, units) for cost, units in (curve or ())),
+            tuple(
+                MarginalCostBin(cost - terminal_cost, units)
+                for cost, units in (curve or ())
+            ),
         ), MappingProxyType({})
     bins = defaultdict(int)
     if isinstance(model, ngc.ShortestPaths):
@@ -83,7 +91,16 @@ def cost_distribution(
         for source in sources:
             delivered = source.delivered
             if delivered:
-                cost = int(costs[source.source])
+                value = (
+                    int(costs[source.source])
+                    if isinstance(costs, np.ndarray)
+                    else costs.get(source.source, ngc.UNREACHABLE)
+                )
+                if value is None:
+                    return None, MappingProxyType(
+                        {"cost_distribution": "mixed_cost_dag"}
+                    )
+                cost = int(value)
                 if cost == ngc.UNREACHABLE:
                     raise ValueError(
                         "cost_distribution: positive source delivery has no route cost"
@@ -103,7 +120,7 @@ def cost_distribution(
                 raise ValueError(
                     f"cost_distribution: positive entry {flow.entry_id} delivery has no path cost"
                 )
-            bins[cost] += delivered
+            bins[cost - terminal_cost] += delivered
             accounted += delivered
         if accounted != result.delivered:
             reason = (
@@ -112,11 +129,4 @@ def cost_distribution(
                 else "unsupported_model"
             )
             return None, MappingProxyType({"cost_distribution": reason})
-    subtraction = 1 if pool is not None else 0
-    return DeliveredByPathCost(
-        domain,
-        tuple(
-            PathCostBin(cost, cost - subtraction, delivered)
-            for cost, delivered in sorted(bins.items())
-        ),
-    ), MappingProxyType({})
+    return path_cost_report(bins, pooled=pool is not None), MappingProxyType({})

@@ -11,26 +11,39 @@ import networkx as nx
 
 
 def _units(value, q):
-    exact = Fraction(float(value)) / Fraction(q)
+    exact = Fraction(value) / Fraction(q)
     return (2 * exact.numerator + exact.denominator) // (2 * exact.denominator)
 
 
 def physical_edges(network, q, excluded_nodes=(), excluded_links=()):
-    disabled = set(excluded_nodes) | {
-        name for name, node in network.nodes.items() if node.disabled
-    }
+    names = network.node_names
+    disabled = set(excluded_nodes)
     failed_links = set(excluded_links)
     edges = []
     # The source-grouped stable input order defines the native member order.
-    for identity, link in sorted(network.links.items()):
-        for source, target in ((link.source, link.target), (link.target, link.source)):
-            if (
-                not link.disabled
-                and identity not in failed_links
-                and source not in disabled
-                and target not in disabled
+    for index, (a, b, capacities, costs) in enumerate(
+        zip(
+            network.link_source.tolist(),
+            network.link_target.tolist(),
+            network.link_capacity.tolist(),
+            network.link_metric.tolist(),
+            strict=True,
+        )
+    ):
+        if (
+            index not in failed_links
+            and names[a] not in disabled
+            and names[b] not in disabled
+        ):
+            for (source, target), capacity, cost in zip(
+                ((names[a], names[b]), (names[b], names[a])),
+                capacities,
+                costs,
+                strict=True,
             ):
-                edges.append((source, target, _units(link.capacity, q), int(link.cost)))
+                units = _units(capacity, q)
+                if capacity:
+                    edges.append((source, target, units, cost))
     return sorted(edges, key=lambda edge: edge[0]), disabled
 
 
@@ -40,7 +53,7 @@ def equal_shortest_capacity(
     edges, disabled = physical_edges(network, q, excluded_nodes, excluded_links)
     targets = set(targets) - disabled
     graph = nx.DiGraph()
-    graph.add_nodes_from(set(network.nodes) - disabled)
+    graph.add_nodes_from(set(network.node_names) - disabled)
     for source, target, _, cost in edges:
         if not graph.has_edge(source, target) or cost < graph[source][target]["weight"]:
             graph.add_edge(source, target, weight=cost)
@@ -108,7 +121,7 @@ def ideal_capacity(network, sources, targets, q, excluded_nodes=(), excluded_lin
     if not source_set or not target_set:
         return 0
     graph = nx.DiGraph()
-    graph.add_nodes_from(set(network.nodes) - disabled)
+    graph.add_nodes_from(set(network.node_names) - disabled)
     for source, target, capacity, _ in edges:
         prior = graph.get_edge_data(source, target, {}).get("capacity", 0)
         graph.add_edge(source, target, capacity=prior + capacity)

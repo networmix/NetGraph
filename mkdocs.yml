@@ -25,15 +25,10 @@ nav:
       - Installation: getting-started/installation.md
       - Tutorial: getting-started/tutorial.md
   - How NetGraph computes: concepts.md
-  - Examples:
-      - Basic Example: examples/basic.md
-      - Clos Fabric: examples/clos-fabric.md
-      - Bundled Scenarios: examples/bundled-scenarios.md
   - Reference:
-      - Scenario YAML: reference/dsl.md
-      - Workflow Steps: reference/workflow.md
+      - Model questions: reference/questions.md
       - Command Line: reference/cli.md
-      - Results: reference/results.md
+      - Answers File: reference/answers.md
       - Python API: reference/api.md
       - Python API (generated): reference/api-full.md
       - Schemas: reference/schemas.md

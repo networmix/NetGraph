@@ -1,32 +1,24 @@
 """Destination tables: who is programmed, in what order, by which rule, and how they forward."""
 
-import json
-from io import StringIO
-
 import netgraph_core as ngc
 import pytest
 
-from ngraph import (
-    FlowPolicyPreset,
-    MSDQuery,
-    PlacementQuery,
-    maximum_supported_demand,
-    place,
-    prepare,
-    write_json,
-)
-from ngraph.model.demand import PRESETS
+import ngraph as t3api
+from ngraph import Outputs
+from ngraph.analysis.max_scale import MaxScaleQuery
+from ngraph.analysis.placement import PlacementQuery
 from tests.controller.helpers import (
+    controller_inputs,
     delivered,
     demand,
+    labels,
     lossless_oracle,
     prepared,
     row,
-    scenario,
     table,
     tree,
 )
-from tests.results.test_report_field_plants import exact
+from tests.prepared import direction_name, prepare, run_scale
 
 # Stacked sources: S (BGP) with uplinks S-U 30 and S-C 10; U, a programmed source inside the domain,
 # splits U-A 10 and U-B 20; A, B and C are exits to T.
@@ -56,7 +48,7 @@ def test_downstream_rows_are_finalized_before_upstream_columns():
     # S's member through U carries U's finalized 1:2: alone 30 (not 20 with ECMP at U).
     assert row(prep, "T", "S") == [("S|C|0", "forward", 1), ("S|U|0", "forward", 3)]
     assert table(prep, "T").programmed == tuple(
-        prep.topology.node_id_by_name[n] for n in ("U", "S")
+        prep._topology.node_id_by_name[n] for n in ("U", "S")
     )
     rows, _ = delivered(prep)
     assert rows["s|0"] == 40
@@ -67,13 +59,13 @@ def test_downstream_rows_are_finalized_before_upstream_columns():
 
 def test_one_table_per_destination_shared_by_every_demand_of_the_set():
     prep = stacked(S_DEMAND, U_DEMAND)
-    tables = prep.demand_sets["d"].controller_tables
+    tables = prep.rosters["d"]._destination_tables
     assert [name for name, _ in tables] == ["T"]
-    programs = [d.config.routing.program for d in prep.demand_sets["d"].demands]
+    programs = [d.config.routing.program for d in prep.rosters["d"]._demands]
     # Each demand has its own program on its own endpoints, from the one table.
     assert [p.sources for p in programs] == [
-        (prep.topology.node_id_by_name["S"],),
-        (prep.topology.node_id_by_name["U"],),
+        (prep._topology.node_id_by_name["S"],),
+        (prep._topology.node_id_by_name["U"],),
     ]
 
 
@@ -98,61 +90,44 @@ def test_a_zero_volume_demand_programs_nothing_and_changes_nothing():
     assert delivered(prep)[0]["s|0"] == delivered(prep, "alone")[0]["s2|0"] == 30
 
 
-def test_faithful_ecmp_and_weighted_comparators_without_a_controller():
-    from ngraph import DemandSet, Scenario, UnitsSettings
-    from tests.controller.helpers import network
+def test_faithful_ecmp_and_weighted_comparators_without_a_controller(
+    eligible_zero_service,
+):
+    from ngraph import Flow
+    from ngraph.analysis.units import UnitsSettings
+    from ngraph.model._typed_network import Network
+    from ngraph.model.demand import Demand
 
-    links = [("S", "T", 0), ("S", "T", 10)]
-    value = Scenario(
-        network(links),
-        demand_sets={
-            "d": DemandSet(
-                "d",
-                (
-                    demand(
-                        "^S$",
-                        "^T$",
-                        10,
-                        FlowPolicyPreset.SHORTEST_PATHS_ECMP_LOSSY,
-                        id="ecmp",
-                    ),
-                    demand(
-                        "^S$",
-                        "^T$",
-                        10,
-                        FlowPolicyPreset.SHORTEST_PATHS_WCMP,
-                        id="wcmp",
-                        priority=1,
-                    ),
-                ),
-            )
-        },
-        units=UnitsSettings(1),
+    physical = Network(("S", "T"), (0, 0), (1, 1), (0, 10), (1, 1))
+    demands = (
+        Demand(
+            "ecmp",
+            10,
+            Flow((0,), (1,)),
+            forwarding=t3api.ForwardingModel(t3api.ShortestPaths(), admission="none"),
+        ),
+        Demand(
+            "wcmp",
+            10,
+            Flow((0,), (1,)),
+            forwarding=t3api.ForwardingModel(
+                t3api.ShortestPaths(allocation="weighted")
+            ),
+            priority=1,
+        ),
     )
-    prep = prepare(value, demand_sets=("d",))
+
+    def plan(rows):
+        return prepare(physical, demands={"d": rows}, units=UnitsSettings(1))
+
+    prep = plan(demands)
     # Separate ledgers: ECMP keeps the zero member (5), capacity WCMP prunes it (10).
-    ecmp = prepare(
-        Scenario(
-            value.network,
-            demand_sets={"d": DemandSet("d", value.demand_sets["d"].demands[:1])},
-            units=UnitsSettings(1),
-        ),
-        demand_sets=("d",),
-    )
-    assert delivered(ecmp)[0] == {"ecmp|0": 5}
-    wcmp = prepare(
-        Scenario(
-            value.network,
-            demand_sets={"d": DemandSet("d", value.demand_sets["d"].demands[1:])},
-            units=UnitsSettings(1),
-        ),
-        demand_sets=("d",),
-    )
-    assert delivered(wcmp)[0] == {"wcmp|0": 10}
-    assert prep.demand_sets["d"].controller is None
+    assert delivered(plan(demands[:1]))[0] == {"ecmp|0": 5}
+    assert delivered(plan(demands[1:]))[0] == {"wcmp|0": 10}
+    assert prep.rosters["d"].controller_tables is None
 
 
-def test_a_root_group_that_meets_a_zero_downstream_is_refused():
+def test_a_root_group_that_meets_a_zero_downstream_is_refused(eligible_zero_service):
     links = [
         ("s", "a", 10),
         ("s", "b", 10),
@@ -164,7 +139,7 @@ def test_a_root_group_that_meets_a_zero_downstream_is_refused():
     # m splits equally onto its zero member, so s|a carries nothing alone.
     with pytest.raises(
         ValueError,
-        match=r"forwarding_groups\.g\.groups\[0\]: no member can carry traffic "
+        match=r"forwarding_groups\.s\.groups\[0\]: no member can carry traffic "
         "from router s toward t",
     ):
         prepared(
@@ -177,7 +152,7 @@ def test_a_root_group_that_meets_a_zero_downstream_is_refused():
         )
 
 
-def test_a_zero_member_no_traffic_reaches_is_accepted():
+def test_a_zero_member_no_traffic_reaches_is_accepted(eligible_zero_service):
     links = [
         ("s", "a", 4),
         ("s", "b", 4),
@@ -268,9 +243,8 @@ def test_the_flattened_whole_unit_rule():
     )
     assert [w for _, _, w in row(prep, "t", "s")] == [2, 1, 1]
     _, analysis = delivered(prep, outputs=ngc.OutputOptions(edge_flows=True))
-    flows = analysis.cases[0].states["converged"].rows[0].result.edge_flows
-    topology = prep.topology
-    carried = [int(flows[topology.edges_by_link[f"s|x|{i}"][0]]) for i in range(3)]
+    flows = analysis.outputs.edge_flows.links[0, 0]
+    carried = [int(flows[labels(prep.network).index(f"s|x|{i}"), 0]) for i in range(3)]
     # H(2, [2, 1, 1]) = [2, 0, 0]; nested splitting would give [1, 1, 0].
     assert carried == [2, 0, 0]
 
@@ -296,7 +270,9 @@ def ebb(zero):
 
 
 @pytest.mark.parametrize("zero", ["up", "mid"])
-def test_a_member_that_carries_nothing_alone_gets_zero_within_its_cap(zero):
+def test_a_member_that_carries_nothing_alone_gets_zero_within_its_cap(
+    zero, eligible_zero_service
+):
     prep = ebb(zero)
     weights = {link: w for link, _, w in row(prep, "DC_B", "DC_A")}
     assert weights["DC_A|A12|0"] == 0
@@ -304,7 +280,7 @@ def test_a_member_that_carries_nothing_alone_gets_zero_within_its_cap(zero):
     assert delivered(prep)[0] == {"d|0|0": 2400}
 
 
-def test_own_zero_link_reflattens_within_the_group():
+def test_own_zero_link_reflattens_within_the_group(eligible_zero_service):
     links = [
         ("s", "x1", 0),
         ("s", "x2", 10),
@@ -327,12 +303,12 @@ def test_own_zero_link_reflattens_within_the_group():
 
 
 @pytest.mark.parametrize("shares", [(1, 1), (2, 1)])
-def test_a_root_group_with_no_live_member_is_refused(shares):
+def test_a_root_group_with_no_live_member_is_refused(shares, eligible_zero_service):
     links = [("S", "T", 0), ("S", "T", 10)]
     trees = {"g": tree("S", (shares[0], [(1, "S|T|0")]), (shares[1], [(1, "S|T|1")]))}
     with pytest.raises(
         ValueError,
-        match=r"forwarding_groups\.g\.groups\[0\]: no member can carry traffic "
+        match=r"forwarding_groups\.S\.groups\[0\]: no member can carry traffic "
         "from router S toward T",
     ):
         prepared(
@@ -341,13 +317,15 @@ def test_a_root_group_with_no_live_member_is_refused(shares):
 
 
 @pytest.mark.parametrize(("dead", "expected"), [(0, 0), (3, 3)])
-def test_equal_forwarding_onto_a_dead_member_stops_lossless_admission(dead, expected):
+def test_equal_forwarding_onto_a_dead_member_stops_lossless_admission(
+    dead, expected, eligible_zero_service
+):
     # Why a dead root group is refused: four equal groups, one of capacity 0, under
     # EQUAL. Losing only the dead cap would deliver 22.5 of 30; the preset's lossless
     # admission stops at the first unit the round robin sends to the dead member.
     links = [("S", "T", 0 if i == dead else 10) for i in range(4)]
     prep = prepared(links, "^S$", "^T$", [demand("^S$", "^T$", 30)])
-    topology = prep.topology
+    topology = prep._topology
     endpoints = ([topology.node_id_by_name["S"]], [topology.node_id_by_name["T"]])
     program = ngc.ForwardingProgram.from_dag(
         topology.graph, *endpoints, table(prep, "T").dag
@@ -358,7 +336,7 @@ def test_equal_forwarding_onto_a_dead_member_stops_lossless_admission(dead, expe
         ngc.EvaluationOptions(
             ngc.FlowPolicyConfig(
                 routing=ngc.Pinned(program),
-                admission=PRESETS[FlowPolicyPreset.SHORTEST_PATHS_WCMP].admission,
+                admission=ngc.Admission.LOSSLESS,
             ),
             offer=30,
         ),
@@ -406,7 +384,7 @@ def test_wcmp_scope_next_hop_and_group():
     # whole units admit 166 (the RR remainders).
     prep, value = run("group", 200, trees={"g": wcmp_scope_tree()})
     assert table(prep, "DCB").encoding == ngc.RouteAllocation.EQUAL
-    topology = prep.topology
+    topology = prep._topology
     graph = topology.graph
     sources, targets = graph.edge_sources(), graph.edge_destinations()
     edges = [
@@ -421,11 +399,59 @@ def test_wcmp_scope_next_hop_and_group():
     assert value == 166
 
 
+def native_report(analysis, name="d"):
+    preparation = (
+        analysis._prepared
+        if isinstance(analysis, t3api.PlacementAnalysis)
+        else analysis.prepared
+    )
+    report = preparation.rosters[name].controller_tables
+    if report is None:
+        return {}
+    names = labels(preparation.network)
+
+    def member(entry):
+        return {
+            "edge": {
+                "link": names[entry.edge.link],
+                "direction": direction_name(preparation.network, entry.edge),
+            },
+            "weight": entry.weight,
+        }
+
+    def weight(entry):
+        value = entry.nominal_physical
+        return {
+            "source": entry.source,
+            "nominal_physical": {
+                "numerator": value.numerator,
+                "denominator": value.denominator,
+            },
+            "weight": entry.weight,
+        }
+
+    return {
+        "controller": [
+            {
+                "destination": item.destination,
+                "programmed": [
+                    {
+                        "router": router.router,
+                        "members": [member(entry) for entry in router.members],
+                    }
+                    for router in item.programmed
+                ],
+                "source_weights": None
+                if item.source_weights is None
+                else [weight(entry) for entry in item.source_weights],
+            }
+            for item in report
+        ]
+    }
+
+
 def controller_json(prep):
-    _, analysis = delivered(prep)
-    output = StringIO()
-    write_json(analysis, output)
-    return json.loads(output.getvalue())["analysis"]
+    return native_report(delivered(prep)[1])
 
 
 FIXTURE_LINKS = [
@@ -483,8 +509,8 @@ def test_the_controller_key_reports_the_table_and_every_field_is_checked(
 ):
     prep = fixture(scope)
     expected = expected_key(*weights)
-    exact(controller_json(prep)["controller"], expected)
-    exact(msd_json(prep)["controller"], expected)
+    assert controller_json(prep)["controller"] == expected
+    assert max_scale_report(prep)["controller"] == expected
 
 
 def test_the_fixture_at_its_lossless_bound_tells_the_scopes_apart():
@@ -502,46 +528,42 @@ def test_an_empty_table_is_reported_with_no_programmed_router():
 
 def test_another_set_has_no_controller_key():
     prep = fixture("next_hop")
-    other = prepare(
-        scenario(
-            FIXTURE_LINKS,
-            "^(A|B)[12]$",
-            "^DC_",
-            [demand("^DC_A$", "^DC_B$", 1, id="dc")],
-            sets={
-                "plain": [
-                    demand(
-                        "^DC_A$",
-                        "^DC_B$",
-                        1,
-                        FlowPolicyPreset.SHORTEST_PATHS_ECMP,
-                        id="e",
-                    )
-                ]
-            },
-        ),
-        demand_sets=("d", "plain"),
-    )
+    other = controller_inputs(
+        FIXTURE_LINKS,
+        "^(A|B)[12]$",
+        "^DC_",
+        [demand("^DC_A$", "^DC_B$", 1, id="dc")],
+        sets={
+            "plain": [
+                demand(
+                    "^DC_A$",
+                    "^DC_B$",
+                    1,
+                    t3api.ForwardingModel(t3api.ShortestPaths()),
+                    id="e",
+                )
+            ]
+        },
+    ).prepare()
     assert "controller" in controller_json(prep)
     _, analysis = delivered(other, "plain")
-    output = StringIO()
-    write_json(analysis, output)
-    assert "controller" not in json.loads(output.getvalue())["analysis"]
+    assert analysis._prepared.rosters["plain"].controller_tables is None
     # Demand sets and queries stay hashable, with and without a controller.
-    for demands in (prep.demand_sets["d"], other.demand_sets["plain"]):
-        assert hash(demands) == hash(PlacementQuery(demands).demands)
-        hash(PlacementQuery(demands))
+    for demands in (prep.rosters["d"], other.rosters["plain"]):
+        assert PlacementQuery(demands.name).demands == demands.name
+        hash(PlacementQuery(demands.name))
 
 
-def test_a_cost_distribution_on_a_programmed_row_is_absent_with_its_reason():
+def test_a_cost_distribution_on_a_programmed_row_is_refused():
     prep = fixture("next_hop")
-    analysis = place(
-        prep,
-        PlacementQuery(prep.demand_sets["d"], workers=1, export_cost_distribution=True),
+    query = PlacementQuery("d")
+    assert query.run(prep, workers=1).delivered.sum() > 0
+    with pytest.raises(t3api.InputError) as failure:
+        query.run(prep, workers=1, outputs=Outputs(cost_distribution=True))
+    assert failure.value.path == ("outputs", "cost_distribution")
+    assert failure.value.reason == (
+        "demand 'dc': WCMP controller tables do not expose final path attribution"
     )
-    result = analysis.cases[0].states["converged"].rows[0]
-    assert result.cost_distribution is None
-    assert dict(result.unavailable_outputs) == {"cost_distribution": "controller_table"}
 
 
 def test_a_te_demand_beside_a_consumer_keeps_its_native_model():
@@ -560,27 +582,33 @@ def test_a_te_demand_beside_a_consumer_keeps_its_native_model():
         "^(U|V|X)$",
         "^(S|B|T)$",
         [
-            demand("^S$", "^T$", 20, FlowPolicyPreset.TE_MAXFLOW_UNLIM, id="te"),
+            demand(
+                "^S$",
+                "^T$",
+                20,
+                t3api.ForwardingModel(t3api.CentralizedTE("optimized")),
+                id="te",
+            ),
             demand("^S$", "^T$", 1, id="w", priority=1),
         ],
     )
-    configs = {d.id: d.config.routing for d in prep.demand_sets["d"].demands}
+    configs = {d.id: d.config.routing for d in prep.rosters["d"]._demands}
     assert isinstance(configs["te|0"], ngc.CentralizedTE)
     assert delivered(prep)[0] == {"te|0": 20, "w|0": 0}
 
 
-def test_an_all_zero_programmed_row_is_not_an_equal_row():
+def test_an_all_zero_programmed_row_is_not_an_equal_row(eligible_zero_service):
     # S's only member reaches U, which keeps a zero-capacity member: S carries nothing
     # alone, its row is [0], and native weighted forwarding loses S's traffic at S.
     links = [("S", "U", 10), ("U", "T", 0), ("U", "T", 10)]
     prep = prepared(links, "^U$", "^(S|T)$", [demand("^S$", "^T$", 10)])
     assert row(prep, "T", "S") == [("S|U|0", "forward", 0)]
     assert table(prep, "T").encoding == ngc.RouteAllocation.WEIGHTED
-    program = prep.demand_sets["d"].demands[0].config.routing.program
+    program = prep.rosters["d"]._demands[0].config.routing.program
     lossy = ngc.evaluate_demand(
-        prep.topology.graph,
-        [prep.topology.node_id_by_name["S"]],
-        [prep.topology.node_id_by_name["T"]],
+        prep._topology.graph,
+        [prep._topology.node_id_by_name["S"]],
+        [prep._topology.node_id_by_name["T"]],
         ngc.EvaluationOptions(
             ngc.FlowPolicyConfig(
                 routing=ngc.Pinned(program), admission=ngc.Admission.LOSSY
@@ -607,7 +635,9 @@ NESTED = [("S", "X1", 0), ("S", "X2", 10), ("S", "X3", 10), ("S", "X4", 10)] + [
         ([(1, "S|X1|0"), (0, "S|X2|0")], [0, 0, 1, 1]),
     ],
 )
-def test_a_nested_child_is_live_when_a_positive_member_below_it_is(inner, weights):
+def test_a_nested_child_is_live_when_a_positive_member_below_it_is(
+    inner, weights, eligible_zero_service
+):
     trees = {"g": tree("S", (1, [(1, inner), (1, "S|X3|0")]), (1, [(1, "S|X4|0")]))}
     prep = prepared(
         NESTED,
@@ -635,7 +665,7 @@ def test_each_destination_table_is_built_from_its_own_leaves():
 
 def test_the_controller_key_lists_routers_in_node_order():
     prep = stacked(S_DEMAND, U_DEMAND)
-    assert [r.router for r in prep.demand_sets["d"].controller[0].programmed] == [
+    assert [r.router for r in prep.rosters["d"].controller_tables[0].programmed] == [
         "S",
         "U",
     ]
@@ -644,11 +674,10 @@ def test_the_controller_key_lists_routers_in_node_order():
 def test_a_positive_amount_below_q_programs_its_source():
     u = demand("^U$", "^T$", 0.25, id="u", priority=1)
     prep = stacked(S_DEMAND, u, q=1)
-    assert [
-        d.nominal_units for d in prep.demand_sets["d"].demands if d.id == "u|0"
-    ] == [0]
+    assert [d.nominal_units for d in prep.rosters["d"]._demands if d.id == "u|0"] == [1]
     assert row(prep, "T", "U") == [("U|A|0", "forward", 1), ("U|B|0", "forward", 2)]
     assert row(prep, "T", "S") == [("S|C|0", "forward", 1), ("S|U|0", "forward", 3)]
+    # S has filled all the exits before U tries its one-unit offer.
     assert delivered(prep)[0] == {"s|0": 40, "u|0": 0}
     # Under group U's tree is used; an unprogrammed U would leave it ignored (refused).
     trees = {
@@ -660,10 +689,9 @@ def test_a_positive_amount_below_q_programs_its_source():
     assert row(group, "T", "S") == [("S|C|0", "forward", 1), ("S|U|0", "forward", 1)]
 
 
-def msd_json(prep):
-    output = StringIO()
-    write_json(maximum_supported_demand(prep, MSDQuery(prep.demand_sets["d"])), output)
-    return json.loads(output.getvalue())["analysis"]
+def max_scale_report(prep):
+    (answer,) = run_scale(MaxScaleQuery("d"), prep)
+    return native_report(answer.best)
 
 
 def _member(link, weight):
@@ -697,19 +725,28 @@ ALL_ROUTERS_KEY = [
 ]
 
 
-def test_the_all_routers_key_in_placement_and_msd():
+def test_the_all_routers_key_in_placement_and_max_scale():
     from tests.controller.test_all_routers import A2, B1, merge_at_m
 
     prep = merge_at_m(A2, B1)
-    exact(controller_json(prep)["controller"], ALL_ROUTERS_KEY)
-    exact(msd_json(prep)["controller"], ALL_ROUTERS_KEY)
+    assert controller_json(prep)["controller"] == ALL_ROUTERS_KEY
+    assert max_scale_report(prep)["controller"] == ALL_ROUTERS_KEY
 
 
 @pytest.mark.parametrize("scope", ["next_hop", "group", "all_routers"])
 def test_the_question_names_the_declared_scope(scope):
-    model = controller_json(fixture(scope))["query"]["demands"][0]["model"]
-    assert model["controller"] == scope
-    assert msd_json(fixture(scope))["query"]["demands"][0]["model"] == model
+    prep = fixture(scope)
+    placed = delivered(prep)[1]
+    (measured,) = run_scale(MaxScaleQuery("d"), prep)
+    assert (
+        placed._prepared.rosters["d"]._setup.scope
+        == measured.best._prepared.rosters["d"]._setup.scope
+        == scope
+    )
+    assert (
+        placed._prepared.rosters["d"].controller_tables
+        == measured.best._prepared.rosters["d"].controller_tables
+    )
 
 
 def test_a_router_with_parallel_members_waits_for_every_child():
@@ -733,7 +770,7 @@ def test_a_router_with_parallel_members_waits_for_every_child():
         [demand("^S$", "^T$", 48, id="s"), demand("^U$", "^T$", 1, id="u", priority=1)],
     )
     order = table(prep, "T").programmed
-    assert [prep.topology.node_names[r] for r in order] == ["U", "S"]
+    assert [prep._topology.node_names[r] for r in order] == ["U", "S"]
     assert row(prep, "T", "U") == [
         ("U|V|0", "forward", 2),
         ("U|X|0", "forward", 5),
@@ -742,7 +779,9 @@ def test_a_router_with_parallel_members_waits_for_every_child():
     assert row(prep, "T", "S") == [("S|U|0", "forward", 1), ("S|Y|0", "forward", 1)]
 
 
-def test_the_longest_child_orders_routers_even_when_it_finishes_first():
+def test_the_longest_child_orders_routers_even_when_it_finishes_first(
+    eligible_zero_service,
+):
     links = [
         ("S0", "n10", 9, 1),
         ("S0", "n12", 0, 1),
@@ -773,12 +812,4 @@ def test_the_longest_child_orders_routers_even_when_it_finishes_first():
     prep = prepared(links, r"^n\d+$", "^(S0|S1|T)$", demands)
     order = table(prep, "T").programmed
     # Heights n30 1, n12 3, S1 4, S0 5 (through n10->n11; its child n12 gives only 4).
-    assert [prep.topology.node_names[r] for r in order] == ["n30", "n12", "S1", "S0"]
-
-
-def test_an_unknown_destination_table_is_a_labelled_key_error():
-    prep = stacked(S_DEMAND)
-    with pytest.raises(
-        KeyError, match="demand set d: the WCMP controller has no table toward Z"
-    ):
-        prep.demand_sets["d"].controller_table("Z")
+    assert [prep._topology.node_names[r] for r in order] == ["n30", "n12", "S1", "S0"]

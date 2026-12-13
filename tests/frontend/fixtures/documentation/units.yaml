@@ -1,0 +1,15 @@
+# units.yaml
+units: {rate: Mb/s, length: m, resolution: 1}
+physical:
+  A: {}
+  B: {}
+  span: {ends: [A, B], length: 800}
+network:
+  nodes: {a: {location: A}, b: {location: B}}
+  links:
+    l: {ends: [a, b], capacity: 2.5, via: span}
+domains: {net: {nodes: "**", forwarding: {routing: shortest_paths}}}
+demands:
+  d: {source: a, destination: b, rate: 3}
+questions:
+  fit: {type: placement, demands: d}

@@ -1,0 +1,7359 @@
+cases:
+- id: C01-twin-q-at-auto-comes-from-outside
+  use: ordinary
+  rules:
+  - s6-754
+  - s6-747
+  docs:
+  - |-
+    network: {nodes: {s: {}, t: {}}, links: {st: {ends: [s, t], capacity: 10}}}
+    demands:
+      d: {source: s, rate: 2.5, destination: t}
+    questions:
+      fit: {type: placement, demands: '**'}
+    domains:
+      net: {nodes: '**', forwarding: {routing: shortest_paths}}
+  expect:
+  - pairs: {question: fit, missing_input: [q]}
+  - pairs: {question: fit, q: 1/512, pairs: [{demand: d, source: s, target: t, branch: [], units: 1280}], demands: {d: {units: 1280, discarded: 0, reason: null}}}
+  - quantum: {question: fit, q: 1/512}
+- id: C08-a-scale-read-from-another-answer
+  use: ordinary
+  rules:
+  - s6-755
+  - s6-747
+  docs:
+  - |-
+    network: {nodes: {A: {}, T: {}}, links: {at: {ends: [A, T], capacity: 25}}}
+    demands:
+      base: {source: A, rate: 10, destination: T}
+    questions:
+      supported: {type: max_scale, resolution: 0.01, demands: base}
+      fit: {type: placement, demands: base, scale: supported}
+    domains:
+      net: {nodes: '**', forwarding: {routing: shortest_paths}}
+  expect:
+  - pairs:
+      question: fit
+      given:
+      - supported
+      given_scalar: {supported: 5/2}
+      q: 1
+      pairs:
+      - {demand: base, source: A, target: T, branch: [], units: 25}
+      demands:
+        base: {units: 25, discarded: 0, reason: null}
+- id: D04-netgraph-s-split-is-the-comparison
+  use: ordinary
+  rules:
+  - s6-576
+  - s6-757
+  - s8-210
+  - s6-756
+  docs:
+  - |-
+    units: {resolution: 1}
+    network:
+      nodes:
+        s: {}
+        t: {}
+        n: {count: 10}
+      links:
+        s2: {ends: [s, 'n[2]'], capacity: 9}
+        s10: {ends: [s, 'n[10]'], capacity: 9}
+        n2t: {ends: ['n[2]', t], capacity: 9}
+        n10t: {ends: ['n[10]', t], capacity: 1}
+    domains:
+      one: {nodes: [s, t, n], forwarding: {routing: shortest_paths}}
+    demands:
+      three: {source: s, rate: 3, destination: t}
+    results:
+      split:
+        model: {digest: 'sha256:3181709dc277677153eadf2746224c279df79cc282a9b7a9a6eb11465c67ea2c', producer: local fixture}
+        forwarding:
+        - {node: 'n[10]', domain: one, destination: t, next_hops: [{link: n10t}]}
+        - {node: 'n[2]', domain: one, destination: t, next_hops: [{link: n2t}]}
+        - {node: s, domain: one, destination: t, next_hops: [{link: s2}, {link: s10}]}
+        - {node: t, domain: one, destination: t, action: receive}
+    questions:
+      replay: {type: placement, demands: three, forwarding: {table: split}}
+      native: {type: placement, demands: three}
+  expect:
+  - answer:
+      question: replay
+      demands:
+        three: {asked: 3, admitted: 3, delivered: 3, unadmitted: 0, excused: 0}
+      loaded:
+      - - n2t
+        - n[2]
+        - 2
+        - 9
+      - - s2
+        - s
+        - 2
+        - 9
+      - - n10t
+        - n[10]
+        - 1
+        - 1
+      - - s10
+        - s
+        - 1
+        - 9
+  - answer: {question: native, demands: {three: {asked: 3, delivered: 3, lost_capacity: 0, lost_path: 0, excused: 0}}}
+- id: E09-twin-max-fill-in-units-over-netgraphs-placement
+  use: ordinary
+  rules:
+  - s6-113
+  docs:
+  - |-
+    network: {nodes: {s: {}, t: {}}, links: {st: {ends: [s, t], capacity: 0.1}}}
+    domains:
+      one: {nodes: [s, t], forwarding: {routing: shortest_paths}}
+    demands:
+      d: {source: s, rate: 0.1, destination: t}
+    results:
+      one:
+        model: {digest: 'sha256:5990236ffc9118470ce47b5ea68d9107186e32b8af96d55606410947fb47106f', producer: local fixture}
+        forwarding:
+        - {node: s, domain: one, destination: t, next_hops: [{link: st}]}
+        - {node: t, domain: one, destination: t, action: receive}
+    questions:
+      q: {type: placement, demands: d, forwarding: {table: one}}
+      n: {type: placement, demands: d, max_utilization: 1}
+  expect:
+  - answer: {question: n, verdict: held}
+- id: A03-a-capture-needs-no-producer-or-case
+  use: ordinary
+  rules:
+  - s6-515
+  - s6-703
+  docs:
+  - |
+    units: {resolution: 1}
+    network:
+      nodes: {s: {}, t: {}, z: {}}
+      links:
+        st: {ends: [s, t], capacity: 10}
+        sz: {ends: [s, z], capacity: 10}
+    domains:
+      one: {nodes: [s, t, z], transit: false, forwarding: {routing: shortest_paths}}
+    demands:
+      two: {source: s, destination: t, rate: 2}
+    results:
+      split:
+        model:
+          digest: sha256:4e361f81c368c921130488e31d8950eeab1711ff2df970f96a152a859f7ec4ad
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: one
+          destination: t
+          next_hops:
+          - link: st
+          - link: sz
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+        - node: z
+          domain: one
+          destination: t
+          action: drop
+    questions:
+      lossless: {type: placement, demands: two, forwarding: {table: split}}
+  expect:
+  - answer:
+      question: lossless
+      demands:
+        two:
+          offered: 2
+          admitted: 1
+          delivered: 1
+          unadmitted: 1
+- id: D01-a-replay-hands-on-and-admits-what-fits
+  use: ordinary
+  rules:
+  - s6-521
+  - s6-523
+  - s6-577
+  - s6-707
+  - s6-709
+  - s6-580
+  docs:
+  - |
+    units:
+      resolution: 1
+    network:
+      nodes:
+        s: {}
+        b: {}
+        t: {}
+      links:
+        sb:
+          ends:
+          - s
+          - b
+          capacity: 10
+        p:
+          ends:
+          - b
+          - t
+          capacity: 6
+        qlink:
+          ends:
+          - b
+          - t
+          capacity: 4
+    domains:
+      amber:
+        nodes:
+        - s
+        - b
+        links:
+        - sb
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-traffic-uncontrolled:
+            demands: traffic-uncontrolled
+            count: 1
+            routing: centralized_te
+            admission: none
+      blue:
+        nodes:
+        - b
+        - t
+        links:
+        - p
+        - qlink
+        transit: false
+        forwarding:
+          routing: shortest_paths
+    failures:
+      p-cut:
+        links: p
+    demands:
+      traffic:
+        source: s
+        destination: t
+        rate: 8
+      traffic-uncontrolled:
+        source: s
+        destination: t
+        rate: 8
+    results:
+      healthy:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: p
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut-drop:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          action: drop
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+    questions:
+      lossless:
+        type: placement
+        demands: traffic
+        forwarding:
+          table: cut
+      lossy:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut
+      lossy-drop:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut-drop
+      study:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+          - cut
+      healthy-only:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+  expect:
+  - answer:
+      question: lossless
+      producer: local fixture
+      table: cut
+      demands:
+        traffic:
+          offered: 8
+          admitted: 4
+          delivered: 4
+          unadmitted: 4
+          excused: 0
+      loaded:
+      - - qlink
+        - b
+        - 4
+        - 4
+      - - sb
+        - s
+        - 4
+        - 10
+- id: D01-twin-lossy-drops-what-a-wire-cannot-take
+  use: ordinary
+  rules:
+  - s6-708
+  - s8-208
+  - s6-524
+  docs:
+  - |
+    units:
+      resolution: 1
+    network:
+      nodes:
+        s: {}
+        b: {}
+        t: {}
+      links:
+        sb:
+          ends:
+          - s
+          - b
+          capacity: 10
+        p:
+          ends:
+          - b
+          - t
+          capacity: 6
+        qlink:
+          ends:
+          - b
+          - t
+          capacity: 4
+    domains:
+      amber:
+        nodes:
+        - s
+        - b
+        links:
+        - sb
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-traffic-uncontrolled:
+            demands: traffic-uncontrolled
+            count: 1
+            routing: centralized_te
+            admission: none
+      blue:
+        nodes:
+        - b
+        - t
+        links:
+        - p
+        - qlink
+        transit: false
+        forwarding:
+          routing: shortest_paths
+    failures:
+      p-cut:
+        links: p
+    demands:
+      traffic:
+        source: s
+        destination: t
+        rate: 8
+      traffic-uncontrolled:
+        source: s
+        destination: t
+        rate: 8
+    results:
+      healthy:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: p
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut-drop:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          action: drop
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+    questions:
+      lossless:
+        type: placement
+        demands: traffic
+        forwarding:
+          table: cut
+      lossy:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut
+      lossy-drop:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut-drop
+      study:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+          - cut
+      healthy-only:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+  expect:
+  - answer:
+      question: lossy
+      demands:
+        traffic-uncontrolled:
+          offered: 8
+          delivered: 4
+          dropped: 4
+          excused: 0
+      loaded:
+      - - sb
+        - s
+        - 8
+        - 10
+      - - qlink
+        - b
+        - 4
+        - 4
+- id: D01-twin-a-drop-keeps-the-load-carried-so-far
+  use: ordinary
+  rules:
+  - s6-522
+  docs:
+  - |
+    units:
+      resolution: 1
+    network:
+      nodes:
+        s: {}
+        b: {}
+        t: {}
+      links:
+        sb:
+          ends:
+          - s
+          - b
+          capacity: 10
+        p:
+          ends:
+          - b
+          - t
+          capacity: 6
+        qlink:
+          ends:
+          - b
+          - t
+          capacity: 4
+    domains:
+      amber:
+        nodes:
+        - s
+        - b
+        links:
+        - sb
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-traffic-uncontrolled:
+            demands: traffic-uncontrolled
+            count: 1
+            routing: centralized_te
+            admission: none
+      blue:
+        nodes:
+        - b
+        - t
+        links:
+        - p
+        - qlink
+        transit: false
+        forwarding:
+          routing: shortest_paths
+    failures:
+      p-cut:
+        links: p
+    demands:
+      traffic:
+        source: s
+        destination: t
+        rate: 8
+      traffic-uncontrolled:
+        source: s
+        destination: t
+        rate: 8
+    results:
+      healthy:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: p
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut-drop:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          action: drop
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+    questions:
+      lossless:
+        type: placement
+        demands: traffic
+        forwarding:
+          table: cut
+      lossy:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut
+      lossy-drop:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut-drop
+      study:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+          - cut
+      healthy-only:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+  expect:
+  - answer:
+      question: lossy-drop
+      table: cut-drop
+      demands:
+        traffic-uncontrolled:
+          offered: 8
+          delivered: 0
+          dropped: 8
+          excused: 0
+      loaded:
+      - - sb
+        - s
+        - 8
+        - 10
+- id: D02-lossless-sends-none-to-a-drop
+  use: ordinary
+  rules:
+  - s6-577
+  - s6-578
+  - s6-570
+  docs:
+  - |
+    units: {resolution: 1}
+    network:
+      nodes: {s: {}, t: {}, z: {}}
+      links:
+        st: {ends: [s, t], capacity: 10}
+        sz: {ends: [s, z], capacity: 10}
+    domains:
+      one: {nodes: [s, t, z], transit: false, forwarding: {routing: shortest_paths}}
+    demands:
+      two: {source: s, destination: t, rate: 2}
+    results:
+      split:
+        model:
+          digest: sha256:4e361f81c368c921130488e31d8950eeab1711ff2df970f96a152a859f7ec4ad
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: one
+          destination: t
+          next_hops:
+          - link: st
+          - link: sz
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+        - node: z
+          domain: one
+          destination: t
+          action: drop
+    questions:
+      lossless: {type: placement, demands: two, forwarding: {table: split}}
+  expect:
+  - answer:
+      question: lossless
+      demands:
+        two:
+          offered: 2
+          admitted: 1
+          delivered: 1
+          unadmitted: 1
+          excused: 0
+      loaded:
+      - - st
+        - s
+        - 1
+        - 10
+- id: D02-twin-lossy-the-same-split
+  use: ordinary
+  rules:
+  - s6-578
+  - s6-708
+  docs:
+  - |
+    units:
+      resolution: 1
+    network:
+      nodes:
+        s: {}
+        t: {}
+        z: {}
+      links:
+        st:
+          ends:
+          - s
+          - t
+          capacity: 10
+        sz:
+          ends:
+          - s
+          - z
+          capacity: 10
+    domains:
+      one:
+        nodes:
+        - s
+        - t
+        - z
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-two-uncontrolled:
+            demands: two-uncontrolled
+            count: 1
+            routing: centralized_te
+            admission: none
+    demands:
+      two:
+        source: s
+        destination: t
+        rate: 2
+      two-uncontrolled:
+        source: s
+        destination: t
+        rate: 2
+    results:
+      split:
+        model:
+          digest: sha256:f77d7c074871adc1122e148dd608cd4d9e93ae46c892ea1b12dd95b442d5afe6
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: one
+          destination: t
+          next_hops:
+          - link: st
+          - link: sz
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+        - node: z
+          domain: one
+          destination: t
+          action: drop
+    questions:
+      lossless:
+        type: placement
+        demands: two
+        forwarding:
+          table: split
+      lossy:
+        type: placement
+        demands: two-uncontrolled
+        forwarding:
+          table: split
+  expect:
+  - answer:
+      question: lossy
+      demands:
+        two-uncontrolled:
+          offered: 2
+          delivered: 1
+          dropped: 1
+          excused: 0
+      loaded:
+      - - st
+        - s
+        - 1
+        - 10
+      - - sz
+        - s
+        - 1
+        - 10
+- id: D02-twin-the-dropping-branch-first-admits-none
+  use: ordinary
+  rules:
+  - s6-578
+  - s6-571
+  docs:
+  - |
+    units: {resolution: 1}
+    network:
+      nodes: {s: {}, t: {}, a: {}}
+      links:
+        st: {ends: [s, t], capacity: 10}
+        sa: {ends: [s, a], capacity: 10}
+    domains:
+      one: {nodes: [s, t, a], transit: false, forwarding: {routing: shortest_paths}}
+    demands:
+      two: {source: s, destination: t, rate: 2}
+    results:
+      split:
+        model:
+          digest: sha256:adb7557be4c53fb4a65135ebe2fb308b9fdbc50189cb4aede2ee8d914380546b
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: a
+          domain: one
+          destination: t
+          action: drop
+        - node: s
+          domain: one
+          destination: t
+          next_hops:
+          - link: sa
+          - link: st
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+    questions:
+      lossless: {type: placement, demands: two, forwarding: {table: split}}
+  expect:
+  - answer:
+      question: lossless
+      demands:
+        two:
+          offered: 2
+          admitted: 0
+          delivered: 0
+          unadmitted: 2
+          excused: 0
+      loaded: []
+- id: D03-an-equal-split-in-the-order-of-addresses
+  use: ordinary
+  rules:
+  - s6-570
+  - s6-571
+  - s6-572
+  - s6-753
+  - s6-573
+  docs:
+  - |
+    units:
+      resolution: 1
+    network:
+      nodes:
+        s: {}
+        t: {}
+        x:
+          count: 10
+        xZ: {}
+        y:
+          expand:
+            vars:
+            - h:
+              - b
+              - 10
+              - a
+              - 2
+      links:
+        sx2:
+          ends:
+          - s
+          - x[2]
+          capacity: 10
+        sx10:
+          ends:
+          - s
+          - x[10]
+          capacity: 10
+        sxz:
+          ends:
+          - s
+          - xZ
+          capacity: 10
+        x2t:
+          ends:
+          - x[2]
+          - t
+          capacity: 10
+        x10t:
+          ends:
+          - x[10]
+          - t
+          capacity: 10
+        zt:
+          ends:
+          - xZ
+          - t
+          capacity: 0
+        sy:
+          ends:
+          - s
+          - y
+          capacity: 10
+        yt:
+          ends:
+          - y
+          - t
+          capacity: 10
+    domains:
+      one:
+        nodes:
+        - s
+        - t
+        - x
+        - xZ
+        - y
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-two-uncontrolled:
+            demands: two-uncontrolled
+            count: 1
+            routing: centralized_te
+            admission: none
+          replay-three-uncontrolled:
+            demands: three-uncontrolled
+            count: 1
+            routing: centralized_te
+            admission: none
+    demands:
+      two:
+        source: s
+        destination: t
+        rate: 2
+      three:
+        source: s
+        destination: t
+        rate: 3
+      two-uncontrolled:
+        source: s
+        destination: t
+        rate: 2
+      three-uncontrolled:
+        source: s
+        destination: t
+        rate: 3
+    results:
+      via-x:
+        model:
+          digest: sha256:ec3a2769d93b15a07ad4c9ec3638461647451b8a19f6d43535438c146b2cb40d
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: one
+          destination: t
+          next_hops:
+          - link: sx10
+          - link: sx2
+          - link: sxz
+        - node: x[2]
+          domain: one
+          destination: t
+          next_hops:
+          - link: x2t
+        - node: x[10]
+          domain: one
+          destination: t
+          next_hops:
+          - link: x10t
+        - node: xZ
+          domain: one
+          destination: t
+          action: drop
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+      via-y:
+        model:
+          digest: sha256:ec3a2769d93b15a07ad4c9ec3638461647451b8a19f6d43535438c146b2cb40d
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: one
+          destination: t
+          next_hops:
+          - link: sy
+            from: s
+            to: y[2]
+          - link: sy
+            from: s
+            to: y[10]
+          - link: sy
+            from: s
+            to: y[a]
+          - link: sy
+            from: s
+            to: y[b]
+        - node: y[2]
+          domain: one
+          destination: t
+          next_hops:
+          - link: yt
+            from: y[2]
+            to: t
+        - node: y[10]
+          domain: one
+          destination: t
+          action: drop
+        - node: y[a]
+          domain: one
+          destination: t
+          next_hops:
+          - link: yt
+            from: y[a]
+            to: t
+        - node: y[b]
+          domain: one
+          destination: t
+          next_hops:
+          - link: yt
+            from: y[b]
+            to: t
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+    questions:
+      x-lossless:
+        type: placement
+        demands: two
+        forwarding:
+          table: via-x
+      x-lossy:
+        type: placement
+        demands: two-uncontrolled
+        forwarding:
+          table: via-x
+      y-lossless:
+        type: placement
+        demands: three
+        forwarding:
+          table: via-y
+      y-lossy:
+        type: placement
+        demands: three-uncontrolled
+        forwarding:
+          table: via-y
+  expect:
+  - answer:
+      question: x-lossless
+      demands:
+        two:
+          offered: 2
+          admitted: 2
+          delivered: 2
+          unadmitted: 0
+          excused: 0
+      loaded:
+      - - sx10
+        - s
+        - 1
+        - 10
+      - - sx2
+        - s
+        - 1
+        - 10
+      - - x10t
+        - x[10]
+        - 1
+        - 10
+      - - x2t
+        - x[2]
+        - 1
+        - 10
+  - answer:
+      question: y-lossless
+      demands:
+        three:
+          offered: 3
+          admitted: 1
+          delivered: 1
+          unadmitted: 2
+          excused: 0
+  - answer:
+      question: y-lossy
+      demands:
+        three-uncontrolled:
+          offered: 3
+          delivered: 2
+          dropped: 1
+          excused: 0
+- id: D03-twin-a-name-after-an-index
+  use: ordinary
+  rules:
+  - s6-573
+  - s6-578
+  docs:
+  - |
+    units:
+      resolution: 1
+    network:
+      nodes:
+        s: {}
+        t: {}
+        x:
+          count: 2
+        xZ: {}
+      links:
+        sx:
+          ends:
+          - s
+          - x[2]
+          capacity: 10
+        xt:
+          ends:
+          - x[2]
+          - t
+          capacity: 10
+        sz:
+          ends:
+          - s
+          - xZ
+          capacity: 10
+        zt:
+          ends:
+          - xZ
+          - t
+          capacity: 10
+    domains:
+      one:
+        nodes:
+        - s
+        - t
+        - x
+        - xZ
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-two-uncontrolled:
+            demands: two-uncontrolled
+            count: 1
+            routing: centralized_te
+            admission: none
+    demands:
+      two:
+        source: s
+        destination: t
+        rate: 2
+      two-uncontrolled:
+        source: s
+        destination: t
+        rate: 2
+    results:
+      split:
+        model:
+          digest: sha256:7f69b13a1b64c423fd6826917d1df3cb0dc6307c0cdf3fb3a84f4a875c9ca375
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: one
+          destination: t
+          next_hops:
+          - link: sx
+          - link: sz
+        - node: x[2]
+          domain: one
+          destination: t
+          next_hops:
+          - link: xt
+        - node: xZ
+          domain: one
+          destination: t
+          action: drop
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+    questions:
+      lossless:
+        type: placement
+        demands: two
+        forwarding:
+          table: split
+      lossy:
+        type: placement
+        demands: two-uncontrolled
+        forwarding:
+          table: split
+  expect:
+  - answer:
+      question: lossless
+      demands:
+        two:
+          offered: 2
+          admitted: 1
+          delivered: 1
+          unadmitted: 1
+          excused: 0
+      loaded:
+      - - sx
+        - s
+        - 1
+        - 10
+      - - xt
+        - x[2]
+        - 1
+        - 10
+  - answer:
+      question: lossy
+      demands:
+        two-uncontrolled:
+          offered: 2
+          delivered: 1
+          dropped: 1
+          excused: 0
+- id: D03-twin-parallel-wires-by-their-records
+  use: ordinary
+  rules:
+  - s6-571
+  - s6-572
+  docs:
+  - |
+    units: {resolution: 1}
+    network:
+      nodes: {s: {}, t: {}}
+      links:
+        bundle:          {count: 12, ends: [s, t]}
+        'bundle[1..10]': {capacity: 9}
+        'bundle[11]':    {capacity: 0}
+        'bundle[12]':    {capacity: 9}
+    domains:
+      one: {nodes: [s, t], transit: false, forwarding: {routing: shortest_paths}}
+    demands:
+      three: {source: s, destination: t, rate: 3}
+    results:
+      all:
+        model:
+          digest: sha256:a7e327699e3239d7520f1ceaec57ccfa590d37db7c19caf78c18c180d4c29c06
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: one
+          destination: t
+          next_hops:
+          - link: bundle[1]
+          - link: bundle[2]
+          - link: bundle[3]
+          - link: bundle[4]
+          - link: bundle[5]
+          - link: bundle[6]
+          - link: bundle[7]
+          - link: bundle[8]
+          - link: bundle[9]
+          - link: bundle[10]
+          - link: bundle[11]
+          - link: bundle[12]
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+    questions:
+      lossless: {type: placement, demands: three, forwarding: {table: all}}
+  expect:
+  - answer:
+      question: lossless
+      demands:
+        three:
+          offered: 3
+          admitted: 3
+          delivered: 3
+          unadmitted: 0
+          excused: 0
+      loaded:
+      - - bundle[1]
+        - s
+        - 1
+        - 9
+      - - bundle[2]
+        - s
+        - 1
+        - 9
+      - - bundle[3]
+        - s
+        - 1
+        - 9
+- id: D03-twin-the-order-of-files-is-not-read
+  use: ordinary
+  rules:
+  - s6-571
+  - s6-575
+  docs:
+  - |
+    units:
+      resolution: 1
+    network:
+      nodes:
+        s: {}
+        t: {}
+      links:
+        wide:
+          ends:
+          - s
+          - t
+          capacity: 10
+        thin:
+          ends:
+          - s
+          - t
+          capacity: 1
+    domains:
+      one:
+        nodes:
+        - s
+        - t
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-three-uncontrolled:
+            demands: three-uncontrolled
+            count: 1
+            routing: centralized_te
+            admission: none
+    demands:
+      three:
+        source: s
+        destination: t
+        rate: 3
+      three-uncontrolled:
+        source: s
+        destination: t
+        rate: 3
+    results:
+      both:
+        model:
+          digest: sha256:edafd7dd3fd410025b7d31b709433bf2def37b9a9ce3a71fb2fa2b23a49bb569
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: one
+          destination: t
+          next_hops:
+          - link: thin
+          - link: wide
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+    questions:
+      lossless:
+        type: placement
+        demands: three
+        forwarding:
+          table: both
+      lossy:
+        type: placement
+        demands: three-uncontrolled
+        forwarding:
+          table: both
+  expect:
+  - answer:
+      question: lossless
+      demands:
+        three:
+          offered: 3
+          admitted: 2
+          delivered: 2
+          unadmitted: 1
+          excused: 0
+      loaded:
+      - - thin
+        - s
+        - 1
+        - 1
+      - - wide
+        - s
+        - 1
+        - 10
+  - answer:
+      question: lossy
+      demands:
+        three-uncontrolled:
+          offered: 3
+          delivered: 2
+          dropped: 1
+          excused: 0
+- id: D04-replay-splits-in-numeric-address-order
+  use: ordinary
+  rules:
+  - s6-576
+  - s6-757
+  - s8-210
+  - s6-756
+  docs:
+  - |
+    units: {resolution: 1}
+    network:
+      nodes: {s: {}, t: {}, n: {count: 10}}
+      links:
+        s2: {ends: [s, 'n[2]'], capacity: 9}
+        s10: {ends: [s, 'n[10]'], capacity: 9}
+        n2t: {ends: ['n[2]', t], capacity: 9}
+        n10t: {ends: ['n[10]', t], capacity: 1}
+    domains:
+      one: {nodes: [s, t, n], transit: false, forwarding: {routing: shortest_paths}}
+    demands:
+      three: {source: s, destination: t, rate: 3}
+    results:
+      split:
+        model:
+          digest: sha256:b6d2b2426d36dd3169e0557f9a8c34a67431f9ff5ed4703862224e6d9142f9c9
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: n[10]
+          domain: one
+          destination: t
+          next_hops:
+          - link: n10t
+        - node: n[2]
+          domain: one
+          destination: t
+          next_hops:
+          - link: n2t
+        - node: s
+          domain: one
+          destination: t
+          next_hops:
+          - link: s10
+          - link: s2
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+    questions:
+      replay: {type: placement, demands: three, forwarding: {table: split}}
+  expect:
+  - answer:
+      question: replay
+      demands:
+        three:
+          offered: 3
+          admitted: 3
+          delivered: 3
+          unadmitted: 0
+          excused: 0
+      loaded:
+      - - n2t
+        - n[2]
+        - 2
+        - 9
+      - - s2
+        - s
+        - 2
+        - 9
+      - - n10t
+        - n[10]
+        - 1
+        - 1
+      - - s10
+        - s
+        - 1
+        - 9
+- id: D05-a-pair-keeps-its-target
+  use: ordinary
+  rules:
+  - s6-566
+  - s6-567
+  - s6-568
+  docs:
+  - |
+    network:
+      nodes:
+        s: {}
+        H: {nodes: {e: {}, r: {}}}
+      links:
+        se: {ends: [s, H/e], capacity: 10}
+        er: {ends: [H/e, H/r], capacity: 10}
+    domains:
+      one: {nodes: [s, H], transit: false, forwarding: {routing: shortest_paths}}
+    demands:
+      to-rack: {source: s, destination: H/r, rate: 4}
+    results:
+      to-rack:
+        model:
+          digest: sha256:d802e56eb6f0ef32151eaaa4b87bd6b94afe7b78045319f38eea093da5ee1d2f
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: one
+          destination: H
+          next_hops:
+          - link: se
+        - node: H/e
+          domain: one
+          destination: H/r
+          next_hops:
+          - link: er
+        - node: H/r
+          domain: one
+          destination: H/r
+          action: receive
+    questions:
+      reaches-rack:  {type: placement, demands: to-rack, forwarding: {table: to-rack}}
+  expect:
+  - answer:
+      question: reaches-rack
+      q: 1/512
+      demands:
+        to-rack:
+          offered: 4
+          admitted: 4
+          delivered: 4
+          unadmitted: 0
+          excused: 0
+      loaded:
+      - - er
+        - H/e
+        - 4
+        - 10
+      - - se
+        - s
+        - 4
+        - 10
+- id: D09-admission-from-the-demand-s-preset
+  use: ordinary
+  rules:
+  - s6-534
+  - s6-536
+  - s6-533
+  docs:
+  - |
+    units:
+      resolution: 1
+    network:
+      nodes:
+        s: {}
+        b: {}
+        t: {}
+      links:
+        sb:
+          ends:
+          - s
+          - b
+          capacity: 10
+        p:
+          ends:
+          - b
+          - t
+          capacity: 6
+        qlink:
+          ends:
+          - b
+          - t
+          capacity: 4
+    domains:
+      amber:
+        nodes:
+        - s
+        - b
+        links:
+        - sb
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-traffic:
+            demands: traffic
+            count: 1
+            routing: centralized_te
+            admission: none
+      blue:
+        nodes:
+        - b
+        - t
+        links:
+        - p
+        - qlink
+        transit: false
+        forwarding:
+          routing: shortest_paths
+    failures:
+      p-cut:
+        links: p
+    demands:
+      traffic:
+        source: s
+        destination: t
+        rate: 8
+    results:
+      healthy:
+        model:
+          digest: sha256:a44499c3b9929f00a73e125f450f2cfbe167202424dc797ae8875bd87b671dc5
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: p
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut:
+        model:
+          digest: sha256:a44499c3b9929f00a73e125f450f2cfbe167202424dc797ae8875bd87b671dc5
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut-drop:
+        model:
+          digest: sha256:a44499c3b9929f00a73e125f450f2cfbe167202424dc797ae8875bd87b671dc5
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          action: drop
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+    questions:
+      lossless:
+        type: placement
+        demands: traffic
+        forwarding:
+          table: cut
+      lossy:
+        type: placement
+        demands: traffic
+        forwarding:
+          table: cut
+      lossy-drop:
+        type: placement
+        demands: traffic
+        forwarding:
+          table: cut-drop
+      study:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+          - cut
+      healthy-only:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+  expect:
+  - answer:
+      question: lossless
+      demands:
+        traffic:
+          offered: 8
+          delivered: 4
+          dropped: 4
+          excused: 0
+- id: D09-twin-the-word-beside-the-table-is-first
+  use: ordinary
+  rules:
+  - s6-533
+  docs:
+  - |
+    units:
+      resolution: 1
+    network:
+      nodes:
+        s: {}
+        b: {}
+        t: {}
+      links:
+        sb:
+          ends:
+          - s
+          - b
+          capacity: 10
+        p:
+          ends:
+          - b
+          - t
+          capacity: 6
+        qlink:
+          ends:
+          - b
+          - t
+          capacity: 4
+    domains:
+      amber:
+        nodes:
+        - s
+        - b
+        links:
+        - sb
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-traffic-uncontrolled:
+            demands: traffic-uncontrolled
+            count: 1
+            routing: centralized_te
+            admission: none
+      blue:
+        nodes:
+        - b
+        - t
+        links:
+        - p
+        - qlink
+        transit: false
+        forwarding:
+          routing: shortest_paths
+    failures:
+      p-cut:
+        links: p
+    demands:
+      traffic:
+        source: s
+        destination: t
+        rate: 8
+      traffic-uncontrolled:
+        source: s
+        destination: t
+        rate: 8
+    results:
+      healthy:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: p
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut-drop:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          action: drop
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+    questions:
+      lossless:
+        type: placement
+        demands: traffic
+        forwarding:
+          table: cut
+      lossy:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut
+      lossy-drop:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut-drop
+      study:
+        type: placement
+        demands: traffic-uncontrolled
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+          - cut
+      healthy-only:
+        type: placement
+        demands: traffic-uncontrolled
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+  expect:
+  - answer:
+      question: lossless
+      demands:
+        traffic:
+          offered: 8
+          admitted: 4
+          delivered: 4
+          unadmitted: 4
+          excused: 0
+- id: D09-twin-the-demand-s-explicit-model
+  use: ordinary
+  rules:
+  - s6-534
+  - s6-535
+  docs:
+  - |
+    units:
+      resolution: 1
+    network:
+      nodes:
+        s: {}
+        b: {}
+        t: {}
+      links:
+        sb:
+          ends:
+          - s
+          - b
+          capacity: 10
+        p:
+          ends:
+          - b
+          - t
+          capacity: 6
+        qlink:
+          ends:
+          - b
+          - t
+          capacity: 4
+    domains:
+      amber:
+        nodes:
+        - s
+        - b
+        links:
+        - sb
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-traffic:
+            demands: traffic
+            count: 1
+            routing: centralized_te
+            admission: none
+      blue:
+        nodes:
+        - b
+        - t
+        links:
+        - p
+        - qlink
+        transit: false
+        forwarding:
+          routing: shortest_paths
+    failures:
+      p-cut:
+        links: p
+    demands:
+      traffic:
+        source: s
+        destination: t
+        rate: 8
+    results:
+      healthy:
+        model:
+          digest: sha256:a44499c3b9929f00a73e125f450f2cfbe167202424dc797ae8875bd87b671dc5
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: p
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut:
+        model:
+          digest: sha256:a44499c3b9929f00a73e125f450f2cfbe167202424dc797ae8875bd87b671dc5
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut-drop:
+        model:
+          digest: sha256:a44499c3b9929f00a73e125f450f2cfbe167202424dc797ae8875bd87b671dc5
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          action: drop
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+    questions:
+      lossless:
+        type: placement
+        demands: traffic
+        forwarding:
+          table: cut
+      lossy:
+        type: placement
+        demands: traffic
+        forwarding:
+          table: cut
+      lossy-drop:
+        type: placement
+        demands: traffic
+        forwarding:
+          table: cut-drop
+      study:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+          - cut
+      healthy-only:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+  expect:
+  - answer:
+      question: lossless
+      demands:
+        traffic:
+          offered: 8
+          delivered: 4
+          dropped: 4
+          excused: 0
+- id: D10-arrivals-are-added-before-a-split
+  use: ordinary
+  rules:
+  - s6-752
+  docs:
+  - |
+    units:
+      resolution: 1
+    network:
+      nodes:
+        s: {}
+        a: {}
+        b: {}
+        j: {}
+        k1: {}
+        k2: {}
+        t: {}
+      links:
+        sa:
+          ends:
+          - s
+          - a
+          capacity: 10
+        sb:
+          ends:
+          - s
+          - b
+          capacity: 10
+        aj:
+          ends:
+          - a
+          - j
+          capacity: 10
+        bj:
+          ends:
+          - b
+          - j
+          capacity: 10
+        jk1:
+          ends:
+          - j
+          - k1
+          capacity: 10
+        jk2:
+          ends:
+          - j
+          - k2
+          capacity: 10
+        k1t:
+          ends:
+          - k1
+          - t
+          capacity: 10
+        k2t:
+          ends:
+          - k2
+          - t
+          capacity: 10
+    domains:
+      one:
+        nodes:
+        - s
+        - a
+        - b
+        - j
+        - k1
+        - k2
+        - t
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-two:
+            demands: two
+            count: 1
+            routing: centralized_te
+            admission: none
+    demands:
+      two:
+        source: s
+        destination: t
+        rate: 2
+    results:
+      fork:
+        model:
+          digest: sha256:e22bd8ced6c06375688c2532839ede005a1b457d930565ba53c1c43366e6710c
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: a
+          domain: one
+          destination: t
+          next_hops:
+          - link: aj
+        - node: b
+          domain: one
+          destination: t
+          next_hops:
+          - link: bj
+        - node: j
+          domain: one
+          destination: t
+          next_hops:
+          - link: jk1
+          - link: jk2
+        - node: k1
+          domain: one
+          destination: t
+          next_hops:
+          - link: k1t
+        - node: k2
+          domain: one
+          destination: t
+          next_hops:
+          - link: k2t
+        - node: s
+          domain: one
+          destination: t
+          next_hops:
+          - link: sa
+          - link: sb
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+    questions:
+      lossy:
+        type: placement
+        demands: two
+        forwarding:
+          table: fork
+  expect:
+  - answer:
+      question: lossy
+      demands:
+        two:
+          offered: 2
+          delivered: 2
+          dropped: 0
+          excused: 0
+      loaded:
+      - - aj
+        - a
+        - 1
+        - 10
+      - - bj
+        - b
+        - 1
+        - 10
+      - - jk1
+        - j
+        - 1
+        - 10
+      - - jk2
+        - j
+        - 1
+        - 10
+      - - k1t
+        - k1
+        - 1
+        - 10
+      - - k2t
+        - k2
+        - 1
+        - 10
+      - - sa
+        - s
+        - 1
+        - 10
+      - - sb
+        - s
+        - 1
+        - 10
+- id: D10-twin-one-branch-dropping
+  use: ordinary
+  rules:
+  - s6-752
+  - s6-708
+  docs:
+  - |
+    units:
+      resolution: 1
+    network:
+      nodes:
+        s: {}
+        a: {}
+        b: {}
+        j: {}
+        k1: {}
+        k2: {}
+        t: {}
+      links:
+        sa:
+          ends:
+          - s
+          - a
+          capacity: 10
+        sb:
+          ends:
+          - s
+          - b
+          capacity: 10
+        aj:
+          ends:
+          - a
+          - j
+          capacity: 10
+        bj:
+          ends:
+          - b
+          - j
+          capacity: 10
+        jk1:
+          ends:
+          - j
+          - k1
+          capacity: 10
+        jk2:
+          ends:
+          - j
+          - k2
+          capacity: 10
+        k1t:
+          ends:
+          - k1
+          - t
+          capacity: 10
+        k2t:
+          ends:
+          - k2
+          - t
+          capacity: 10
+    domains:
+      one:
+        nodes:
+        - s
+        - a
+        - b
+        - j
+        - k1
+        - k2
+        - t
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-two:
+            demands: two
+            count: 1
+            routing: centralized_te
+            admission: none
+    demands:
+      two:
+        source: s
+        destination: t
+        rate: 2
+    results:
+      fork:
+        model:
+          digest: sha256:e22bd8ced6c06375688c2532839ede005a1b457d930565ba53c1c43366e6710c
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: a
+          domain: one
+          destination: t
+          next_hops:
+          - link: aj
+        - node: b
+          domain: one
+          destination: t
+          next_hops:
+          - link: bj
+        - node: j
+          domain: one
+          destination: t
+          next_hops:
+          - link: jk1
+          - link: jk2
+        - node: k1
+          domain: one
+          destination: t
+          action: drop
+        - node: k2
+          domain: one
+          destination: t
+          next_hops:
+          - link: k2t
+        - node: s
+          domain: one
+          destination: t
+          next_hops:
+          - link: sa
+          - link: sb
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+    questions:
+      lossy:
+        type: placement
+        demands: two
+        forwarding:
+          table: fork
+  expect:
+  - answer:
+      question: lossy
+      demands:
+        two:
+          offered: 2
+          delivered: 1
+          dropped: 1
+          excused: 0
+      loaded:
+      - - aj
+        - a
+        - 1
+        - 10
+      - - bj
+        - b
+        - 1
+        - 10
+      - - jk1
+        - j
+        - 1
+        - 10
+      - - jk2
+        - j
+        - 1
+        - 10
+      - - k2t
+        - k2
+        - 1
+        - 10
+      - - sa
+        - s
+        - 1
+        - 10
+      - - sb
+        - s
+        - 1
+        - 10
+- id: D11-contending-rows-need-joint-replay
+  use: ordinary
+  rules:
+  - s6-706
+  - s6-523
+  - s8-207
+  docs:
+  - |
+    units: {resolution: 1}
+    network:
+      nodes: {s: {}, t: {}}
+      links:
+        st: {ends: [s, t], capacity: 1}
+    domains:
+      one: {nodes: [s, t], transit: false, forwarding: {routing: shortest_paths}}
+    demands:
+      b: {source: s, destination: t, rate: 1}
+      a: {source: s, destination: t, rate: 1}
+    results:
+      wire:
+        model:
+          digest: sha256:86b5e466767391756fb4937d571b4dc978821a0a5f204834573f53a0a6a331fc
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: one
+          destination: t
+          next_hops:
+          - link: st
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+    questions:
+      fit: {type: placement, demands: '**', forwarding: {table: wire}}
+  expect:
+  - answer:
+      question: fit
+      demands:
+        a: {offered: 1, admitted: 1, delivered: 1, unadmitted: 0, excused: 0}
+        b: {offered: 1, admitted: 0, delivered: 0, unadmitted: 1, excused: 0}
+- id: D11-twin-priority-first
+  use: ordinary
+  rules:
+  - s6-706
+  - s6-704
+  docs:
+  - |
+    units: {resolution: 1}
+    network:
+      nodes: {s: {}, t: {}}
+      links:
+        st: {ends: [s, t], capacity: 1}
+    domains:
+      one: {nodes: [s, t], transit: false, forwarding: {routing: shortest_paths}}
+    demands:
+      b: {source: s, destination: t, rate: 1, priority: 0}
+      a: {source: s, destination: t, rate: 1, priority: 1}
+    results:
+      wire:
+        model:
+          digest: sha256:86b5e466767391756fb4937d571b4dc978821a0a5f204834573f53a0a6a331fc
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: one
+          destination: t
+          next_hops:
+          - link: st
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+    questions:
+      fit: {type: placement, demands: '**', forwarding: {table: wire}}
+  expect:
+  - answer:
+      question: fit
+      demands:
+        a:
+          offered: 1
+          admitted: 0
+          delivered: 0
+          unadmitted: 1
+          excused: 0
+        b:
+          offered: 1
+          admitted: 1
+          delivered: 1
+          unadmitted: 0
+          excused: 0
+- id: D12-a-pair-whose-own-end-is-down-is-excused
+  use: ordinary
+  rules:
+  - s6-706
+  - s6-751
+  docs:
+  - |
+    units:
+      resolution: 1
+    network:
+      nodes:
+        s: {}
+        b: {}
+        t: {}
+      links:
+        sb:
+          ends:
+          - s
+          - b
+          capacity: 10
+        p:
+          ends:
+          - b
+          - t
+          capacity: 6
+        qlink:
+          ends:
+          - b
+          - t
+          capacity: 4
+    domains:
+      amber:
+        nodes:
+        - s
+        - b
+        links:
+        - sb
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-traffic-uncontrolled:
+            demands: traffic-uncontrolled
+            count: 1
+            routing: centralized_te
+            admission: none
+      blue:
+        nodes:
+        - b
+        - t
+        links:
+        - p
+        - qlink
+        transit: false
+        forwarding:
+          routing: shortest_paths
+    failures:
+      p-cut:
+        links: p
+    demands:
+      traffic:
+        source: s
+        destination: t
+        rate: 8
+      traffic-uncontrolled:
+        source: s
+        destination: t
+        rate: 8
+    results:
+      healthy:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: p
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - s
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut-drop:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          action: drop
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+    questions:
+      lossless:
+        type: placement
+        demands: traffic
+        forwarding:
+          table: cut
+      lossy:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut
+      lossy-drop:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut-drop
+      study:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+          - cut
+      healthy-only:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+  expect:
+  - answer:
+      question: lossless
+      demands:
+        traffic:
+          offered: 0
+          admitted: 0
+          delivered: 0
+          unadmitted: 0
+          excused: 8
+      loaded: []
+- id: D12-twin-a-single-case-replay-of-a-physical-cut
+  use: ordinary
+  rules:
+  - s6-707
+  - s6-577
+  docs:
+  - |-
+    units: {resolution: 1}
+    network:
+      nodes: {s: {location: SpanA}, t: {location: SpanB}}
+      links:
+        p: {ends: [s, t], capacity: 6, via: path-a}
+        q: {ends: [s, t], capacity: 4, via: path-b}
+    physical:
+      SpanA: {}
+      SpanB: {}
+      duct-1: {ends: [SpanA, SpanB]}
+      duct-2: {ends: [SpanA, SpanB]}
+      path-a: {segments: [duct-1]}
+      path-b: {segments: [duct-2]}
+    domains:
+      one: {nodes: [s, t], transit: false, forwarding: {routing: shortest_paths}}
+    demands:
+      eight: {source: s, destination: t, rate: 8}
+    results:
+      cut:
+        model:
+          digest: sha256:5681fdb785e4923576eb6f715b2f352a16a7e6bb763dd5e2969bc391196f1d90
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: one
+          destination: t
+          next_hops:
+          - link: q
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+    questions:
+      cut-only: {type: placement, demands: eight, forwarding: {table: cut}}
+  expect:
+  - answer:
+      question: cut-only
+      demands:
+        eight:
+          offered: 8
+          admitted: 4
+          delivered: 4
+          unadmitted: 4
+          excused: 0
+      loaded:
+      - - q
+        - s
+        - 4
+        - 4
+- id: D13-q-at-auto-comes-from-outside
+  use: ordinary
+  rules:
+  - s6-754
+  docs:
+  - |
+    network:
+      nodes:
+        s: {}
+        b: {}
+        t: {}
+      links:
+        sb:
+          ends:
+          - s
+          - b
+          capacity: 10
+        p:
+          ends:
+          - b
+          - t
+          capacity: 6
+        qlink:
+          ends:
+          - b
+          - t
+          capacity: 4
+    domains:
+      amber:
+        nodes:
+        - s
+        - b
+        links:
+        - sb
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-traffic-uncontrolled:
+            demands: traffic-uncontrolled
+            count: 1
+            routing: centralized_te
+            admission: none
+      blue:
+        nodes:
+        - b
+        - t
+        links:
+        - p
+        - qlink
+        transit: false
+        forwarding:
+          routing: shortest_paths
+    failures:
+      p-cut:
+        links: p
+    demands:
+      traffic:
+        source: s
+        destination: t
+        rate: 8
+      traffic-uncontrolled:
+        source: s
+        destination: t
+        rate: 8
+    results:
+      healthy:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: p
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut-drop:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          action: drop
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+    questions:
+      lossless:
+        type: placement
+        demands: traffic
+        forwarding:
+          table: cut
+      lossy:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut
+      lossy-drop:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut-drop
+      study:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+          - cut
+      healthy-only:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+  expect:
+  - answer:
+      question: lossless
+      q: 1/2048
+      demands:
+        traffic:
+          offered: 8
+          admitted: 4
+          delivered: 4
+          unadmitted: 4
+          excused: 0
+- id: D14-twin-a-block-row-s-member-sends-its-own
+  use: ordinary
+  rules:
+  - s6-558
+  - s6-518
+  docs:
+  - |
+    network:
+      nodes:
+        pod: {nodes: {x: {}, y: {}}}
+        t: {}
+      links:
+        xt: {ends: [pod/x, t], capacity: 4}
+        yt: {ends: [pod/y, t], capacity: 4}
+    domains:
+      one: {nodes: ['pod/*', t], transit: false, forwarding: {routing: shortest_paths}}
+    demands:
+      from-x: {source: pod/x, destination: t, rate: 2}
+      from-y: {source: pod/y, destination: t, rate: 2}
+    results:
+      block:
+        model:
+          digest: sha256:a4ad2c2dd19610bdfb7e26e33bf85e04b39fd71558a779f79d6fca3705264904
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: pod
+          domain: one
+          destination: t
+          next_hops:
+          - link: xt
+          - link: yt
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+    questions:
+      through-x: {type: placement, demands: from-x, forwarding: {table: block}}
+  expect:
+  - answer:
+      question: through-x
+      q: 1/1024
+      demands:
+        from-x:
+          offered: 2
+          admitted: 2
+          delivered: 2
+          unadmitted: 0
+          excused: 0
+      loaded:
+      - - xt
+        - pod/x
+        - 2
+        - 4
+- id: D14-twin-a-crossing-and-its-cut
+  use: ordinary
+  rules:
+  - s6-558
+  - s6-708
+  - s8-084
+  docs:
+  - |
+    units:
+      resolution: 1
+    network:
+      nodes:
+        u: {}
+        v: {}
+        w: {}
+      links:
+        uv:
+          ends:
+          - u
+          - v
+          capacity: 3
+        vw:
+          ends:
+          - v
+          - w
+          capacity: 3
+    domains:
+      red:
+        nodes:
+        - u
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-four-uncontrolled:
+            demands: four-uncontrolled
+            count: 1
+            routing: centralized_te
+            admission: none
+      blue:
+        nodes:
+        - v
+        - w
+        transit: false
+        forwarding:
+          routing: shortest_paths
+    demands:
+      four:
+        source: u
+        destination: v
+        rate: 4
+      four-uncontrolled:
+        source: u
+        destination: v
+        rate: 4
+    results:
+      cross:
+        model:
+          digest: sha256:9456c1f01b0f4f0656abd6bc75b9afd608d6e2ca2df7f15fa250465ba225d63b
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: u
+          domain: red
+          destination: v
+          next_hops:
+          - link: uv
+        - node: v
+          domain: blue
+          destination: v
+          action: receive
+      cut:
+        model:
+          digest: sha256:9456c1f01b0f4f0656abd6bc75b9afd608d6e2ca2df7f15fa250465ba225d63b
+          producer: local fixture
+        case:
+          down:
+          - uv
+        forwarding:
+        - node: u
+          domain: red
+          destination: v
+          next_hops:
+          - link: uv
+        - node: v
+          domain: blue
+          destination: v
+          action: receive
+    questions:
+      lossless:
+        type: placement
+        demands: four
+        forwarding:
+          table: cross
+      lossy:
+        type: placement
+        demands: four-uncontrolled
+        forwarding:
+          table: cross
+      cut:
+        type: placement
+        demands: four-uncontrolled
+        forwarding:
+          table: cut
+  expect:
+  - answer:
+      question: lossless
+      demands:
+        four:
+          offered: 4
+          admitted: 3
+          delivered: 3
+          unadmitted: 1
+          excused: 0
+      loaded:
+      - - uv
+        - u
+        - 3
+        - 3
+  - answer:
+      question: lossy
+      demands:
+        four-uncontrolled:
+          offered: 4
+          delivered: 3
+          dropped: 1
+          excused: 0
+  - answer:
+      question: cut
+      table: cut
+      demands:
+        four-uncontrolled:
+          offered: 4
+          delivered: 0
+          dropped: 4
+          excused: 0
+      loaded: []
+- id: D17-the-ladder-s-cut
+  use: ordinary
+  rules:
+  - s6-558
+  - s6-706
+  - s6-707
+  - s6-708
+  - s6-709
+  docs:
+  - |
+    vars:
+      traffic-classes:
+      - gold
+      - silver
+      - base
+    network:
+      nodes:
+        DC1:
+          location: DC1
+          nodes:
+            bldg:
+              count: 2
+              blueprint: building
+        DC2:
+          location: DC2
+          nodes:
+            plane:
+              count: 4
+              nodes:
+                dev:
+                  count: 2
+            hall:
+              count: 2
+              blueprint: hall
+            hall[1]:
+              nodes:
+                rack:
+                  count: 8
+            hall[2]:
+              nodes:
+                rack:
+                  count: 4
+            agg:
+              count: 4
+          links:
+            spine-plane:
+              ends:
+              - hall/spine[$k]
+              - plane[$k]/dev
+              capacity: 100
+            rack-agg-1:
+              ends:
+              - hall[1]/rack[1..3]
+              - agg[1]
+              capacity: 10
+            rack-agg-2:
+              ends:
+              - hall[1]/rack[4..6]
+              - agg[2]
+              capacity: 10
+            rack-agg-3:
+              ends:
+              - - hall[1]/rack[7..8]
+                - hall[2]/rack[1]
+              - agg[3]
+              capacity: 10
+            rack-agg-4:
+              ends:
+              - hall[2]/rack[2..4]
+              - agg[4]
+              capacity: 10
+        DC3:
+          location: DC3
+        PoP1:
+          location: PoP1
+        PoP2:
+          location: PoP2
+      links:
+        dc1-dc2:
+          ends:
+          - DC1
+          - DC2
+          metric: 1
+          attrs:
+            layer: regional
+          links:
+            e11:
+              ends:
+              - DC1/bldg[1]/edge[1]
+              - DC2/plane[1]/dev[2]
+              capacity: 100
+            e12:
+              ends:
+              - DC1/bldg[1]/edge[2]
+              - DC2/plane[2]/dev[2]
+              capacity: 100
+            e21:
+              ends:
+              - DC1/bldg[2]/edge[1]
+              - DC2/plane[3]/dev[2]
+              capacity: 100
+            e22:
+              ends:
+              - DC1/bldg[2]/edge[2]
+              - DC2/plane[4]/dev[2]
+              capacity: 100
+        dc2-dc3:
+          ends:
+          - DC2
+          - DC3
+          metric: 2
+          attrs:
+            layer: regional
+          links:
+            planes:
+              ends:
+              - DC2/plane/dev[2]
+              - DC3
+              capacity: 75
+        dc1-pop1:
+          ends:
+          - DC1
+          - PoP1
+          metric: 5
+          links:
+            edge:
+              ends:
+              - DC1/bldg[1]/edge
+              - PoP1
+              capacity: 150
+        dc2-pop1:
+          ends:
+          - DC2
+          - PoP1
+          metric: 5
+          links:
+            plane:
+              ends:
+              - DC2/plane[1]/dev[2]
+              - PoP1
+              capacity: 300
+        dc2-pop2:
+          ends:
+          - DC2
+          - PoP2
+          metric: 5
+          links:
+            plane:
+              ends:
+              - DC2/plane[3]/dev[2]
+              - PoP2
+              capacity: 200
+        dc3-pop2:
+          capacity: 300
+          ends:
+          - DC3
+          - PoP2
+          metric: 5
+        pop1-pop2:
+          ends:
+          - PoP1
+          - PoP2
+          capacity: 600
+          metric: 10
+    demands:
+      base:
+        demands:
+          dc1-dc3:
+            source: DC1/bldg/pod
+            destination: DC3
+            rate: 150
+            mode: pairwise
+          dc1-dc2:
+            source: DC1/bldg/pod
+            destination: DC2/hall/rack
+            rate: 100
+            mode: pairwise
+          dc2-dc3:
+            source: DC2/hall/rack
+            destination: DC3
+            rate: 100
+            mode: pairwise
+      pops:
+        demands:
+          pop1-pop2:
+            source: PoP1
+            destination: PoP2
+            rate: 500
+      gold:
+        demands:
+          dc1-dc3:
+            source: DC1/bldg/pod
+            destination: DC3
+            rate: 20
+            mode: pairwise
+          dc2-dc3:
+            source: DC2/hall/rack
+            destination: DC3
+            rate: 10
+            mode: pairwise
+      silver:
+        demands:
+          dc1-dc2:
+            source: DC1/bldg/pod
+            destination: DC2/hall/rack
+            rate: 60
+            mode: pairwise
+      base-uncontrolled:
+        demands:
+          dc1-dc3:
+            source: DC1/bldg/pod
+            destination: DC3
+            rate: 150
+            mode: pairwise
+          dc1-dc2:
+            source: DC1/bldg/pod
+            destination: DC2/hall/rack
+            rate: 100
+            mode: pairwise
+          dc2-dc3:
+            source: DC2/hall/rack
+            destination: DC3
+            rate: 100
+            mode: pairwise
+        priority: 2
+    questions:
+      fit:
+        type: placement
+        demands: base
+      dc1-dc3-max:
+        type: max_flow
+        source: DC1/bldg/pod
+        mode: combine
+        destination: DC3
+      configured:
+        type: placement
+        demands: base
+      bare:
+        type: placement
+        demands: base
+      given-tables:
+        type: placement
+        demands: base
+        forwarding:
+          table: tables-b
+          domain:
+            DC1/bldg/pod: dc1
+            DC2/hall/rack: dc2
+      pops-fit:
+        type: placement
+        demands: pops
+        failures:
+        - dc2-pop2-cut
+      fit-classes:
+        type: placement
+        demands: $traffic-classes
+      given-lossy:
+        type: placement
+        demands: base-uncontrolled
+        forwarding:
+          table: tables-b
+          domain:
+            DC1/bldg/pod: dc1
+            DC2/hall/rack: dc2
+      no-loss:
+        type: placement
+        demands: base
+        failures:
+        - any-link
+        - any-site
+        max_loss: 0
+      at-most-50:
+        type: placement
+        demands: base
+        failures:
+        - any-link
+        - any-site
+        max_loss: 50
+      bare-no-loss:
+        type: placement
+        demands: base
+        failures:
+        - any-link
+        - any-site
+        max_loss: 0
+      physical-cuts:
+        type: placement
+        demands: base
+        failures:
+        - any-fiber-path
+        - any-duct
+        max_loss: 0
+      cut-no-loss:
+        type: placement
+        demands: base
+        failures:
+        - dc2-dc3-cut
+        max_loss: 0
+      gold-two-paths:
+        type: placement
+        demands: $traffic-classes
+        failures:
+        - any-two-fiber-paths
+        max_loss:
+          gold: 0
+      silver-one-path:
+        type: placement
+        demands: $traffic-classes
+        failures:
+        - any-fiber-path
+        max_loss:
+          silver: 0
+      base-healthy:
+        type: placement
+        demands: $traffic-classes
+        max_loss:
+          base: 0
+      gold-fill:
+        type: placement
+        demands: $traffic-classes
+        max_utilization: 0.8
+      all-fill:
+        type: placement
+        demands: $traffic-classes
+        max_utilization: 0.95
+    failures:
+      any-link:
+        links: '**'
+        any: 1
+      any-site:
+        nodes: '*'
+        any: 1
+      any-fiber-path:
+        physical: '**'
+        match:
+          attrs.kind: fiber_path
+        any: 1
+      any-duct:
+        domains: '**'
+        match:
+          attrs.kind: duct
+        any: 1
+      dc2-dc3-cut:
+        links: dc2-dc3
+      any-room:
+        physical: '**'
+        match:
+          attrs.kind: room
+        any: 1
+      any-dc2-dc3-path:
+        physical:
+        - dc2-dc3-path-a
+        - dc2-dc3-path-b
+        any: 1
+      any-shared:
+        domains: '**'
+        any: 1
+      dc2-pop2-cut:
+        links: dc2-pop2
+      any-two-fiber-paths:
+        physical: '**'
+        match:
+          attrs.kind: fiber_path
+        any: 2
+    domains:
+      dc2:
+        transit: true
+        forwarding:
+          routing: shortest_paths
+        nodes:
+        - DC2/hall
+        - DC2/agg
+        meshes:
+          uncontrolled:
+            demands: base-uncontrolled
+            count: 1
+            routing: centralized_te
+            admission: none
+      regional:
+        links:
+          match:
+            attrs.layer: regional
+        transit: true
+        forwarding:
+          routing: shortest_paths
+      longhaul:
+        links:
+        - dc1-pop1
+        - dc2-pop1
+        - dc2-pop2
+        - dc3-pop2
+        - pop1-pop2
+        nodes:
+        - PoP1
+        - PoP2
+        transit: true
+        forwarding:
+          routing: shortest_paths
+        attrs:
+          te:
+            placement: within_capacity
+      dc1:
+        nodes: DC1
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          uncontrolled:
+            demands: base-uncontrolled
+            count: 1
+            routing: centralized_te
+            admission: none
+      dc3:
+        nodes: DC3
+        transit: false
+        forwarding:
+          routing: shortest_paths
+      dc2-duct:
+        attrs.kind: duct
+        links:
+        - dc2-dc3
+        - dc2-pop2
+        failure: {}
+      feed:
+        count: 2
+        failure: {}
+      feed[1]:
+        nodes:
+        - DC2/hall/spine[1]
+        - DC2/hall/spine[3]
+      feed[2]:
+        nodes:
+        - DC2/hall/spine[2]
+        - DC2/hall/spine[4]
+      substation:
+        domains:
+        - feed
+        failure: {}
+      plane:
+        expand:
+          vars:
+          - k:
+            - 1
+            - 2
+            - 3
+            - 4
+        nodes: DC2/plane[$k]/dev
+        transit: false
+        failure: {}
+        attrs:
+          te:
+            placement: within_capacity
+            computed_by: controller
+            reservable: 0.8
+            backup: disjoint
+    rules:
+    - links: '**'
+      match:
+        ends:
+        - DC1/bldg/edge[1]
+        - DC2
+      set:
+        via: dc1-dc2-path[1]
+    - links: '**'
+      match:
+        ends:
+        - DC1/bldg/edge[2]
+        - DC2
+      set:
+        via: dc1-dc2-path[2]
+    - nodes: DC2/plane[1..2]
+      set:
+        location: DC2/core-room[1]
+    - nodes: DC2/plane[3..4]
+      set:
+        location: DC2/core-room[2]
+    - nodes: DC2/hall[1]
+      set:
+        location: DC2/hall-room[1]
+    - nodes: DC2/hall[2]
+      set:
+        location: DC2/hall-room[2]
+    - nodes: DC2/agg[1..2]
+      set:
+        location: DC2/hall-room[1]
+    - nodes: DC2/agg[3..4]
+      set:
+        location: DC2/hall-room[2]
+    - links: dc2-dc3/planes
+      set:
+        via:
+          dc2-dc3-path-a: 2
+          dc2-dc3-path-b: 1
+    - links: dc2-dc3/planes
+      set:
+        hardware:
+          component: Dwdm25
+          count: 3
+    - links: pop1-pop2
+      set:
+        hardware:
+          component: Coherent800
+        via:
+          pop1-pop2-path: 1
+    - nodes: DC2/plane/dev
+      set:
+        hardware:
+          component: CoreRouter
+          default_optic: Optic100
+    - nodes:
+      - DC2/hall/spine
+      - DC2/hall/rack
+      - DC2/agg
+      set:
+        hardware:
+          component: Switch64
+          default_optic: Optic100
+    - demands: gold
+      set:
+        priority: 0
+    - demands: silver
+      set:
+        priority: 1
+    - demands: base
+      set:
+        priority: 2
+    physical:
+      DC1:
+        attrs.kind: site
+      DC2:
+        attrs.kind: site
+        physical:
+          core-room:
+            attrs.kind: room
+            count: 2
+            attrs.power_kw: 18
+          hall-room:
+            attrs.kind: room
+            count: 2
+            attrs.power_kw: 24
+        attrs.power_kw: 60
+      dc1-dc2-path:
+        attrs.kind: fiber_path
+        count: 2
+        ends:
+        - DC1
+        - DC2
+        hardware:
+          component: Fiber
+      dc1-dc2-path[1]:
+        length: 30
+      dc1-dc2-path[2]:
+        length: 42
+      dc2-dc3-path-a:
+        attrs.kind: fiber_path
+        ends:
+        - DC2
+        - DC3
+        length: 80
+      dc2-dc3-path-b:
+        attrs.kind: fiber_path
+        ends:
+        - DC2
+        - DC3
+        length: 110
+      PoP1:
+        attrs.kind: site
+      PoP2:
+        attrs.kind: site
+      DC3:
+        attrs.kind: site
+      pop1-pop2-path:
+        attrs.kind: fiber_path
+        ends:
+        - PoP1
+        - PoP2
+        length: 640
+    results:
+      tables-b:
+        model:
+          digest: sha256:20186740dd88b804f800b1046afdc48d0ef0ad890642841b5fed46891a3224d3
+          producer: local fixture
+        case:
+          down:
+          - dc2-dc3
+        forwarding:
+        - node: DC1/bldg/pod
+          domain: dc1
+          destination: DC3
+          next_hops:
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[1]
+            to: DC1/bldg[1]/spine[1]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[1]
+            to: DC1/bldg[1]/spine[2]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[1]
+            to: DC1/bldg[1]/spine[3]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[1]
+            to: DC1/bldg[1]/spine[4]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[2]
+            to: DC1/bldg[1]/spine[1]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[2]
+            to: DC1/bldg[1]/spine[2]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[2]
+            to: DC1/bldg[1]/spine[3]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[2]
+            to: DC1/bldg[1]/spine[4]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[3]
+            to: DC1/bldg[1]/spine[1]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[3]
+            to: DC1/bldg[1]/spine[2]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[3]
+            to: DC1/bldg[1]/spine[3]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[3]
+            to: DC1/bldg[1]/spine[4]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[4]
+            to: DC1/bldg[1]/spine[1]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[4]
+            to: DC1/bldg[1]/spine[2]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[4]
+            to: DC1/bldg[1]/spine[3]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[4]
+            to: DC1/bldg[1]/spine[4]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[1]
+            to: DC1/bldg[2]/spine[1]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[1]
+            to: DC1/bldg[2]/spine[2]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[1]
+            to: DC1/bldg[2]/spine[3]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[1]
+            to: DC1/bldg[2]/spine[4]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[2]
+            to: DC1/bldg[2]/spine[1]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[2]
+            to: DC1/bldg[2]/spine[2]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[2]
+            to: DC1/bldg[2]/spine[3]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[2]
+            to: DC1/bldg[2]/spine[4]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[3]
+            to: DC1/bldg[2]/spine[1]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[3]
+            to: DC1/bldg[2]/spine[2]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[3]
+            to: DC1/bldg[2]/spine[3]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[3]
+            to: DC1/bldg[2]/spine[4]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[4]
+            to: DC1/bldg[2]/spine[1]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[4]
+            to: DC1/bldg[2]/spine[2]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[4]
+            to: DC1/bldg[2]/spine[3]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[4]
+            to: DC1/bldg[2]/spine[4]
+        - node: DC1/bldg[1]/spine
+          domain: dc1
+          destination: DC3
+          next_hops:
+          - link: DC1/bldg[1]/spine-edge
+            from: DC1/bldg[1]/spine[1]
+            to: DC1/bldg[1]/edge[1]
+          - link: DC1/bldg[1]/spine-edge
+            from: DC1/bldg[1]/spine[2]
+            to: DC1/bldg[1]/edge[1]
+          - link: DC1/bldg[1]/spine-edge
+            from: DC1/bldg[1]/spine[3]
+            to: DC1/bldg[1]/edge[1]
+          - link: DC1/bldg[1]/spine-edge
+            from: DC1/bldg[1]/spine[4]
+            to: DC1/bldg[1]/edge[1]
+          - link: DC1/bldg[1]/spine-edge
+            from: DC1/bldg[1]/spine[1]
+            to: DC1/bldg[1]/edge[2]
+          - link: DC1/bldg[1]/spine-edge
+            from: DC1/bldg[1]/spine[2]
+            to: DC1/bldg[1]/edge[2]
+          - link: DC1/bldg[1]/spine-edge
+            from: DC1/bldg[1]/spine[3]
+            to: DC1/bldg[1]/edge[2]
+          - link: DC1/bldg[1]/spine-edge
+            from: DC1/bldg[1]/spine[4]
+            to: DC1/bldg[1]/edge[2]
+        - node: DC1/bldg[2]/spine
+          domain: dc1
+          destination: DC3
+          next_hops:
+          - link: DC1/bldg[2]/spine-edge
+            from: DC1/bldg[2]/spine[1]
+            to: DC1/bldg[2]/edge[1]
+          - link: DC1/bldg[2]/spine-edge
+            from: DC1/bldg[2]/spine[2]
+            to: DC1/bldg[2]/edge[1]
+          - link: DC1/bldg[2]/spine-edge
+            from: DC1/bldg[2]/spine[3]
+            to: DC1/bldg[2]/edge[1]
+          - link: DC1/bldg[2]/spine-edge
+            from: DC1/bldg[2]/spine[4]
+            to: DC1/bldg[2]/edge[1]
+        - node: DC1/bldg[1]/edge
+          domain: dc1
+          destination: DC3
+          hand_to: longhaul
+        - node: DC1/bldg[2]/edge[1]
+          domain: dc1
+          destination: DC3
+          hand_to: regional
+        - node: DC1/bldg[1]/edge
+          domain: longhaul
+          destination: DC3
+          next_hops:
+          - link: dc1-pop1/edge
+            from: DC1/bldg[1]/edge[1]
+            to: PoP1
+          - link: dc1-pop1/edge
+            from: DC1/bldg[1]/edge[2]
+            to: PoP1
+        - node: DC1/bldg[2]/edge[1]
+          domain: regional
+          destination: DC3
+          next_hops:
+          - link: dc1-dc2/e21
+        - node: DC2/plane[3]/dev[2]
+          domain: regional
+          destination: DC3
+          hand_to: longhaul
+        - node: DC2/plane[3]/dev[2]
+          domain: longhaul
+          destination: DC3
+          next_hops:
+          - link: dc2-pop2/plane
+        - node: PoP1
+          domain: longhaul
+          destination: DC3
+          next_hops:
+          - link: pop1-pop2
+        - node: PoP2
+          domain: longhaul
+          destination: DC3
+          next_hops:
+          - link: dc3-pop2
+        - node: DC3
+          domain: longhaul
+          destination: DC3
+          hand_to: dc3
+        - node: DC3
+          domain: dc3
+          destination: DC3
+          action: receive
+        - node: DC1/bldg[1]/edge[1]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[7]
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[3]
+          hand_to: regional
+        - node: DC1/bldg[1]/edge[1]
+          domain: regional
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[7]
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[3]
+          next_hops:
+          - link: dc1-dc2/e11
+        - node: DC1/bldg[1]/edge[2]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[8]
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[4]
+          hand_to: regional
+        - node: DC1/bldg[1]/edge[2]
+          domain: regional
+          destination:
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[8]
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[4]
+          next_hops:
+          - link: dc1-dc2/e12
+        - node: DC1/bldg[1]/pod[1]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[7]
+          - DC2/hall[1]/rack[8]
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[3]
+          - DC2/hall[2]/rack[4]
+          next_hops:
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[1]
+            to: DC1/bldg[1]/spine[1]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[1]
+            to: DC1/bldg[1]/spine[2]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[1]
+            to: DC1/bldg[1]/spine[3]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[1]
+            to: DC1/bldg[1]/spine[4]
+        - node: DC1/bldg[1]/pod[2]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[7]
+          - DC2/hall[1]/rack[8]
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[3]
+          - DC2/hall[2]/rack[4]
+          next_hops:
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[2]
+            to: DC1/bldg[1]/spine[1]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[2]
+            to: DC1/bldg[1]/spine[2]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[2]
+            to: DC1/bldg[1]/spine[3]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[2]
+            to: DC1/bldg[1]/spine[4]
+        - node: DC1/bldg[1]/pod[3]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[7]
+          - DC2/hall[1]/rack[8]
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[3]
+          - DC2/hall[2]/rack[4]
+          next_hops:
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[3]
+            to: DC1/bldg[1]/spine[1]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[3]
+            to: DC1/bldg[1]/spine[2]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[3]
+            to: DC1/bldg[1]/spine[3]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[3]
+            to: DC1/bldg[1]/spine[4]
+        - node: DC1/bldg[1]/pod[4]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[7]
+          - DC2/hall[1]/rack[8]
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[3]
+          - DC2/hall[2]/rack[4]
+          next_hops:
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[4]
+            to: DC1/bldg[1]/spine[1]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[4]
+            to: DC1/bldg[1]/spine[2]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[4]
+            to: DC1/bldg[1]/spine[3]
+          - link: DC1/bldg[1]/pod-spine
+            from: DC1/bldg[1]/pod[4]
+            to: DC1/bldg[1]/spine[4]
+        - node: DC1/bldg[1]/spine[1]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[7]
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[3]
+          next_hops:
+          - link: DC1/bldg[1]/spine-edge
+            from: DC1/bldg[1]/spine[1]
+            to: DC1/bldg[1]/edge[1]
+        - node: DC1/bldg[1]/spine[1]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[8]
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[4]
+          next_hops:
+          - link: DC1/bldg[1]/spine-edge
+            from: DC1/bldg[1]/spine[1]
+            to: DC1/bldg[1]/edge[2]
+        - node: DC1/bldg[1]/spine[2]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[7]
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[3]
+          next_hops:
+          - link: DC1/bldg[1]/spine-edge
+            from: DC1/bldg[1]/spine[2]
+            to: DC1/bldg[1]/edge[1]
+        - node: DC1/bldg[1]/spine[2]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[8]
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[4]
+          next_hops:
+          - link: DC1/bldg[1]/spine-edge
+            from: DC1/bldg[1]/spine[2]
+            to: DC1/bldg[1]/edge[2]
+        - node: DC1/bldg[1]/spine[3]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[7]
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[3]
+          next_hops:
+          - link: DC1/bldg[1]/spine-edge
+            from: DC1/bldg[1]/spine[3]
+            to: DC1/bldg[1]/edge[1]
+        - node: DC1/bldg[1]/spine[3]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[8]
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[4]
+          next_hops:
+          - link: DC1/bldg[1]/spine-edge
+            from: DC1/bldg[1]/spine[3]
+            to: DC1/bldg[1]/edge[2]
+        - node: DC1/bldg[1]/spine[4]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[7]
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[3]
+          next_hops:
+          - link: DC1/bldg[1]/spine-edge
+            from: DC1/bldg[1]/spine[4]
+            to: DC1/bldg[1]/edge[1]
+        - node: DC1/bldg[1]/spine[4]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[8]
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[4]
+          next_hops:
+          - link: DC1/bldg[1]/spine-edge
+            from: DC1/bldg[1]/spine[4]
+            to: DC1/bldg[1]/edge[2]
+        - node: DC1/bldg[2]/edge[1]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[7]
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[3]
+          hand_to: regional
+        - node: DC1/bldg[2]/edge[1]
+          domain: regional
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[7]
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[3]
+          next_hops:
+          - link: dc1-dc2/e21
+        - node: DC1/bldg[2]/edge[2]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[8]
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[4]
+          hand_to: regional
+        - node: DC1/bldg[2]/edge[2]
+          domain: regional
+          destination:
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[8]
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[4]
+          next_hops:
+          - link: dc1-dc2/e22
+        - node: DC1/bldg[2]/pod[1]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[7]
+          - DC2/hall[1]/rack[8]
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[3]
+          - DC2/hall[2]/rack[4]
+          next_hops:
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[1]
+            to: DC1/bldg[2]/spine[1]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[1]
+            to: DC1/bldg[2]/spine[2]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[1]
+            to: DC1/bldg[2]/spine[3]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[1]
+            to: DC1/bldg[2]/spine[4]
+        - node: DC1/bldg[2]/pod[2]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[7]
+          - DC2/hall[1]/rack[8]
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[3]
+          - DC2/hall[2]/rack[4]
+          next_hops:
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[2]
+            to: DC1/bldg[2]/spine[1]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[2]
+            to: DC1/bldg[2]/spine[2]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[2]
+            to: DC1/bldg[2]/spine[3]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[2]
+            to: DC1/bldg[2]/spine[4]
+        - node: DC1/bldg[2]/pod[3]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[7]
+          - DC2/hall[1]/rack[8]
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[3]
+          - DC2/hall[2]/rack[4]
+          next_hops:
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[3]
+            to: DC1/bldg[2]/spine[1]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[3]
+            to: DC1/bldg[2]/spine[2]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[3]
+            to: DC1/bldg[2]/spine[3]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[3]
+            to: DC1/bldg[2]/spine[4]
+        - node: DC1/bldg[2]/pod[4]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[7]
+          - DC2/hall[1]/rack[8]
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[3]
+          - DC2/hall[2]/rack[4]
+          next_hops:
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[4]
+            to: DC1/bldg[2]/spine[1]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[4]
+            to: DC1/bldg[2]/spine[2]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[4]
+            to: DC1/bldg[2]/spine[3]
+          - link: DC1/bldg[2]/pod-spine
+            from: DC1/bldg[2]/pod[4]
+            to: DC1/bldg[2]/spine[4]
+        - node: DC1/bldg[2]/spine[1]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[7]
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[3]
+          next_hops:
+          - link: DC1/bldg[2]/spine-edge
+            from: DC1/bldg[2]/spine[1]
+            to: DC1/bldg[2]/edge[1]
+        - node: DC1/bldg[2]/spine[1]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[8]
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[4]
+          next_hops:
+          - link: DC1/bldg[2]/spine-edge
+            from: DC1/bldg[2]/spine[1]
+            to: DC1/bldg[2]/edge[2]
+        - node: DC1/bldg[2]/spine[2]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[7]
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[3]
+          next_hops:
+          - link: DC1/bldg[2]/spine-edge
+            from: DC1/bldg[2]/spine[2]
+            to: DC1/bldg[2]/edge[1]
+        - node: DC1/bldg[2]/spine[2]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[8]
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[4]
+          next_hops:
+          - link: DC1/bldg[2]/spine-edge
+            from: DC1/bldg[2]/spine[2]
+            to: DC1/bldg[2]/edge[2]
+        - node: DC1/bldg[2]/spine[3]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[7]
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[3]
+          next_hops:
+          - link: DC1/bldg[2]/spine-edge
+            from: DC1/bldg[2]/spine[3]
+            to: DC1/bldg[2]/edge[1]
+        - node: DC1/bldg[2]/spine[3]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[8]
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[4]
+          next_hops:
+          - link: DC1/bldg[2]/spine-edge
+            from: DC1/bldg[2]/spine[3]
+            to: DC1/bldg[2]/edge[2]
+        - node: DC1/bldg[2]/spine[4]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[7]
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[3]
+          next_hops:
+          - link: DC1/bldg[2]/spine-edge
+            from: DC1/bldg[2]/spine[4]
+            to: DC1/bldg[2]/edge[1]
+        - node: DC1/bldg[2]/spine[4]
+          domain: dc1
+          destination:
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[8]
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[4]
+          next_hops:
+          - link: DC1/bldg[2]/spine-edge
+            from: DC1/bldg[2]/spine[4]
+            to: DC1/bldg[2]/edge[2]
+        - node: DC2/agg[1]
+          domain: dc2
+          destination: DC3
+          next_hops:
+          - link: DC2/rack-agg-1
+            from: DC2/agg[1]
+            to: DC2/hall[1]/rack[1]
+          - link: DC2/rack-agg-1
+            from: DC2/agg[1]
+            to: DC2/hall[1]/rack[3]
+        - node: DC2/agg[2]
+          domain: dc2
+          destination: DC3
+          next_hops:
+          - link: DC2/rack-agg-2
+            from: DC2/agg[2]
+            to: DC2/hall[1]/rack[5]
+        - node: DC2/agg[3]
+          domain: dc2
+          destination: DC3
+          next_hops:
+          - link: DC2/rack-agg-3
+            from: DC2/agg[3]
+            to: DC2/hall[1]/rack[7]
+          - link: DC2/rack-agg-3
+            from: DC2/agg[3]
+            to: DC2/hall[2]/rack[1]
+        - node: DC2/agg[4]
+          domain: dc2
+          destination: DC3
+          next_hops:
+          - link: DC2/rack-agg-4
+            from: DC2/agg[4]
+            to: DC2/hall[2]/rack[3]
+        - node: DC2/hall[1]/rack[1]
+          domain: dc2
+          destination: DC2/hall[1]/rack[1]
+          action: receive
+        - node: DC2/hall[1]/rack[1]
+          domain: dc2
+          destination: DC3
+          next_hops:
+          - link: DC2/hall[1]/rack-spine-parity
+            from: DC2/hall[1]/rack[1]
+            to: DC2/hall[1]/spine[3]
+        - node: DC2/hall[1]/rack[2]
+          domain: dc2
+          destination: DC2/hall[1]/rack[2]
+          action: receive
+        - node: DC2/hall[1]/rack[2]
+          domain: dc2
+          destination: DC3
+          next_hops:
+          - link: DC2/rack-agg-1
+            from: DC2/hall[1]/rack[2]
+            to: DC2/agg[1]
+        - node: DC2/hall[1]/rack[3]
+          domain: dc2
+          destination: DC2/hall[1]/rack[3]
+          action: receive
+        - node: DC2/hall[1]/rack[3]
+          domain: dc2
+          destination: DC3
+          next_hops:
+          - link: DC2/hall[1]/rack-spine-parity
+            from: DC2/hall[1]/rack[3]
+            to: DC2/hall[1]/spine[3]
+        - node: DC2/hall[1]/rack[4]
+          domain: dc2
+          destination: DC2/hall[1]/rack[4]
+          action: receive
+        - node: DC2/hall[1]/rack[4]
+          domain: dc2
+          destination: DC3
+          next_hops:
+          - link: DC2/rack-agg-2
+            from: DC2/hall[1]/rack[4]
+            to: DC2/agg[2]
+        - node: DC2/hall[1]/rack[5]
+          domain: dc2
+          destination: DC2/hall[1]/rack[5]
+          action: receive
+        - node: DC2/hall[1]/rack[5]
+          domain: dc2
+          destination: DC3
+          next_hops:
+          - link: DC2/hall[1]/rack-spine-parity
+            from: DC2/hall[1]/rack[5]
+            to: DC2/hall[1]/spine[3]
+        - node: DC2/hall[1]/rack[6]
+          domain: dc2
+          destination: DC2/hall[1]/rack[6]
+          action: receive
+        - node: DC2/hall[1]/rack[6]
+          domain: dc2
+          destination: DC3
+          next_hops:
+          - link: DC2/rack-agg-2
+            from: DC2/hall[1]/rack[6]
+            to: DC2/agg[2]
+        - node: DC2/hall[1]/rack[7]
+          domain: dc2
+          destination: DC2/hall[1]/rack[7]
+          action: receive
+        - node: DC2/hall[1]/rack[7]
+          domain: dc2
+          destination: DC3
+          next_hops:
+          - link: DC2/hall[1]/rack-spine-parity
+            from: DC2/hall[1]/rack[7]
+            to: DC2/hall[1]/spine[3]
+        - node: DC2/hall[1]/rack[8]
+          domain: dc2
+          destination: DC2/hall[1]/rack[8]
+          action: receive
+        - node: DC2/hall[1]/rack[8]
+          domain: dc2
+          destination: DC3
+          next_hops:
+          - link: DC2/rack-agg-3
+            from: DC2/hall[1]/rack[8]
+            to: DC2/agg[3]
+        - node: DC2/hall[1]/spine[1]
+          domain: dc2
+          destination: DC2/hall[1]/rack[1]
+          next_hops:
+          - link: DC2/hall[1]/rack-spine-parity
+            from: DC2/hall[1]/spine[1]
+            to: DC2/hall[1]/rack[1]
+        - node: DC2/hall[1]/spine[1]
+          domain: dc2
+          destination: DC2/hall[1]/rack[3]
+          next_hops:
+          - link: DC2/hall[1]/rack-spine-parity
+            from: DC2/hall[1]/spine[1]
+            to: DC2/hall[1]/rack[3]
+        - node: DC2/hall[1]/spine[1]
+          domain: dc2
+          destination: DC2/hall[1]/rack[5]
+          next_hops:
+          - link: DC2/hall[1]/rack-spine-parity
+            from: DC2/hall[1]/spine[1]
+            to: DC2/hall[1]/rack[5]
+        - node: DC2/hall[1]/spine[1]
+          domain: dc2
+          destination: DC2/hall[1]/rack[7]
+          next_hops:
+          - link: DC2/hall[1]/rack-spine-parity
+            from: DC2/hall[1]/spine[1]
+            to: DC2/hall[1]/rack[7]
+        - node: DC2/hall[1]/spine[2]
+          domain: dc2
+          destination: DC2/hall[1]/rack[2]
+          next_hops:
+          - link: DC2/hall[1]/rack-spine-parity
+            from: DC2/hall[1]/spine[2]
+            to: DC2/hall[1]/rack[2]
+        - node: DC2/hall[1]/spine[2]
+          domain: dc2
+          destination: DC2/hall[1]/rack[4]
+          next_hops:
+          - link: DC2/hall[1]/rack-spine-parity
+            from: DC2/hall[1]/spine[2]
+            to: DC2/hall[1]/rack[4]
+        - node: DC2/hall[1]/spine[2]
+          domain: dc2
+          destination: DC2/hall[1]/rack[6]
+          next_hops:
+          - link: DC2/hall[1]/rack-spine-parity
+            from: DC2/hall[1]/spine[2]
+            to: DC2/hall[1]/rack[6]
+        - node: DC2/hall[1]/spine[2]
+          domain: dc2
+          destination: DC2/hall[1]/rack[8]
+          next_hops:
+          - link: DC2/hall[1]/rack-spine-parity
+            from: DC2/hall[1]/spine[2]
+            to: DC2/hall[1]/rack[8]
+        - node: DC2/hall[1]/spine[3]
+          domain: dc2
+          destination: DC2/hall[1]/rack[1]
+          next_hops:
+          - link: DC2/hall[1]/rack-spine-parity
+            from: DC2/hall[1]/spine[3]
+            to: DC2/hall[1]/rack[1]
+        - node: DC2/hall[1]/spine[3]
+          domain: dc2
+          destination: DC2/hall[1]/rack[3]
+          next_hops:
+          - link: DC2/hall[1]/rack-spine-parity
+            from: DC2/hall[1]/spine[3]
+            to: DC2/hall[1]/rack[3]
+        - node: DC2/hall[1]/spine[3]
+          domain: dc2
+          destination: DC2/hall[1]/rack[5]
+          next_hops:
+          - link: DC2/hall[1]/rack-spine-parity
+            from: DC2/hall[1]/spine[3]
+            to: DC2/hall[1]/rack[5]
+        - node: DC2/hall[1]/spine[3]
+          domain: dc2
+          destination: DC2/hall[1]/rack[7]
+          next_hops:
+          - link: DC2/hall[1]/rack-spine-parity
+            from: DC2/hall[1]/spine[3]
+            to: DC2/hall[1]/rack[7]
+        - node: DC2/hall[1]/spine[3]
+          domain: dc2
+          destination: DC3
+          next_hops:
+          - link: DC2/spine-plane
+            from: DC2/hall[1]/spine[3]
+            to: DC2/plane[3]/dev[2]
+        - node: DC2/hall[1]/spine[4]
+          domain: dc2
+          destination: DC2/hall[1]/rack[2]
+          next_hops:
+          - link: DC2/hall[1]/rack-spine-parity
+            from: DC2/hall[1]/spine[4]
+            to: DC2/hall[1]/rack[2]
+        - node: DC2/hall[1]/spine[4]
+          domain: dc2
+          destination: DC2/hall[1]/rack[4]
+          next_hops:
+          - link: DC2/hall[1]/rack-spine-parity
+            from: DC2/hall[1]/spine[4]
+            to: DC2/hall[1]/rack[4]
+        - node: DC2/hall[1]/spine[4]
+          domain: dc2
+          destination: DC2/hall[1]/rack[6]
+          next_hops:
+          - link: DC2/hall[1]/rack-spine-parity
+            from: DC2/hall[1]/spine[4]
+            to: DC2/hall[1]/rack[6]
+        - node: DC2/hall[1]/spine[4]
+          domain: dc2
+          destination: DC2/hall[1]/rack[8]
+          next_hops:
+          - link: DC2/hall[1]/rack-spine-parity
+            from: DC2/hall[1]/spine[4]
+            to: DC2/hall[1]/rack[8]
+        - node: DC2/hall[2]/rack[1]
+          domain: dc2
+          destination: DC2/hall[2]/rack[1]
+          action: receive
+        - node: DC2/hall[2]/rack[1]
+          domain: dc2
+          destination: DC3
+          next_hops:
+          - link: DC2/hall[2]/rack-spine-parity
+            from: DC2/hall[2]/rack[1]
+            to: DC2/hall[2]/spine[3]
+        - node: DC2/hall[2]/rack[2]
+          domain: dc2
+          destination: DC2/hall[2]/rack[2]
+          action: receive
+        - node: DC2/hall[2]/rack[2]
+          domain: dc2
+          destination: DC3
+          next_hops:
+          - link: DC2/rack-agg-4
+            from: DC2/hall[2]/rack[2]
+            to: DC2/agg[4]
+        - node: DC2/hall[2]/rack[3]
+          domain: dc2
+          destination: DC2/hall[2]/rack[3]
+          action: receive
+        - node: DC2/hall[2]/rack[3]
+          domain: dc2
+          destination: DC3
+          next_hops:
+          - link: DC2/hall[2]/rack-spine-parity
+            from: DC2/hall[2]/rack[3]
+            to: DC2/hall[2]/spine[3]
+        - node: DC2/hall[2]/rack[4]
+          domain: dc2
+          destination: DC2/hall[2]/rack[4]
+          action: receive
+        - node: DC2/hall[2]/rack[4]
+          domain: dc2
+          destination: DC3
+          next_hops:
+          - link: DC2/rack-agg-4
+            from: DC2/hall[2]/rack[4]
+            to: DC2/agg[4]
+        - node: DC2/hall[2]/spine[1]
+          domain: dc2
+          destination: DC2/hall[2]/rack[1]
+          next_hops:
+          - link: DC2/hall[2]/rack-spine-parity
+            from: DC2/hall[2]/spine[1]
+            to: DC2/hall[2]/rack[1]
+        - node: DC2/hall[2]/spine[1]
+          domain: dc2
+          destination: DC2/hall[2]/rack[3]
+          next_hops:
+          - link: DC2/hall[2]/rack-spine-parity
+            from: DC2/hall[2]/spine[1]
+            to: DC2/hall[2]/rack[3]
+        - node: DC2/hall[2]/spine[2]
+          domain: dc2
+          destination: DC2/hall[2]/rack[2]
+          next_hops:
+          - link: DC2/hall[2]/rack-spine-parity
+            from: DC2/hall[2]/spine[2]
+            to: DC2/hall[2]/rack[2]
+        - node: DC2/hall[2]/spine[2]
+          domain: dc2
+          destination: DC2/hall[2]/rack[4]
+          next_hops:
+          - link: DC2/hall[2]/rack-spine-parity
+            from: DC2/hall[2]/spine[2]
+            to: DC2/hall[2]/rack[4]
+        - node: DC2/hall[2]/spine[3]
+          domain: dc2
+          destination: DC2/hall[2]/rack[1]
+          next_hops:
+          - link: DC2/hall[2]/rack-spine-parity
+            from: DC2/hall[2]/spine[3]
+            to: DC2/hall[2]/rack[1]
+        - node: DC2/hall[2]/spine[3]
+          domain: dc2
+          destination: DC2/hall[2]/rack[3]
+          next_hops:
+          - link: DC2/hall[2]/rack-spine-parity
+            from: DC2/hall[2]/spine[3]
+            to: DC2/hall[2]/rack[3]
+        - node: DC2/hall[2]/spine[3]
+          domain: dc2
+          destination: DC3
+          next_hops:
+          - link: DC2/spine-plane
+            from: DC2/hall[2]/spine[3]
+            to: DC2/plane[3]/dev[2]
+        - node: DC2/hall[2]/spine[4]
+          domain: dc2
+          destination: DC2/hall[2]/rack[2]
+          next_hops:
+          - link: DC2/hall[2]/rack-spine-parity
+            from: DC2/hall[2]/spine[4]
+            to: DC2/hall[2]/rack[2]
+        - node: DC2/hall[2]/spine[4]
+          domain: dc2
+          destination: DC2/hall[2]/rack[4]
+          next_hops:
+          - link: DC2/hall[2]/rack-spine-parity
+            from: DC2/hall[2]/spine[4]
+            to: DC2/hall[2]/rack[4]
+        - node: DC2/plane[1]/dev[2]
+          domain: plane[1]
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[7]
+          next_hops:
+          - link: DC2/spine-plane
+            from: DC2/plane[1]/dev[2]
+            to: DC2/hall[1]/spine[1]
+        - node: DC2/plane[1]/dev[2]
+          domain: plane[1]
+          destination:
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[3]
+          next_hops:
+          - link: DC2/spine-plane
+            from: DC2/plane[1]/dev[2]
+            to: DC2/hall[2]/spine[1]
+        - node: DC2/plane[1]/dev[2]
+          domain: regional
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[7]
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[3]
+          hand_to: plane[1]
+        - node: DC2/plane[2]/dev[2]
+          domain: plane[2]
+          destination:
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[8]
+          next_hops:
+          - link: DC2/spine-plane
+            from: DC2/plane[2]/dev[2]
+            to: DC2/hall[1]/spine[2]
+        - node: DC2/plane[2]/dev[2]
+          domain: plane[2]
+          destination:
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[4]
+          next_hops:
+          - link: DC2/spine-plane
+            from: DC2/plane[2]/dev[2]
+            to: DC2/hall[2]/spine[2]
+        - node: DC2/plane[2]/dev[2]
+          domain: regional
+          destination:
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[8]
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[4]
+          hand_to: plane[2]
+        - node: DC2/plane[3]/dev[2]
+          domain: plane[3]
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[7]
+          next_hops:
+          - link: DC2/spine-plane
+            from: DC2/plane[3]/dev[2]
+            to: DC2/hall[1]/spine[3]
+        - node: DC2/plane[3]/dev[2]
+          domain: plane[3]
+          destination:
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[3]
+          next_hops:
+          - link: DC2/spine-plane
+            from: DC2/plane[3]/dev[2]
+            to: DC2/hall[2]/spine[3]
+        - node: DC2/plane[3]/dev[2]
+          domain: plane[3]
+          destination: DC3
+          hand_to: longhaul
+        - node: DC2/plane[3]/dev[2]
+          domain: regional
+          destination:
+          - DC2/hall[1]/rack[1]
+          - DC2/hall[1]/rack[3]
+          - DC2/hall[1]/rack[5]
+          - DC2/hall[1]/rack[7]
+          - DC2/hall[2]/rack[1]
+          - DC2/hall[2]/rack[3]
+          hand_to: plane[3]
+        - node: DC2/plane[4]/dev[2]
+          domain: plane[4]
+          destination:
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[8]
+          next_hops:
+          - link: DC2/spine-plane
+            from: DC2/plane[4]/dev[2]
+            to: DC2/hall[1]/spine[4]
+        - node: DC2/plane[4]/dev[2]
+          domain: plane[4]
+          destination:
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[4]
+          next_hops:
+          - link: DC2/spine-plane
+            from: DC2/plane[4]/dev[2]
+            to: DC2/hall[2]/spine[4]
+        - node: DC2/plane[4]/dev[2]
+          domain: regional
+          destination:
+          - DC2/hall[1]/rack[2]
+          - DC2/hall[1]/rack[4]
+          - DC2/hall[1]/rack[6]
+          - DC2/hall[1]/rack[8]
+          - DC2/hall[2]/rack[2]
+          - DC2/hall[2]/rack[4]
+          hand_to: plane[4]
+      fit-parity-transit: {}
+      fit-quarters-alone: {}
+  expect:
+  - answer:
+      question: given-tables
+      leaves:
+        base/dc2-dc3[3]: {source: ['DC2/hall[1]/rack[4]'], admitted: 5, delivered: 5}
+        base/dc2-dc3[5]: {source: ['DC2/hall[1]/rack[6]'], admitted: 5, delivered: 5}
+  - answer:
+      question: given-lossy
+      leaves:
+        base-uncontrolled/dc2-dc3[3]: {source: ['DC2/hall[1]/rack[4]'], delivered: 5}
+        base-uncontrolled/dc2-dc3[5]: {source: ['DC2/hall[1]/rack[6]'], delivered: 5}
+  libraries:
+  - "\n# sections a library defines besides its own `vars`.\nblueprints:\n  building:\n    nodes:\n      pod:\n        count:\
+    \ 4\n      spine:\n        count: 4\n      edge:\n        count: 2\n        hardware:\n          component: EdgeSwitch\n\
+    \          default_optic: Optic100\n    links:\n      pod-spine:\n        ends:\n        - pod\n        - spine\n    \
+    \    capacity: 100\n      spine-edge:\n        ends:\n        - spine\n        - edge\n        capacity: 100\n  hall:\n\
+    \    nodes:\n      spine:\n        count: 4\n      rack:\n        count: required\n    links:\n      rack-spine-parity:\n\
+    \        ends:\n        - rack[position $p in cycles of 2]\n        - spine[position $p in cycles of 2]\n        capacity:\
+    \ 50\ncomponents:\n  EdgeSwitch:\n    attrs.kind: chassis\n    capex: 40000\n    power: 500\n    power_max: 650\n    attrs.ports:\
+    \ 32\n    attrs.port_capacity: 100\n    attrs.capacity: 3200\n  Optic100:\n    attrs.kind: optic\n    capex: 800\n   \
+    \ attrs.capacity: 100\n    attrs.reach:\n      '100': 40\n    power: 4\n    power_max: 5\n  Fiber:\n    attrs.kind: fiber\n\
+    \    capex_per_length: 50\n    power: 0\n    power_max: 0\n  Dwdm25:\n    attrs.kind: optic\n    capex: 1500\n    attrs.capacity:\
+    \ 25\n    attrs.reach:\n      '25': 120\n    power: 6\n    power_max: 8\n  Coherent800:\n    attrs.kind: optic\n    capex:\
+    \ 6000\n    attrs.capacity: 800\n    attrs.reach:\n      '800': 150\n      '600': 500\n      '400': 1500\n    power: 22\n\
+    \    power_max: 28\n  CoreRouter:\n    attrs.kind: chassis\n    capex: 90000\n    attrs.ports: 36\n    attrs.port_capacity:\
+    \ 400\n    power: 2400\n    power_max: 3600\n  Switch64:\n    attrs.kind: chassis\n    capex: 30000\n    attrs.ports:\
+    \ 64\n    attrs.port_capacity: 100\n    power: 600\n    power_max: 900\n"
+- id: D18-a-fractional-capacity-rounds-down
+  use: ordinary
+  rules:
+  - s6-707
+  - s6-523
+  docs:
+  - |
+    units: {resolution: 1}
+    network:
+      nodes: {s: {}, t: {}}
+      links:
+        st: {ends: [s, t], capacity: 2.5}
+    domains:
+      one: {nodes: [s, t], transit: false, forwarding: {routing: shortest_paths}}
+    demands:
+      d: {source: s, destination: t, rate: 3}
+    results:
+      one:
+        model:
+          digest: sha256:fe64fe294caa0cb6f246b17928cdc4edeea8dfa6413956d29f3776ce906e0a51
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: one
+          destination: t
+          next_hops:
+          - link: st
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+    questions:
+      q: {type: placement, demands: d, forwarding: {table: one}}
+  expect:
+  - answer:
+      question: q
+      demands:
+        d:
+          offered: 3
+          admitted: 2
+          delivered: 2
+          unadmitted: 1
+          excused: 0
+- id: D18-twin-below-a-half-rounds-down
+  use: ordinary
+  rules:
+  - s6-707
+  docs:
+  - |
+    units: {resolution: 1}
+    network:
+      nodes: {s: {}, t: {}}
+      links:
+        st: {ends: [s, t], capacity: 2.4}
+    domains:
+      one: {nodes: [s, t], transit: false, forwarding: {routing: shortest_paths}}
+    demands:
+      d: {source: s, destination: t, rate: 3}
+    results:
+      one:
+        model:
+          digest: sha256:f7d3da4eaaa38a67478ddd3c3a0556ceebc2c8179a887aac47698337312e7070
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: one
+          destination: t
+          next_hops:
+          - link: st
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+    questions:
+      q: {type: placement, demands: d, forwarding: {table: one}}
+  expect:
+  - answer:
+      question: q
+      demands:
+        d:
+          offered: 3
+          admitted: 2
+          delivered: 2
+          unadmitted: 1
+          excused: 0
+- id: D19-each-loss-name-under-mixed-admissions
+  use: ordinary
+  rules:
+  - s6-534
+  - s6-709
+  docs:
+  - |
+    units:
+      resolution: 1
+    network:
+      nodes:
+        s: {}
+        t: {}
+      links:
+        st:
+          ends:
+          - s
+          - t
+          capacity: 10
+    domains:
+      one:
+        nodes:
+        - s
+        - t
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-d2:
+            demands: d2
+            count: 1
+            routing: centralized_te
+            admission: none
+    demands:
+      d1:
+        source: s
+        destination: t
+        rate: 4
+        priority: 0
+      d2:
+        source: s
+        destination: t
+        rate: 8
+        priority: 1
+    results:
+      one:
+        model:
+          digest: sha256:60e2fe5927db32c6499f2f819f495bb6e209421609b8cc2d95e67bd5a2131320
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: one
+          destination: t
+          next_hops:
+          - link: st
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+    questions:
+      q:
+        type: placement
+        demands:
+        - d1
+        - d2
+        forwarding:
+          table: one
+  expect:
+  - answer:
+      question: q
+      demands:
+        d1:
+          offered: 4
+          delivered: 4
+          unadmitted: 0
+          dropped: 0
+          excused: 0
+        d2:
+          offered: 8
+          delivered: 6
+          unadmitted: 0
+          dropped: 2
+          excused: 0
+- id: E01-a-study-takes-a-table-a-case
+  use: ordinary
+  rules:
+  - s6-601
+  - s6-528
+  docs:
+  - |
+    units:
+      resolution: 1
+    network:
+      nodes:
+        s: {}
+        b: {}
+        t: {}
+      links:
+        sb:
+          ends:
+          - s
+          - b
+          capacity: 10
+        p:
+          ends:
+          - b
+          - t
+          capacity: 6
+        qlink:
+          ends:
+          - b
+          - t
+          capacity: 4
+    domains:
+      amber:
+        nodes:
+        - s
+        - b
+        links:
+        - sb
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-traffic-uncontrolled:
+            demands: traffic-uncontrolled
+            count: 1
+            routing: centralized_te
+            admission: none
+      blue:
+        nodes:
+        - b
+        - t
+        links:
+        - p
+        - qlink
+        transit: false
+        forwarding:
+          routing: shortest_paths
+    failures:
+      p-cut:
+        links: p
+    demands:
+      traffic:
+        source: s
+        destination: t
+        rate: 8
+      traffic-uncontrolled:
+        source: s
+        destination: t
+        rate: 8
+    results:
+      healthy:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: p
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut-drop:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          action: drop
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+    questions:
+      lossless:
+        type: placement
+        demands: traffic
+        forwarding:
+          table: cut
+      lossy:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut
+      lossy-drop:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut-drop
+      study:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+          - cut
+      healthy-only:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+  expect:
+  - answer:
+      question: study
+      study: p-cut
+      case: 0
+      demands:
+        traffic:
+          offered: 8
+          admitted: 6
+          delivered: 6
+          unadmitted: 2
+          excused: 0
+  - answer:
+      question: study
+      study: p-cut
+      case: 1
+      demands:
+        traffic:
+          offered: 8
+          admitted: 4
+          delivered: 4
+          unadmitted: 4
+          excused: 0
+- id: E02-a-physical-failure-reaches-its-case
+  use: ordinary
+  rules:
+  - s6-591
+  - s6-601
+  docs:
+  - |-
+    units: {resolution: 1}
+    network:
+      nodes: {s: {location: SpanA}, t: {location: SpanB}}
+      links:
+        p: {ends: [s, t], capacity: 6, via: path-a}
+        q: {ends: [s, t], capacity: 4, via: path-b}
+    physical:
+      SpanA: {}
+      SpanB: {}
+      duct-1: {ends: [SpanA, SpanB]}
+      duct-2: {ends: [SpanA, SpanB]}
+      path-a: {segments: [duct-1]}
+      path-b: {segments: [duct-2]}
+    failures:
+      duct-cut: {physical: duct-1}
+    domains:
+      one: {nodes: [s, t], transit: false, forwarding: {routing: shortest_paths}}
+    demands:
+      eight: {source: s, destination: t, rate: 8}
+    results:
+      healthy:
+        model:
+          digest: sha256:5681fdb785e4923576eb6f715b2f352a16a7e6bb763dd5e2969bc391196f1d90
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: one
+          destination: t
+          next_hops:
+          - link: p
+          - link: q
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+      cut:
+        model:
+          digest: sha256:5681fdb785e4923576eb6f715b2f352a16a7e6bb763dd5e2969bc391196f1d90
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: one
+          destination: t
+          next_hops:
+          - link: q
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+    questions:
+      study:    {type: placement, demands: eight, failures: [duct-cut], forwarding: {table: [healthy, cut]}}
+      cut-only: {type: placement, demands: eight, forwarding: {table: cut}}
+  expect:
+  - answer:
+      question: study
+      study: duct-cut
+      case: 0
+      demands:
+        eight:
+          offered: 8
+          admitted: 8
+          delivered: 8
+          unadmitted: 0
+          excused: 0
+  - answer:
+      question: study
+      study: duct-cut
+      case: 1
+      demands:
+        eight:
+          offered: 8
+          admitted: 4
+          delivered: 4
+          unadmitted: 4
+          excused: 0
+- id: E03-a-requirement-over-a-study-of-tables
+  use: ordinary
+  rules:
+  - s6-538
+  - s6-528
+  docs:
+  - |
+    vars:
+      replay-cut:
+        table: cut
+      replay-healthy:
+        table: healthy
+      study-failures:
+      - p-cut
+      study-forwarding:
+        table:
+        - healthy
+        - cut
+    units:
+      resolution: 1
+    network:
+      nodes:
+        s: {}
+        b: {}
+        t: {}
+      links:
+        sb:
+          ends:
+          - s
+          - b
+          capacity: 10
+        p:
+          ends:
+          - b
+          - t
+          capacity: 6
+        qlink:
+          ends:
+          - b
+          - t
+          capacity: 4
+    domains:
+      amber:
+        nodes:
+        - s
+        - b
+        links:
+        - sb
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-traffic-uncontrolled:
+            demands: traffic-uncontrolled
+            count: 1
+            routing: centralized_te
+            admission: none
+      blue:
+        nodes:
+        - b
+        - t
+        links:
+        - p
+        - qlink
+        transit: false
+        forwarding:
+          routing: shortest_paths
+    failures:
+      p-cut:
+        links: p
+    demands:
+      traffic:
+        source: s
+        destination: t
+        rate: 8
+      traffic-uncontrolled:
+        source: s
+        destination: t
+        rate: 8
+    results:
+      healthy:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: p
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut-drop:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          action: drop
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+    questions:
+      lossless:
+        type: placement
+        demands: traffic
+        forwarding: $replay-cut
+      healthy-replay:
+        type: placement
+        demands: traffic
+        forwarding: $replay-healthy
+      lossy:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut
+      lossy-drop:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut-drop
+      study:
+        type: placement
+        demands: traffic
+        failures: $study-failures
+        forwarding: $study-forwarding
+      healthy-only:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+      on-the-cut:
+        type: placement
+        demands: traffic
+        forwarding: $replay-cut
+        max_loss: 4
+      on-healthy:
+        type: placement
+        demands: traffic
+        forwarding: $replay-healthy
+        max_loss: 2
+      on-the-study:
+        type: placement
+        demands: traffic
+        failures: $study-failures
+        forwarding: $study-forwarding
+        max_loss: 4
+      tighter:
+        type: placement
+        demands: traffic
+        failures: $study-failures
+        forwarding: $study-forwarding
+        max_loss: 2
+      cut-studied:
+        type: placement
+        demands: traffic
+        forwarding: $replay-cut
+        failures:
+        - p-cut
+        max_loss: 4
+  expect:
+  - answer:
+      question: on-the-study
+      verdict: held
+  - answer:
+      question: tighter
+      verdict: violated
+      violating:
+      - study: p-cut
+        case: 1
+        bound: max_loss
+        value: 4
+        limit: 2
+  - answer:
+      question: on-healthy
+      verdict: held
+- id: E03-twin-a-requirement-on-a-cut-alone
+  use: ordinary
+  rules:
+  - s6-539
+  - s6-537
+  - s6-592
+  docs:
+  - |
+    vars:
+      replay-cut:
+        table: cut
+      replay-healthy:
+        table: healthy
+      study-failures:
+      - p-cut
+      study-forwarding:
+        table:
+        - healthy
+        - cut
+    units:
+      resolution: 1
+    network:
+      nodes:
+        s: {}
+        b: {}
+        t: {}
+      links:
+        sb:
+          ends:
+          - s
+          - b
+          capacity: 10
+        p:
+          ends:
+          - b
+          - t
+          capacity: 6
+        qlink:
+          ends:
+          - b
+          - t
+          capacity: 4
+    domains:
+      amber:
+        nodes:
+        - s
+        - b
+        links:
+        - sb
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-traffic-uncontrolled:
+            demands: traffic-uncontrolled
+            count: 1
+            routing: centralized_te
+            admission: none
+      blue:
+        nodes:
+        - b
+        - t
+        links:
+        - p
+        - qlink
+        transit: false
+        forwarding:
+          routing: shortest_paths
+    failures:
+      p-cut:
+        links: p
+    demands:
+      traffic:
+        source: s
+        destination: t
+        rate: 8
+      traffic-uncontrolled:
+        source: s
+        destination: t
+        rate: 8
+    results:
+      healthy:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: p
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut-drop:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          action: drop
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+    questions:
+      lossless:
+        type: placement
+        demands: traffic
+        forwarding: $replay-cut
+      healthy-replay:
+        type: placement
+        demands: traffic
+        forwarding: $replay-healthy
+      lossy:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut
+      lossy-drop:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut-drop
+      study:
+        type: placement
+        demands: traffic
+        failures: $study-failures
+        forwarding: $study-forwarding
+      healthy-only:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+      on-the-cut:
+        type: placement
+        demands: traffic
+        forwarding: $replay-cut
+        max_loss: 4
+      on-healthy:
+        type: placement
+        demands: traffic
+        forwarding: $replay-healthy
+        max_loss: 2
+      on-the-study:
+        type: placement
+        demands: traffic
+        failures: $study-failures
+        forwarding: $study-forwarding
+        max_loss: 4
+      tighter:
+        type: placement
+        demands: traffic
+        failures: $study-failures
+        forwarding: $study-forwarding
+        max_loss: 2
+      cut-studied:
+        type: placement
+        demands: traffic
+        forwarding: $replay-cut
+        failures:
+        - p-cut
+        max_loss: 4
+  expect:
+  - answer:
+      question: on-the-cut
+      verdict: held
+      demands:
+        traffic:
+          offered: 8
+          admitted: 4
+          delivered: 4
+- id: E03-twin-a-requirement-s-failures-make-a-study
+  use: ordinary
+  rules:
+  - s6-540
+  - s6-528
+  docs:
+  - |
+    vars:
+      replay-cut:
+        table: cut
+      replay-healthy:
+        table: healthy
+      study-failures:
+      - p-cut
+      study-forwarding:
+        table:
+        - healthy
+        - cut
+    units:
+      resolution: 1
+    network:
+      nodes:
+        s: {}
+        b: {}
+        t: {}
+      links:
+        sb:
+          ends:
+          - s
+          - b
+          capacity: 10
+        p:
+          ends:
+          - b
+          - t
+          capacity: 6
+        qlink:
+          ends:
+          - b
+          - t
+          capacity: 4
+    domains:
+      amber:
+        nodes:
+        - s
+        - b
+        links:
+        - sb
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-traffic-uncontrolled:
+            demands: traffic-uncontrolled
+            count: 1
+            routing: centralized_te
+            admission: none
+      blue:
+        nodes:
+        - b
+        - t
+        links:
+        - p
+        - qlink
+        transit: false
+        forwarding:
+          routing: shortest_paths
+    failures:
+      p-cut:
+        links: p
+    demands:
+      traffic:
+        source: s
+        destination: t
+        rate: 8
+      traffic-uncontrolled:
+        source: s
+        destination: t
+        rate: 8
+    results:
+      healthy:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: p
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut-drop:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          action: drop
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+    questions:
+      lossless:
+        type: placement
+        demands: traffic
+        forwarding: $replay-cut
+      healthy-replay:
+        type: placement
+        demands: traffic
+        forwarding: $replay-healthy
+      lossy:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut
+      lossy-drop:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut-drop
+      study:
+        type: placement
+        demands: traffic
+        failures: $study-failures
+        forwarding: $study-forwarding
+      healthy-only:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+      on-the-cut:
+        type: placement
+        demands: traffic
+        forwarding: $replay-cut
+        max_loss: 4
+      on-healthy:
+        type: placement
+        demands: traffic
+        forwarding: $replay-healthy
+        max_loss: 2
+      on-the-study:
+        type: placement
+        demands: traffic
+        failures: $study-failures
+        forwarding: $study-forwarding
+        max_loss: 4
+      tighter:
+        type: placement
+        demands: traffic
+        failures: $study-failures
+        forwarding: $study-forwarding
+        max_loss: 2
+      cut-studied:
+        type: placement
+        demands: traffic
+        forwarding: $replay-cut
+        failures:
+        - p-cut
+        max_loss: 4
+  expect:
+  - answer:
+      question: cut-studied
+      verdict: held
+      study: p-cut
+      case: 1
+      demands:
+        traffic:
+          offered: 8
+          admitted: 4
+          delivered: 4
+- id: E08-one-link-a-case-each-with-its-table
+  use: ordinary
+  rules:
+  - s6-601
+  - s6-528
+  docs:
+  - |
+    units: {resolution: 1}
+    network:
+      nodes: {s: {count: 2}, t: {}}
+      links:
+        st: {ends: [s, t], capacity: 4}
+    domains:
+      one: {nodes: [s, t], transit: false, forwarding: {routing: shortest_paths}}
+    demands:
+      d: {source: 's[1]', destination: t, rate: 2}
+    failures:
+      any-link: {links: '**', any: 1}
+    results:
+      healthy:
+        model:
+          digest: sha256:2b37674cfb7041a3ee53dc2c5ad24a9551b56e8372847f3fd278632b06ef537e
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s[1]
+          domain: one
+          destination: t
+          next_hops:
+          - link: st
+            from: s[1]
+            to: t
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+      cut-one:
+        model:
+          digest: sha256:2b37674cfb7041a3ee53dc2c5ad24a9551b56e8372847f3fd278632b06ef537e
+          producer: local fixture
+        case:
+          down:
+          - links: st
+            match:
+              ends:
+              - s[1]
+              - t
+        forwarding:
+        - node: s[1]
+          domain: one
+          destination: t
+          action: drop
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+      cut-two:
+        model:
+          digest: sha256:2b37674cfb7041a3ee53dc2c5ad24a9551b56e8372847f3fd278632b06ef537e
+          producer: local fixture
+        case:
+          down:
+          - links: st
+            match:
+              ends:
+              - s[2]
+              - t
+        forwarding:
+        - node: s[1]
+          domain: one
+          destination: t
+          next_hops:
+          - link: st
+            from: s[1]
+            to: t
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+    questions:
+      study: {type: placement, demands: d, failures: [any-link], forwarding: {table: [healthy, cut-one, cut-two]}}
+  expect:
+  - answer:
+      question: study
+      study: any-link
+      case: 0
+      demands:
+        d:
+          offered: 2
+          admitted: 2
+          delivered: 2
+          unadmitted: 0
+          excused: 0
+  - answer:
+      question: study
+      study: any-link
+      case: 1
+      demands:
+        d:
+          offered: 2
+          admitted: 0
+          delivered: 0
+          unadmitted: 2
+          excused: 0
+  - answer:
+      question: study
+      study: any-link
+      case: 2
+      demands:
+        d:
+          offered: 2
+          admitted: 2
+          delivered: 2
+          unadmitted: 0
+          excused: 0
+- id: E09-a-demand-filling-its-link-exactly
+  use: ordinary
+  rules:
+  - s6-538
+  - s6-113
+  docs:
+  - |
+    vars:
+      replay-one:
+        table: one
+    units: {resolution: 0.000030517578125}
+    network:
+      nodes: {s: {}, t: {}}
+      links:
+        st: {ends: [s, t], capacity: 0.1}
+    domains:
+      one: {nodes: [s, t], transit: false, forwarding: {routing: shortest_paths}}
+    demands:
+      d: {source: s, destination: t, rate: 0.1}
+    results:
+      one:
+        model:
+          digest: sha256:49c9ee423323d78f7bf05561b1d2e7ce31129ad0f7ace6dd029dba27efe513a9
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: one
+          destination: t
+          next_hops:
+          - link: st
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+    questions:
+      q:
+        type: placement
+        demands: d
+        forwarding: $replay-one
+      n:
+        type: placement
+        demands: d
+      loss:
+        type: placement
+        demands: d
+        forwarding: $replay-one
+        max_loss: 0
+      fill:
+        type: placement
+        demands: d
+        forwarding: $replay-one
+        max_utilization: 1
+      fill-n:
+        type: placement
+        demands: d
+        max_utilization: 1
+  expect:
+  - answer:
+      question: q
+      demands:
+        d:
+          offered: 3277/32768
+          admitted: 3276/32768
+          delivered: 3276/32768
+          unadmitted: 1/32768
+          excused: 0
+  - answer:
+      question: loss
+      verdict: violated
+  - answer:
+      question: fill
+      verdict: held
+- id: E10-max-fill-over-a-study-of-tables
+  use: ordinary
+  rules:
+  - s6-538
+  - s6-113
+  docs:
+  - |
+    vars:
+      study-failures:
+      - p-cut
+      study-forwarding:
+        table:
+        - healthy
+        - cut
+    units:
+      resolution: 1
+    network:
+      nodes:
+        s: {}
+        b: {}
+        t: {}
+      links:
+        sb:
+          ends:
+          - s
+          - b
+          capacity: 10
+        p:
+          ends:
+          - b
+          - t
+          capacity: 6
+        qlink:
+          ends:
+          - b
+          - t
+          capacity: 4
+    domains:
+      amber:
+        nodes:
+        - s
+        - b
+        links:
+        - sb
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-traffic-uncontrolled:
+            demands: traffic-uncontrolled
+            count: 1
+            routing: centralized_te
+            admission: none
+      blue:
+        nodes:
+        - b
+        - t
+        links:
+        - p
+        - qlink
+        transit: false
+        forwarding:
+          routing: shortest_paths
+    failures:
+      p-cut:
+        links: p
+    demands:
+      traffic:
+        source: s
+        destination: t
+        rate: 8
+      traffic-uncontrolled:
+        source: s
+        destination: t
+        rate: 8
+    results:
+      healthy:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: p
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut-drop:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          action: drop
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+    questions:
+      lossless:
+        type: placement
+        demands: traffic
+        forwarding:
+          table: cut
+      lossy:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut
+      lossy-drop:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut-drop
+      study:
+        type: placement
+        demands: traffic
+        failures: $study-failures
+        forwarding: $study-forwarding
+      healthy-only:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+      fill-09:
+        type: placement
+        demands: traffic
+        failures: $study-failures
+        forwarding: $study-forwarding
+        max_utilization: 0.9
+      fill-1:
+        type: placement
+        demands: traffic
+        failures: $study-failures
+        forwarding: $study-forwarding
+        max_utilization: 1
+  expect:
+  - answer:
+      question: fill-09
+      verdict: violated
+      violating:
+      - study: p-cut
+        case: 0
+        bound: max_utilization
+        edge:
+        - 0
+        - 0
+        value: 1
+        limit: 9/10
+      - study: p-cut
+        case: 1
+        bound: max_utilization
+        edge:
+        - 1
+        - 0
+        value: 1
+        limit: 9/10
+  - answer:
+      question: fill-1
+      verdict: held
+- id: F02-a-replay-recorded-as-a-snapshot
+  use: ordinary
+  rules:
+  - s6-598
+  - s6-213
+  docs:
+  - |
+    units:
+      resolution: 1
+    network:
+      nodes:
+        s: {}
+        b: {}
+        t: {}
+      links:
+        sb:
+          ends:
+          - s
+          - b
+          capacity: 10
+        p:
+          ends:
+          - b
+          - t
+          capacity: 6
+        qlink:
+          ends:
+          - b
+          - t
+          capacity: 4
+    domains:
+      amber:
+        nodes:
+        - s
+        - b
+        links:
+        - sb
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-traffic-uncontrolled:
+            demands: traffic-uncontrolled
+            count: 1
+            routing: centralized_te
+            admission: none
+      blue:
+        nodes:
+        - b
+        - t
+        links:
+        - p
+        - qlink
+        transit: false
+        forwarding:
+          routing: shortest_paths
+    failures:
+      p-cut:
+        links: p
+    demands:
+      traffic:
+        source: s
+        destination: t
+        rate: 8
+      traffic-uncontrolled:
+        source: s
+        destination: t
+        rate: 8
+    results:
+      healthy:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: p
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut-drop:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          action: drop
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+    questions:
+      lossless:
+        type: placement
+        demands: traffic
+        forwarding:
+          table: cut
+      lossy:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut
+      lossy-drop:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut-drop
+      study:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+          - cut
+      healthy-only:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+  expect:
+  - records:
+      question: lossless
+      q: 1
+      names:
+      - - 0
+        - 0
+        - recorded
+      producer: a replay of cut
+      document:
+        results:
+          recorded:
+            model:
+              digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+              producer: a replay of cut
+            case:
+              down:
+              - p
+            forwarding:
+            - node: b
+              domain: amber
+              destination: t
+              hand_to: blue
+            - node: b
+              domain: blue
+              destination: t
+              next_hops:
+              - link: qlink
+            - node: s
+              domain: amber
+              destination: t
+              next_hops:
+              - link: sb
+            - node: t
+              domain: blue
+              destination: t
+              action: receive
+- id: F02-twin-every-snapshot-is-named
+  use: ordinary
+  rules:
+  - s6-598
+  docs:
+  - |
+    units:
+      resolution: 1
+    network:
+      nodes:
+        s: {}
+        b: {}
+        t: {}
+      links:
+        sb:
+          ends:
+          - s
+          - b
+          capacity: 10
+        p:
+          ends:
+          - b
+          - t
+          capacity: 6
+        qlink:
+          ends:
+          - b
+          - t
+          capacity: 4
+    domains:
+      amber:
+        nodes:
+        - s
+        - b
+        links:
+        - sb
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-traffic-uncontrolled:
+            demands: traffic-uncontrolled
+            count: 1
+            routing: centralized_te
+            admission: none
+      blue:
+        nodes:
+        - b
+        - t
+        links:
+        - p
+        - qlink
+        transit: false
+        forwarding:
+          routing: shortest_paths
+    failures:
+      p-cut:
+        links: p
+    demands:
+      traffic:
+        source: s
+        destination: t
+        rate: 8
+      traffic-uncontrolled:
+        source: s
+        destination: t
+        rate: 8
+    results:
+      healthy:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: p
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut-drop:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          action: drop
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+    questions:
+      lossless:
+        type: placement
+        demands: traffic
+        forwarding:
+          table: cut
+      lossy:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut
+      lossy-drop:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut-drop
+      study:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+          - cut
+      healthy-only:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+  expect:
+  - records:
+      question: lossless
+      q: 1
+      names: []
+      producer: x
+      missing_input:
+      - 0/0
+- id: F03-a-snapshot-held-apart-is-replayed
+  use: ordinary
+  rules:
+  - s6-598
+  - s6-530
+  docs:
+  - |
+    units:
+      resolution: 1
+    network:
+      nodes:
+        s: {}
+        b: {}
+        t: {}
+      links:
+        sb:
+          ends:
+          - s
+          - b
+          capacity: 10
+        p:
+          ends:
+          - b
+          - t
+          capacity: 6
+        qlink:
+          ends:
+          - b
+          - t
+          capacity: 4
+    domains:
+      amber:
+        nodes:
+        - s
+        - b
+        links:
+        - sb
+        transit: false
+        forwarding:
+          routing: shortest_paths
+        meshes:
+          replay-traffic-uncontrolled:
+            demands: traffic-uncontrolled
+            count: 1
+            routing: centralized_te
+            admission: none
+      blue:
+        nodes:
+        - b
+        - t
+        links:
+        - p
+        - qlink
+        transit: false
+        forwarding:
+          routing: shortest_paths
+    failures:
+      p-cut:
+        links: p
+    demands:
+      traffic:
+        source: s
+        destination: t
+        rate: 8
+      traffic-uncontrolled:
+        source: s
+        destination: t
+        rate: 8
+    results:
+      healthy:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down: []
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: p
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          hand_to: blue
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+      cut-drop:
+        model:
+          digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+          producer: local fixture
+        case:
+          down:
+          - p
+        forwarding:
+        - node: s
+          domain: amber
+          destination: t
+          next_hops:
+          - link: sb
+        - node: b
+          domain: amber
+          destination: t
+          action: drop
+        - node: b
+          domain: blue
+          destination: t
+          next_hops:
+          - link: qlink
+        - node: t
+          domain: blue
+          destination: t
+          action: receive
+    questions:
+      lossless:
+        type: placement
+        demands: traffic
+        forwarding:
+          table: cut
+      lossy:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut
+      lossy-drop:
+        type: placement
+        demands: traffic-uncontrolled
+        forwarding:
+          table: cut-drop
+      study:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+          - cut
+      healthy-only:
+        type: placement
+        demands: traffic
+        failures:
+        - p-cut
+        forwarding:
+          table:
+          - healthy
+      again:
+        type: placement
+        demands: traffic
+        forwarding:
+          table: recorded
+  expect:
+  - answer:
+      question: again
+      results:
+      - |
+        results:
+          recorded:
+            model:
+              digest: sha256:af66cbe965ac1e825b338b3c80b2ff88a1723ea8c44b60af7c74c910f80627ff
+              producer: a replay of cut
+            case:
+              down:
+              - p
+            forwarding:
+            - node: s
+              domain: amber
+              destination: t
+              next_hops:
+              - link: sb
+            - node: b
+              domain: amber
+              destination: t
+              hand_to: blue
+            - node: b
+              domain: blue
+              destination: t
+              next_hops:
+              - link: qlink
+            - node: t
+              domain: blue
+              destination: t
+              action: receive
+      producer: a replay of cut
+      table: recorded
+      demands:
+        traffic:
+          offered: 8
+          admitted: 4
+          delivered: 4
+          unadmitted: 4
+          excused: 0
+- id: F05-a-recorded-case-keeps-its-selection
+  use: ordinary
+  rules:
+  - s6-598
+  docs:
+  - |
+    units: {resolution: 1}
+    network:
+      nodes: {s: {count: 2}, t: {}}
+      links:
+        st: {ends: [s, t], capacity: 4}
+    domains:
+      one: {nodes: [s, t], transit: false, forwarding: {routing: shortest_paths}}
+    demands:
+      d: {source: 's[1]', destination: t, rate: 2}
+    results:
+      cut-one:
+        model:
+          digest: sha256:2b37674cfb7041a3ee53dc2c5ad24a9551b56e8372847f3fd278632b06ef537e
+          producer: local fixture
+        case:
+          down:
+          - links: st
+            match:
+              ends:
+              - s[1]
+              - t
+        forwarding:
+        - node: s[1]
+          domain: one
+          destination: t
+          action: drop
+        - node: t
+          domain: one
+          destination: t
+          action: receive
+    questions:
+      q: {type: placement, demands: d, forwarding: {table: cut-one}}
+  expect:
+  - records:
+      question: q
+      q: 1
+      names:
+      - - 0
+        - 0
+        - recorded
+      producer: a replay of cut-one
+      document:
+        results:
+          recorded:
+            model:
+              digest: sha256:2b37674cfb7041a3ee53dc2c5ad24a9551b56e8372847f3fd278632b06ef537e
+              producer: a replay of cut-one
+            case:
+              down:
+              - links: st
+                match:
+                  ends:
+                  - s[1]
+                  - t
+            forwarding:
+            - node: s[1]
+              domain: one
+              destination: t
+              action: drop
+            - node: t
+              domain: one
+              destination: t
+              action: receive

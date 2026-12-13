@@ -2,7 +2,7 @@
 
 Importing ngraph must not install stream handlers or set levels: a
 StreamHandler(sys.stdout) on the 'ngraph' logger would duplicate records in
-host applications and corrupt machine-readable stdout (``ngraph run --stdout``).
+host applications and corrupt machine-readable stdout (``ngraph run -r -``).
 """
 
 import io

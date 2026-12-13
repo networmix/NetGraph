@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 # ---------------------------------------------------------------------
 [project]
 name = "ngraph"
-version = "0.27.0"
+dynamic = ["version"]
 description = "A tool and a library for network modeling and analysis."
 readme = "README.md"
 authors = [{ name = "Andrey Golovanov" }]
@@ -31,11 +31,9 @@ classifiers = [
 
 # Runtime deps
 dependencies = [
-    "networkx>=3.0",
     "numpy>=1.23.2",
-    "pyyaml>=6.0",
-    "jsonschema>=4.0",
     "netgraph-core>=0.13.0,<0.14",
+    "netlab-model>=0.3.0.dev1,<0.4",
 ]
 
 [project.urls]
@@ -48,6 +46,10 @@ dev = [
     "pytest>=8",
     "pytest-cov",
     "pytest-timeout",
+    "jsonschema>=4.0",
+    "networkx>=3.0",
+
+    "pyyaml>=6.0",
     # docs
     "mkdocs-material",
     # style + type checking
@@ -85,12 +87,13 @@ exclude_lines = [
 
 # ---------------------------------------------------------------------
 # Package discovery
+[tool.setuptools.dynamic]
+version = {attr = "ngraph.__version__"}
+
 [tool.setuptools.packages.find]
 include = ["ngraph*"]
 
-# Include schema files in the package for runtime validation
 [tool.setuptools.package-data]
-"ngraph.schemas" = ["scenario.json", "results.json"]
 "ngraph" = ["py.typed"]
 
 # ---------------------------------------------------------------------
@@ -120,6 +123,7 @@ venvPath = "."
 venv = "venv"
 exclude = [
     "tests/**",          # tests often use dynamic patterns
+    "docs/design/**",    # historical probes run on their pinned releases
     "dev/**",            # development utilities (not shipped)
     "**/venv/**",        # virtual environments (generic)
     "**/*venv/**",       # virtual environments (various naming)

@@ -1,60 +1,21 @@
-"""Controller tables are built only where a state recomputes them.
+"""Only computed cases ask the controller to build another table."""
 
-One failure case (link PA1-PB1), one destination: converged builds that case's
-table; stale replays the baseline programs; repair prunes the nominal table
-(next hop) or rebuilds the group table on the surviving routes; the baseline
-case uses the nominal tables built at preparation.
-"""
+from dataclasses import replace
 
 import pytest
 
-from ngraph import (
-    FailureMode,
-    FailurePolicy,
-    FailureRequest,
-    FailureRule,
-    PlacementQuery,
-    place,
-)
+from ngraph import Case, Outputs
 from ngraph.analysis import controller
-from tests.controller.helpers import demand, prepared
+from ngraph.analysis.placement import PlacementQuery
+from ngraph.model._typed_network import Network
+from tests.controller.helpers import controller_inputs, demand, physical_case
 from tests.controller.test_tables import WCMP_SCOPE, wcmp_scope_tree
 
-FAILURES = FailureRequest(
-    FailurePolicy(
-        modes=[FailureMode(1, [FailureRule("link", mode="all", path="^PA1\\|PB1$")])]
-    ),
-    1,
-    1,
-)
 
-
-@pytest.mark.parametrize(
-    ("scope", "expected"),
-    [
-        (
-            "next_hop",
-            {
-                ("converged",): [False],
-                ("stale",): [],
-                ("repair",): [],
-                ("converged", "stale", "repair"): [False],
-            },
-        ),
-        (
-            "group",
-            {
-                ("converged",): [False],
-                ("stale",): [],
-                ("repair",): [True],
-                ("converged", "stale", "repair"): [False, True],
-            },
-        ),
-    ],
-)
-def test_tables_are_built_per_recomputing_state_only(scope, expected, monkeypatch):
+@pytest.mark.parametrize("scope", ["next_hop", "group"])
+def test_tables_are_built_per_computing_case_only(scope, monkeypatch):
     trees = {"g": wcmp_scope_tree()} if scope == "group" else {}
-    prep = prepared(
+    config = controller_inputs(
         WCMP_SCOPE,
         "^(P|Q)(A|B)[12]$",
         "^DC",
@@ -63,22 +24,31 @@ def test_tables_are_built_per_recomputing_state_only(scope, expected, monkeypatc
         q=1,
         trees=trees,
     )
+    net = config.network
+    with_facts = Network(
+        net.node_names,
+        net.link_source,
+        net.link_target,
+        tuple(map(tuple, net.link_capacity)),
+        tuple(map(tuple, net.link_metric)),
+        node_local_repair=(False,) * len(net.node_names),
+    )
+    prep = replace(config, network=with_facts).prepare()
     built = []
     real = controller.destination_table
 
     def counting(*args, **kwargs):
-        built.append(kwargs.get("repair", False))
+        built.append(kwargs.get("context", ""))
         return real(*args, **kwargs)
 
     monkeypatch.setattr(controller, "destination_table", counting)
-    for states, repairs in expected.items():
-        built.clear()
-        analysis = place(
-            prep,
-            PlacementQuery(
-                prep.demand_sets["d"], states=states, failures=FAILURES, workers=1
-            ),
-        )
-        assert [case.case.kind for case in analysis.cases] == ["baseline", "failure"]
-        # Each built table is the failure case's, one per state that recomputes it.
-        assert built == repairs, states
+    query = PlacementQuery("d")
+    base = query.run(prep, workers=1, outputs=Outputs(forwarding=True))
+    outage = physical_case(prep, links=("PA1|PB1|0",))
+    assert built == []
+    installed = base.outputs.forwarding[0]
+    installed._run(cases=(Case(), outage), workers=1)
+    assert built == []
+    computed = query.run(prep, cases=(Case(), outage), workers=1)
+    assert computed.cases == (Case(), outage)
+    assert len(built) == 1 and "case-000001" in built[0]

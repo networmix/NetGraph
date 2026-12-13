@@ -4,24 +4,21 @@ import netgraph_core as ngc
 import pytest
 
 from ngraph import (
-    CapacityQuery,
-    DemandSet,
-    DemandSpec,
-    FailureMode,
-    FailurePolicy,
-    FailureRequest,
-    FailureRule,
-    Link,
-    Network,
-    Node,
+    Case,
+    Flow,
+    ForwardingModel,
+    Outputs,
     PinnedRoutes,
     RouteSpec,
-    Scenario,
-    Selector,
-    UnitsSettings,
-    capacity,
-    prepare,
+    Unavailable,
 )
+from ngraph.analysis.capacity import CapacityQuery
+from ngraph.analysis.units import UnitsSettings
+from ngraph.model._typed_network import Network
+from ngraph.model.demand import Demand
+from tests.controller.helpers import labels
+from tests.forwarding_inputs import OPTIMIZED, declared
+from tests.prepared import prepare
 
 
 @pytest.mark.parametrize("workers", [1, 2])
@@ -30,35 +27,18 @@ from ngraph import (
 def test_case_mask_is_used_by_every_native_dispatch(
     monkeypatch, workers, failed, dispatch
 ):
-    network = Network(nodes={name: Node(name) for name in ("s", "m", "t")})
-    network.add_link(Link("s", "m", 4, 1))
-    network.add_link(Link("m", "t", 4, 2))
-    network.add_link(Link("s", "t", 3, 5))
-    source, target = Selector("^s$"), Selector("^t$")
-    declarations = DemandSet(
-        "fixed", (DemandSpec(source, target, 5, PinnedRoutes(("r",))),)
+    network = Network(("m", "s", "t"), (1, 0, 1), (0, 2, 2), (4, 4, 3), (1, 2, 5))
+    pair = Flow((1,), (2,))
+    route = ForwardingModel(
+        PinnedRoutes(("r",)), routes={"r": RouteSpec(nodes=(1, 0, 2))}
     )
-    prepared = prepare(
-        Scenario(
-            network,
-            routes={"r": RouteSpec("s", nodes=("s", "m", "t"))},
-            demand_sets={"fixed": declarations},
-            units=UnitsSettings(1),
-        ),
-        demand_sets=("fixed",),
-    )
-    policy = FailurePolicy(
-        modes=[
-            FailureMode(
-                1, [FailureRule(failed, path="^m$" if failed == "node" else r"^m\|t$")]
-            )
-        ]
-    )
+    demands = (Demand("r", 5, Flow((1,), (2,)), forwarding=declared(route)),)
+    prepared = prepare(network, demands={"fixed": demands}, units=UnitsSettings(1))
+    cut = Case(nodes=(0,)) if failed == "node" else Case(links=(1,))
     config = (
-        prepared.demand_sets["fixed"].demands[0].config
-        if dispatch == "pinned"
-        else CapacityQuery(source, target).config
+        route if dispatch == "pinned" else CapacityQuery((pair,), OPTIMIZED).forwarding
     )
+    pairs_in_query = (pair, pair) if dispatch == "batch" else (pair,)
     original_pairs, original_scalar = ngc.evaluate_pairs, ngc.evaluate_demand
     calls = []
 
@@ -72,55 +52,47 @@ def test_case_mask_is_used_by_every_native_dispatch(
 
     monkeypatch.setattr(ngc, "evaluate_pairs", pairs)
     monkeypatch.setattr(ngc, "evaluate_demand", scalar)
-    value = capacity(
+    value = CapacityQuery(
+        pairs_in_query, declared(config), offer=5 if dispatch == "pinned" else None
+    ).run(
         prepared,
-        CapacityQuery(
-            source,
-            target,
-            config,
-            mode="combine" if dispatch == "scalar" else "pairwise",
-            offer=5 if dispatch == "pinned" else None,
-            failures=FailureRequest(policy, 1, seed=7),
-            workers=workers,
-            outputs=ngc.OutputOptions(edge_flows=True),
-            export_cost_distribution=True,
-        ),
+        cases=(Case(), cut),
+        workers=workers,
+        outputs=Outputs(edge_flows=True, cost_distribution=True, cost=True),
     )
     assert calls == ["batch" if dispatch == "batch" else "scalar"] * 2
     assert len(value.cases) == 2
-    for index, case in enumerate(value.cases):
-        row = case.states["converged"].rows[0]
-        result = row.result
+    assert value.rows == pairs_in_query
+    for index in range(len(value.cases)):
+        loads = value.outputs.edge_flows.links[index]
+        if dispatch == "batch":
+            assert value.delivered[index, 1] == value.delivered[index, 0]
+            assert loads[1].tolist() == loads[0].tolist()
+        report = value.outputs.cost_distribution[index, 0]
+        cost = value.outputs.cost[index, 0]
         cheap, direct = (
             ((4, 0) if dispatch == "pinned" else (4, 3))
             if index == 0
             else ((0, 0) if dispatch == "pinned" else (0, 3))
         )
-        assert result.delivered == cheap + direct
+        assert value.delivered[index, 0] == cheap + direct
         if dispatch == "pinned":
-            assert result.total_cost is None
+            assert cost == Unavailable("inapplicable")
             assert [
                 (part.cost, part.physical_path_cost, part.delivered_units)
-                for part in row.cost_distribution.bins
+                for part in report.bins
             ] == ([(3, 3, cheap)] if cheap else [])
         else:
-            assert result.total_cost == cheap * 3 + direct * 5
-            assert (
-                sum(
-                    part.marginal_cost * part.units
-                    for part in row.cost_distribution.bins
-                )
-                == result.total_cost
-            )
+            assert cost == cheap * 3 + direct * 5
+            assert sum(part.marginal_cost * part.units for part in report.bins) == cost
         actual = {
-            (ref.link, ref.direction): int(amount)
-            for ref, amount in zip(
-                prepared.topology.edge_refs, result.edge_flows, strict=True
-            )
+            (label, direction): amount
+            for label, (a, b) in zip(labels(network), loads[0], strict=True)
+            for direction, amount in (("forward", a), ("reverse", b))
         }
         expected = {
             (identity, direction): 0
-            for identity in network.links
+            for identity in labels(network)
             for direction in ("forward", "reverse")
         }
         expected.update(
@@ -131,8 +103,4 @@ def test_case_mask_is_used_by_every_native_dispatch(
             }
         )
         assert actual == expected
-    assert value.cases[1].case.occurrences == 1
-    if failed == "node":
-        assert value.cases[1].case.pattern.excluded_nodes == ("m",)
-    else:
-        assert value.cases[1].case.pattern.excluded_links == ("m|t|0",)
+    assert value.cases[1] == cut

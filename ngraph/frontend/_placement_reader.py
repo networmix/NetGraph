@@ -1,0 +1,760 @@
+"""Map the module's placement request to source installations and deliveries."""
+
+from collections import defaultdict
+from dataclasses import replace
+from fractions import Fraction
+from functools import partial
+
+import netgraph_core as ngc
+import numpy as np
+from netlab_model import (
+    CaseEvidence,
+    CaseOutputs,
+    DelayRefusal,
+    DenseOutput,
+    Fullest,
+    InstalledBefore,
+    MinCut,
+    OutputRow,
+    OutputUnavailable,
+    Request,
+    Result,
+    ResultStudy,
+    ScopeKey,
+    TunnelFlow,
+    TunnelHead,
+    TunnelPlan,
+    TunnelSource,
+    case_capacities,
+)
+
+from ngraph._errors import (
+    _PlacementCostRefusal,
+    _PlacementDelayRefusal,
+    _SubQuantumCapacityError,
+)
+from ngraph.analysis.cases import Case, Elements
+from ngraph.analysis.delays import _INSTALLED_DELAY_REASON, _DelayGroups
+from ngraph.analysis.demands import _leaf_expansions
+from ngraph.analysis.flow_results import Unavailable
+from ngraph.analysis.placement import _excused_leaves, _place
+from ngraph.analysis.units import _check_capacity_quantum, capacity_units
+from ngraph.frontend._capacity_refusal import reduced_capacity_refusal
+from ngraph.frontend._evidence import placement_evidence
+from ngraph.frontend._outputs import _Edges
+from ngraph.model._typed_network import DirectedLink, SyntheticIngress, _read_only
+from ngraph.model.demand import Mesh
+from ngraph.results import Termination
+
+_NAMES = ("offered", "delivered", "lost_capacity", "lost_path", "excused")
+_PLACEMENT_CHUNK = 128
+_BASE_CASE = Case()
+
+
+def _conditions(request, bound, study, *, reference: Case = _BASE_CASE):
+    """Report the plan, delivery and excusable failure nodes for every case."""
+    topology = bound._topology
+    network = bound.network
+    nodes, wires = _Edges(bound, request).case_rows
+    failures = study.cases
+    state = request.states[study.state]
+
+    def rows(relation, case):
+        return tuple(map(int, relation.targets_at(case)))
+
+    def node_ids(values):
+        return tuple(sorted({nodes[row] for row in values if row in nodes}))
+
+    def wire_ids(values):
+        return tuple(sorted({wires[row] for row in values if row in wires}))
+
+    def directions(values):
+        return tuple(
+            DirectedLink(wires[wire], nodes[sender])
+            for wire, sender in values
+            if wire in wires
+        )
+
+    base = Case(
+        nodes=tuple(sorted(set(reference.nodes).union(node_ids(state.exclude.nodes)))),
+        links=tuple(sorted(set(reference.links).union(wire_ids(state.exclude.links)))),
+        edges=(*reference.edges, *directions(state.exclude.edges)),
+        metrics={
+            DirectedLink(wires[wire], nodes[sender]): metric
+            for wire, sender, metric in state.metric
+            if wire in wires
+        },
+        last_resort=Elements(
+            nodes=node_ids(state.last_resort.nodes),
+            links=wire_ids(state.last_resort.links),
+            edges=directions(state.last_resort.edges),
+        ),
+        prefix_metrics={
+            nodes[row]: metric for row, metric in state.prefix_metric if row in nodes
+        },
+    )
+    for case in range(len(failures.causes)):
+        down = node_ids(rows(failures.nodes, case))
+        caps = {}
+        circuits = failures.circuits[case]
+        for wire, amount in case_capacities(request, circuits).items():
+            link = wires[wire]
+            directional_amounts = amount if isinstance(amount, tuple) else (amount,)
+            for side, capacity in enumerate(directional_amounts):
+                try:
+                    _check_capacity_quantum(
+                        capacity, bound.q, ("network", "link_capacity", link, side)
+                    )
+                except _SubQuantumCapacityError as error:
+                    raise reduced_capacity_refusal(
+                        request,
+                        error,
+                        link,
+                        side,
+                        circuits,
+                        failures.causes[case],
+                        range_limited=bound.units_report.limited_by == "range",
+                    ) from error
+            if isinstance(amount, tuple):
+                a, b = amount
+                caps[DirectedLink(link, int(network.link_source[link]))] = a
+                caps[DirectedLink(link, int(network.link_target[link]))] = b
+            else:
+                caps[link] = amount
+        plan = Case(
+            nodes=tuple(sorted(set(base.nodes) | set(down))),
+            links=tuple(
+                sorted(set(base.links) | set(wire_ids(rows(failures.links, case))))
+            ),
+            edges=(
+                *base.edges,
+                *directions(failures.edges[case] if failures.edges else ()),
+            ),
+            capacities=caps,
+            metrics=base.metrics,
+            last_resort=base.last_resort,
+            prefix_metrics=base.prefix_metrics,
+        )
+        drop_nodes = set(node_ids(rows(failures.drop_nodes, case)))
+        drops = set(
+            directions(failures.drop_edges[case] if failures.drop_edges else ())
+        )
+        drop_links = set(wire_ids(rows(failures.drop_links, case)))
+        if drop_nodes or drop_links:
+            for i, (a, b) in enumerate(
+                zip(network.link_source, network.link_target, strict=True)
+            ):
+                if i in drop_links or a in drop_nodes or b in drop_nodes:
+                    drops.update((DirectedLink(i, int(a)), DirectedLink(i, int(b))))
+        deliver = _delivery_case(topology, plan, drops, drop_nodes)
+        # Installed-before runs replace the plan with the plan state's base.
+        yield (
+            (base if isinstance(request.forwarding, InstalledBefore) else plan),
+            deliver,
+            frozenset(down),
+        )
+
+
+class _Delivery:
+    def __init__(self, case, dropped):
+        self.case = case
+        self.dropped = dropped
+
+
+def _delivery_case(topology, plan, drops, drop_nodes):
+    directed = {}
+    for key, amount in plan.capacities.items():
+        if isinstance(key, DirectedLink):
+            directed[key] = amount
+        else:
+            directed[DirectedLink(key, int(topology._link_source[key]))] = amount
+            directed[DirectedLink(key, int(topology._link_target[key]))] = amount
+    directed.update(dict.fromkeys(drops, 0))
+    return _Delivery(
+        Case(plan.nodes, plan.links, plan.edges, directed),
+        bool(drops or drop_nodes),
+    )
+
+
+def _capacity_grid(bound, case):
+    network = bound.network
+    # The prepared quantum is a power of two and exact in binary64.
+    quantum = float(bound.q)
+    base = bound._topology._base_directional_units
+    if not (case.capacities or case.edges or case.links or case.nodes):
+        return base
+    values = base.copy()
+    for key, amount in case.capacities.items():
+        if isinstance(key, DirectedLink):
+            side = bound._topology._link_side(key)
+            values[key.link, side] = capacity_units(
+                amount, quantum, ("cases", "capacities", key.link)
+            )
+        else:
+            values[key] = capacity_units(amount, quantum, ("cases", "capacities", key))
+    for edge in case.edges:
+        values[edge.link, bound._topology._link_side(edge)] = 0
+    values[list(case.links)] = 0
+    if case.nodes:
+        values[
+            np.isin(network.link_source, case.nodes)
+            | np.isin(network.link_target, case.nodes)
+        ] = 0
+    return values
+
+
+def _fullest(request, bound, capacities, loads):
+    network = bound.network
+    names = request.model.nodes.addresses
+    from ngraph.analysis.placement import _address
+
+    winner = None
+    links = tuple(map(int, request.network.link_rows))
+    nodes = _Edges(bound, request).nodes
+    for link, wire in enumerate(links):
+        for side, source in enumerate(
+            (network.link_source[link], network.link_target[link])
+        ):
+            cap = int(capacities[link, side])
+            if cap == 0:
+                continue
+            load = int(loads[link, side])
+            sender = nodes[network.node_names[source]]
+            rank = (
+                -Fraction(load, cap),
+                _address(request.model.links.addresses[wire]),
+                _address(names[sender]),
+            )
+            if winner is None or rank < winner[0]:
+                winner = (rank, Fullest((wire, sender), load, cap))
+    return None if winner is None else winner[1]
+
+
+def _placement_options(request, outputs):
+    return replace(
+        outputs,
+        drops_by_edge=True,
+        loads=outputs.loads
+        or outputs.edge_flows
+        or request.max_utilization is not None,
+    )
+
+
+def _projection(request, bound, query, outputs, workers):
+    options = _placement_options(request, outputs)
+    if request.delay_bounds:
+        groups = _DelayGroups(
+            request.model.demands.address(request.demands.rows),
+            tuple((group.limit, group.positions) for group in request.delay_bounds),
+        )
+        compute = partial(_place, bound, query, delay_groups=groups)
+    else:
+        compute = partial(query.run, bound)
+    seen = {}
+    first = native = None
+    healthy = Case()
+    before = isinstance(request.forwarding, InstalledBefore)
+    delivery_options = replace(options, forwarding=False)
+
+    for study_index, study in enumerate(request.studies):
+        cases = tuple(_conditions(request, bound, study))
+        chunk = 16 if any(study.cases.circuits) else _PLACEMENT_CHUNK
+        batches = []
+        i = 0
+        while i < len(cases):
+            plan, delivery, _ = cases[i]
+            if before or delivery.dropped:
+                if plan not in seen:
+                    try:
+                        seen[plan] = query.run(
+                            bound,
+                            cases=(plan,),
+                            # The requested reading is on delivery, not installation.
+                            outputs=replace(
+                                options, forwarding=True, delay_distribution=False
+                            ),
+                            workers=workers,
+                        )
+                    except _PlacementCostRefusal as error:
+                        raise error.located(offset=i, study=study_index) from error
+                source = seen[plan]
+                f = source.outputs.forwarding[0]
+                j = i + 1
+                while (
+                    j < len(cases)
+                    and j - i < chunk
+                    and cases[j][0] == plan
+                    and (before or cases[j][1].dropped)
+                ):
+                    j += 1
+                if isinstance(f, Unavailable):
+                    # A failed source supplies no injection to any of these cases.
+                    result = None
+                else:
+                    try:
+                        result = f._run(
+                            cases=tuple(item[1].case for item in cases[i:j]),
+                            outputs=delivery_options,
+                            workers=workers,
+                        )
+                    except _PlacementDelayRefusal as error:
+                        raise error.located(offset=i, study=study_index) from error
+                batches.append((i, j, result, source))
+                if first is None:
+                    first = source
+                if (
+                    native is None
+                    and plan == healthy
+                    and not options.delay_distribution
+                    and not request.delay_bounds
+                ):
+                    native = source
+            else:
+                j = i + 1
+                # Isolate a healthy case so it can also be the native result.
+                while (
+                    plan != healthy
+                    and j < len(cases)
+                    and j - i < chunk
+                    and cases[j][0] != healthy
+                    and not cases[j][1].dropped
+                ):
+                    j += 1
+                result = native if plan == healthy else None
+                if result is None:
+                    try:
+                        result = compute(
+                            cases=tuple(item[0] for item in cases[i:j]),
+                            outputs=options,
+                            workers=workers,
+                        )
+                    except (_PlacementCostRefusal, _PlacementDelayRefusal) as error:
+                        raise error.located(offset=i, study=study_index) from error
+                batches.append((i, j, result, None))
+                if first is None:
+                    first = result
+                if native is None and plan == healthy:
+                    native = result
+            i = j
+        yield study, cases, batches, first
+
+
+def _scope_key(forwarding):
+    return ("mesh" if isinstance(forwarding, Mesh) else "domain", forwarding.name)
+
+
+def _positions(request, rows):
+    addresses = request.model.demands.address(request.demands.rows)
+    positions = {address: i for i, address in enumerate(addresses)}
+    return tuple(
+        (positions[row.demand], expansion)
+        for row, expansion in zip(rows, _leaf_expansions(rows), strict=True)
+    )
+
+
+def _accounting(request, accounting):
+    addresses = request.model.demands.address(request.demands.rows)
+    reasons = {
+        account.demand: account.discards[0].reason
+        for account in accounting
+        if account.discards
+    }
+    declared = tuple(
+        rate * scale * request.scale
+        for rate, scale in zip(
+            request.demands.rate.values(), request.demands.scale, strict=True
+        )
+    )
+    discard_reasons = tuple(reasons.get(address) for address in addresses)
+    discarded = tuple(
+        rate if reason else 0
+        for rate, reason in zip(declared, discard_reasons, strict=True)
+    )
+    resolved = tuple(
+        rate - lost for rate, lost in zip(declared, discarded, strict=True)
+    )
+    return declared, resolved, discarded, discard_reasons
+
+
+def _reading_values(bound, request, native, case_count, positions, first):
+    """Yield optional case readings in module coordinates."""
+    edge_map = _Edges(bound, request)
+    nodes, _ = edge_map.case_rows
+    by_index = {i: row for row, i in nodes.items()}
+    pool_sources = defaultdict(dict)
+    for ingress in native.ingress:
+        pool_sources[ingress.owner][by_index[ingress.source]] = None
+
+    def head(value):
+        return (
+            TunnelHead(node=by_index[value])
+            if isinstance(value, int)
+            else TunnelHead(sources=tuple(pool_sources[value.owner]))
+        )
+
+    edge = edge_map.edge
+
+    def source(row):
+        return TunnelSource(
+            head(row.source),
+            row.offered,
+            row.admitted,
+            row.delivered,
+            row.source_drops,
+            row.edge_drops,
+        )
+
+    def plan(row):
+        return TunnelPlan(
+            row.tunnels_per_head,
+            float("inf") if row.design_demand is None else row.design_demand,
+            tuple((head(node), units) for node, units in row.design_by_head),
+            row.total_reserved_bandwidth,
+            None
+            if row.heads_with_capacity is None
+            else tuple(map(head, row.heads_with_capacity)),
+            row.insufficient_resolution,
+            row.max_fractional_bandwidth_per_tunnel,
+            row.max_bandwidth_per_tunnel,
+            row.planned_bandwidth_per_tunnel,
+            row.total_planned_bandwidth,
+            row.total_tunnel_cost,
+            row.headroom_penalty,
+            row.max_lossless_offer,
+        )
+
+    convert = {
+        "min_cut": lambda value: MinCut(tuple(map(edge, value))),
+        "saturated_boundary_edges": lambda value: tuple(map(edge, value)),
+        "plan": plan,
+        "drops_by_edge": lambda value: tuple(
+            (edge(item.edge), item.units) for item in value
+        ),
+        "by_source": lambda value: tuple(map(source, value)),
+        "by_tunnel": lambda value: tuple(
+            TunnelFlow(
+                item.entry_id,
+                head(item.head),
+                item.status,
+                item.assigned,
+                item.delivered,
+                item.total_edge_drops,
+            )
+            for item in value
+        ),
+    }
+    for name in (*convert, "cost_distribution", "delay_distribution"):
+        projector = convert.get(name)
+        grid = getattr(native.outputs, name)
+        if grid is None:
+            continue
+        yield (
+            name,
+            {
+                first + i: tuple(
+                    OutputRow(
+                        pos[0],
+                        pos[1],
+                        OutputUnavailable(item.reason)
+                        if isinstance(item, Unavailable)
+                        else item
+                        if projector is None
+                        else projector(item),
+                    )
+                    for pos, item in zip(positions, grid[i], strict=True)
+                )
+                for i in range(case_count)
+                if not native.failed[i]
+            },
+        )
+    for name in ("residual", "edge_reservations"):
+        values = getattr(native.outputs, name)
+        if values is None:
+            continue
+        for i in range(case_count):
+            if native.failed[i]:
+                continue
+            if name == "residual" and not positions:
+                assert native._case_residual is not None
+                links = native._case_residual[i].T
+            else:
+                links = values.links[i].transpose(0, 2, 1)
+            ingress = {}
+            if values.ingress is not None:
+                for pos, vector in zip(positions, values.ingress[i], strict=True):
+                    ingress[pos] = tuple(
+                        (edge(ref), int(units))
+                        for ref, units in zip(native.ingress, vector, strict=True)
+                        if units
+                    )
+            yield name, {first + i: (links, ingress)}
+
+
+def _case_outputs(link_rows, case_count, positions, readings, failures):
+    dense = {}
+    for name in ("residual", "edge_reservations"):
+        if not (cells := readings.pop(name, None)):
+            continue
+        indices = tuple(cells)
+        if not positions and name == "residual":
+            dense[name] = DenseOutput(
+                np.stack([cells[i][0] for i in indices]), indices, link_rows
+            )
+            continue
+        dense[name] = DenseOutput(
+            np.stack([cells[i][0] for i in indices]),
+            indices,
+            link_rows,
+            positions,
+            ingress={i: cells[i][1] for i in indices},
+        )
+    return CaseOutputs(case_count, **dense, **readings, failures=failures)
+
+
+def scale_outputs(request, bound, analyses, outputs, failures):
+    best = next((value.best for value in analyses if value.best is not None), None)
+    if best is None:
+        return CaseOutputs(len(analyses), failures=failures) if failures else None
+    positions = _positions(request, best.rows)
+    readings = defaultdict(dict)
+    for i, value in enumerate(analyses):
+        if value.best is not None:
+            for name, cells in _reading_values(
+                bound, request, value.best, 1, positions, i
+            ):
+                if name != "drops_by_edge" or outputs.drops_by_edge:
+                    readings[name].update(cells)
+    if not readings and not failures:
+        return None
+    return _case_outputs(
+        tuple(map(int, request.network.link_rows)),
+        len(analyses),
+        positions,
+        readings,
+        failures,
+    )
+
+
+def _reference_costs(roster):
+    """Least cost on the roster's healthy graph before admitting any traffic."""
+    topology = roster._topology
+    assert topology is not None
+    graph = topology.graph
+    costs = []
+    for demand in roster._demands:
+        sources = tuple(
+            topology.node_id_by_name[node] for node in demand.endpoints.sources
+        )
+        targets = demand._native_endpoints[1]
+        mask = topology._routing_mask(topology.disabled, *demand._restrictions)
+        # Physical sources never enter the private pool heads. Starting here also
+        # keeps the artificial ingress metric out of the reference cost.
+        options = ngc.SpfOptions(
+            ngc.Direction.FORWARD, targets=targets, eligibility=mask
+        )
+        costs.append(ngc.spf(graph, sources, options).target_cost)
+    return tuple(costs)
+
+
+def placement_result(request, bound, query, outputs, workers, *, evidence=False):
+    edge_map = _Edges(bound, request) if evidence else None
+    studies = []
+    healthy = None
+    replay_delay = _unsupported_delay(request, _INSTALLED_DELAY_REASON)
+
+    def scope_key(model) -> ScopeKey:
+        assert model.domain is not None
+        name = request.model.domains.addresses[model.domain]
+        return (
+            ("domain", name) if model.mesh is None else ("mesh", f"{name}/{model.mesh}")
+        )
+
+    scope_keys = tuple(map(scope_key, request.forwarding_models))
+    scope_index = {key: i for i, key in enumerate(scope_keys)}
+    for study, cases, batches, first in _projection(
+        request, bound, query, outputs, workers
+    ):
+        assert first is not None
+        rows = first.rows
+        positions = _positions(request, rows)
+        leaf_positions = {
+            (leaf.demand, leaf.expansion): i for i, leaf in enumerate(request.leaves)
+        }
+        link_count = len(request.network.link_rows)
+        public = outputs.loads or outputs.edge_flows
+        loads = (
+            np.zeros((len(cases), link_count, 2), dtype=np.int64) if public else None
+        )
+        scoped = (
+            np.zeros((len(cases), len(scope_keys), link_count, 2), dtype=np.int64)
+            if public
+            else None
+        )
+        leaf_values = np.zeros((5, len(cases), len(request.leaves)), dtype=np.int64)
+        totals = np.zeros((5, len(cases), len(request.demands.rows)), dtype=np.int64)
+        fullest, delay_within = [], []
+        failures = {}
+        readings = defaultdict(dict)
+        case_evidence: list[CaseEvidence | None] | None = None
+        if evidence:
+            case_evidence = [None for _ in cases]
+        for start, end, result, source in batches:
+            if healthy is None:
+                candidate = source if source is not None else result
+                if candidate is not None and candidate.cases == (Case(),):
+                    healthy = candidate
+            for i in range(start, end):
+                _, delivery, down = cases[i]
+                local = i - start
+                excused = _excused_leaves(rows, down)
+                failure = (
+                    source.failures.get(0)
+                    if result is None
+                    else result.failures.get(local)
+                )
+                if failure is not None:
+                    failures[i] = replace(failure, in_source=result is None)
+                elif case_evidence is not None:
+                    assert edge_map is not None and result is not None
+                    case_evidence[i] = placement_evidence(
+                        edge_map, result, local, outputs, excused
+                    )
+                case_loads = (
+                    None
+                    if result is None or result.outputs.loads is None
+                    else result.outputs.loads[local]
+                )
+                if failure is not None:
+                    if request.max_utilization is not None:
+                        fullest.append(None)
+                    if request.delay_bounds:
+                        delay_within.append(None)
+                    continue
+                assert result is not None
+                if request.delay_bounds:
+                    if source is not None:
+                        delay_within.append(replay_delay)
+                    else:
+                        assert result._delay_within is not None
+                        row = result._delay_within[local]
+                        assert row is not None
+                        delay_within.append(
+                            tuple(
+                                value
+                                if isinstance(value, int)
+                                else DelayRefusal(
+                                    value[1].kind, value[0], value[1].detail
+                                )
+                                for value in row
+                            )
+                        )
+                caps = (
+                    _capacity_grid(bound, delivery.case)
+                    if rows or request.max_utilization is not None
+                    else None
+                )
+                if request.max_utilization is not None:
+                    assert caps is not None and case_loads is not None
+                    fullest.append(_fullest(request, bound, caps, case_loads))
+                if loads is not None and scoped is not None:
+                    assert (
+                        case_loads is not None
+                        and result.outputs.scope_loads is not None
+                    )
+                    loads[i] = case_loads
+                    for j, scope in enumerate(result.scopes):
+                        scoped[i, scope_index[_scope_key(scope)]] = (
+                            result.outputs.scope_loads[local, j]
+                        )
+                for j, (pos, masked) in enumerate(zip(positions, excused, strict=True)):
+                    assert caps is not None
+                    reference = int(result.reference[j])
+                    if masked:
+                        values = 0, 0, 0, 0, reference
+                    else:
+                        routed = result.outputs.drops_by_edge[local, j]
+                        path = int(result.source_drops[local, j])
+                        if result.termination[local, j] == Termination.NO_ROUTE:
+                            path += reference - int(result.admitted[local, j])
+                        path += sum(
+                            item.units
+                            for item in routed
+                            if isinstance(item.edge, SyntheticIngress)
+                            or not caps[
+                                item.edge.link, bound._topology._link_side(item.edge)
+                            ]
+                        )
+                        arrived = int(result.delivered[local, j])
+                        values = reference, arrived, reference - arrived - path, path, 0
+                    leaf_values[:, i, leaf_positions[pos]] = values
+                    totals[:, i, pos[0]] += values
+            if result is not None:
+                for name, cells in _reading_values(
+                    bound, request, result, end - start, positions, start
+                ):
+                    if name != "drops_by_edge" or outputs.drops_by_edge:
+                        readings[name].update(cells)
+        declared, resolved, discarded, discard_reasons = _accounting(
+            request, first.accounting
+        )
+        readings = _case_outputs(
+            tuple(map(int, request.network.link_rows)),
+            len(cases),
+            positions,
+            readings,
+            failures,
+        )
+        studies.append(
+            ResultStudy(
+                study.name,
+                tuple("failed" if i in failures else "ok" for i in range(len(cases))),
+                _read_only(totals[0]),
+                _read_only(totals[1]),
+                _read_only(totals[2]),
+                _read_only(totals[3]),
+                _read_only(totals[4]),
+                None if loads is None else _read_only(loads[..., 0]),
+                None if loads is None else _read_only(loads[..., 1]),
+                declared,
+                resolved,
+                discarded,
+                discard_reasons,
+                case_outputs=readings,
+                kind=study.kind,
+                state=study.state,
+                fullest=tuple(fullest) if request.max_utilization is not None else None,
+                delay_within=tuple(delay_within) if request.delay_bounds else None,
+                scope_from_a=None if scoped is None else _read_only(scoped[..., 0]),
+                scope_from_b=None if scoped is None else _read_only(scoped[..., 1]),
+                load_scopes=scope_keys if public else (),
+                leaves=request.leaves,
+                leaf_amounts=dict(zip(_NAMES, leaf_values, strict=True)),
+                evidence=None if case_evidence is None else tuple(case_evidence),
+            )
+        )
+    if healthy is None:
+        healthy = query.run(
+            bound,
+            outputs=replace(
+                _placement_options(request, outputs), delay_distribution=False
+            ),
+            workers=workers,
+        )
+    if outputs.reference_cost:
+        healthy = replace(
+            healthy, reference_cost=_reference_costs(bound.rosters[query.demands])
+        )
+    return Result(request.token, bound.q, tuple(studies), native=healthy)
+
+
+def _unsupported_delay(
+    request: Request, reason: str
+) -> tuple[int | DelayRefusal, ...] | None:
+    if not request.delay_bounds:
+        return None
+    positions = {leaf.demand for leaf in request.leaves}
+    out = []
+    for bound in request.delay_bounds:
+        demand = next((i for i in bound.positions if i in positions), None)
+        out.append(0 if demand is None else DelayRefusal("not-covered", demand, reason))
+    return tuple(out)

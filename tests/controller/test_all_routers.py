@@ -6,9 +6,18 @@ import netgraph_core as ngc
 import pytest
 
 import ngraph.analysis.controller as controller
-from ngraph import MSDQuery, maximum_supported_demand
+from ngraph.analysis.max_scale import MaxScaleQuery
 from ngraph.results import WeightApproximation
-from tests.controller.helpers import delivered, demand, prepared, row, table
+from tests.controller.helpers import (
+    delivered,
+    demand,
+    labels,
+    physical_case,
+    prepared,
+    row,
+    table,
+)
+from tests.prepared import direction_name, run_scale
 
 # A and B share M; every path costs 3; the cut into t is 2.
 MERGE_AT_M = [
@@ -39,7 +48,7 @@ def weights(prep, router, set_name="d"):
 
 
 def source_weights(prep, set_name="d"):
-    (report,) = prep.demand_sets[set_name].controller
+    (report,) = prep.rosters[set_name].controller_tables
     return {s.source: (s.nominal_physical, s.weight) for s in report.source_weights}
 
 
@@ -80,6 +89,20 @@ def test_the_vector_is_aggregated_before_rounding():
     assert source_weights(prep) == {"A": (Fraction(1, 4), 1), "B": (Fraction(1, 2), 2)}
 
 
+@pytest.mark.parametrize(
+    ("a", "b", "a_weight"),
+    [(1000, Fraction(1, 10), 10000), (2**53 + 1, 1, 2**53 + 1)],
+)
+def test_source_weights_keep_exact_physical_amounts(a, b, a_weight):
+    prep = merge_at_m(
+        demand("^A$", "^t$", a, id="a"), demand("^B$", "^t$", b, id="b"), q=1
+    )
+    assert source_weights(prep) == {"A": (a, a_weight), "B": (b, 1)}
+    assert prep.units_report.weight_approximations == ()
+    _, analysis = delivered(prep)
+    assert analysis._prepared.units_report.weight_approximations == ()
+
+
 def test_a_multi_source_leaf_divides_over_its_sources_that_reach_t():
     links = [*MERGE_AT_M, ("Bp", "M", 1)]
     prep = merge_at_m(
@@ -103,16 +126,16 @@ def test_self_pairs_take_no_nominal_source_share():
     prep = merge_at_m(demand("^(A|t)$", "^t$", 4, id="at", mode="pairwise"), B1)
     # A->t receives the whole 4; t->t takes no share.
     assert source_weights(prep) == {"A": (4, 4), "B": (1, 1)}
-    accounting = prep.demand_sets["d"].accounting[0]
+    accounting = prep.rosters["d"].accounting[0]
     assert accounting.discards == ()
     assert weights(prep, "M") == {"M|X|0": 5, "M|Y|0": 8}
     assert weights(prep, "A") == {"A|M|0": 13}
     assert weights(prep, "B") == {"B|M|0": 0, "B|X|0": 3}
     assert delivered(prep)[0] == {"at|0": 13, "b|0": 3}
     assert (
-        accounting.declared_units,
-        accounting.resolved_units,
-        accounting.discarded_units,
+        accounting.declared,
+        accounting.resolved,
+        accounting.discarded,
     ) == (32, 32, 0)
 
 
@@ -147,15 +170,15 @@ def test_a_zero_volume_source_keeps_weight_zero_and_changes_nothing():
     assert delivered(zero)[0] == {"a|0": 11, "b|0": 5, "c|0": 0}
 
 
-def test_the_table_is_fixed_for_alpha_and_the_msd_series():
+def test_the_table_is_fixed_when_searching_scales():
     prep = merge_at_m(
         demand("^A$", "^t$", 0.25, id="a"), demand("^B$", "^t$", 0.5, id="b"), q=1
     )
     t = table(prep, "t")
-    _, scaled = delivered(prep, alpha=2.0)
-    assert scaled.query.demands.controller_table("t") is t
-    search = maximum_supported_demand(prep, MSDQuery(prep.demand_sets["d"]))
-    assert search.query.demands.controller_table("t") is t
+    _, scaled = delivered(prep, scale=2.0)
+    assert table(scaled._prepared, "t") is t
+    (search,) = run_scale(MaxScaleQuery("d"), prep, probe_results=True)
+    assert all(table(probe._prepared, "t") is t for probe in search.probes.values())
     # Proportions from rounded probe units would give [0, 1] at alpha 1.
     assert source_weights(prep) == {"A": (Fraction(1, 4), 1), "B": (Fraction(1, 2), 2)}
 
@@ -172,10 +195,10 @@ def test_source_weights_at_the_native_bound_are_apportioned_and_reported():
         "B": (Fraction(0.1), 461122489593779),
     }
     error = Fraction(404628740251494852, 426034614033626905898254159925269)
-    entry = WeightApproximation("controller.d.t.source.B", error)
+    entry = WeightApproximation(("controller", "d", "t", "source", "B"), error)
     assert prep.units_report.weight_approximations == (entry,)
     _, analysis = delivered(prep)
-    assert analysis.units_report.weight_approximations == (entry,)
+    assert analysis._prepared.units_report.weight_approximations == (entry,)
     exact = merge_at_m(
         demand("^A$", "^t$", 1e6, id="a"), demand("^B$", "^t$", 1.0, id="b")
     )
@@ -199,25 +222,21 @@ def test_the_source_entry_names_the_earlier_source_on_equal_errors():
     }
     error = Fraction((1 << 70) - L + 3, L - 1)
     assert prep.units_report.weight_approximations == (
-        WeightApproximation("controller.d.t.source.B", error),
+        WeightApproximation(("controller", "d", "t", "source", "B"), error),
     )
 
 
 def test_an_all_zero_matrix_and_an_empty_support_are_distinct_outcomes():
     zero = merge_at_m(demand("^A$", "^t$", 0, id="a"), demand("^B$", "^t$", 0, id="b"))
     assert set(weights(zero, "M").values()) == {0}
-    assert search_status(zero) == "trivial"
+    (unbounded,) = run_scale(MaxScaleQuery("d"), zero)
+    assert unbounded.stop_reason == "unbounded" and unbounded.failure is None
     links = [("A", "M", 2), ("M", "C", 2), ("C", "t", 2)]
     empty = prepared(links, "^M$", EDGE, [A2], scope="all_routers")
-    assert empty.demand_sets["d"].controller[0].programmed == ()
+    assert empty.rosters["d"].controller_tables[0].programmed == ()
     rows, analysis = delivered(empty)
-    result = analysis.cases[0].states["converged"].rows[0].result
     assert rows == {"a|0": 0}
-    assert result.termination == ngc.Termination.NO_ROUTE
-
-
-def search_status(prep):
-    return maximum_supported_demand(prep, MSDQuery(prep.demand_sets["d"])).search_status
+    assert analysis.termination.tolist() == [[int(ngc.Termination.NO_ROUTE)]]
 
 
 def test_a_coarse_quantum_is_a_different_answer():
@@ -230,18 +249,21 @@ def test_a_coarse_quantum_is_a_different_answer():
 def test_only_routers_on_the_sources_walks_are_listed():
     links = [*MERGE_AT_M, ("C", "M", 1)]
     prep = merge_at_m(A2, B1, links=links)
-    listed = [r.router for r in prep.demand_sets["d"].controller[0].programmed]
+    listed = [r.router for r in prep.rosters["d"].controller_tables[0].programmed]
     # C is a BGP-edge router with an uplink but no demand.
     assert listed == ["A", "B", "M", "X", "Y"]
 
 
-def test_a_native_refusal_of_the_weighted_solve_names_the_destination(monkeypatch):
+def test_a_programming_error_in_the_weighted_solve_propagates(monkeypatch):
+    planted = ValueError("planted")
+
     def refuse(*args, **kwargs):
-        raise ValueError("planted")
+        raise planted
 
     monkeypatch.setattr(controller.ngc, "evaluate_demand", refuse)
-    with pytest.raises(ValueError, match=r"^controller\.t: planted$"):
+    with pytest.raises(ValueError) as error:
         merge_at_m(A2, B1)
+    assert error.value is planted
 
 
 def test_the_weighted_solve_has_complete_flows_and_stale_replays_it_unchanged():
@@ -249,45 +271,43 @@ def test_the_weighted_solve_has_complete_flows_and_stale_replays_it_unchanged():
     # M, 3 to X and 8 to Y; X->t carries 5 + 3 = 8 and Y->t 8. Stale with M-Y failed
     # replays that program unchanged: M still sends 3 of A's 11 to X and drops 8 at the
     # failed link; B's 5 are unaffected.
-    import netgraph_core as ngc
+    from ngraph import Forwarding, Outputs
+    from ngraph.analysis.placement import PlacementQuery
+    from tests.placement_fixture import placement_readings
 
-    from ngraph import (
-        FailureMode,
-        FailurePolicy,
-        FailureRequest,
-        FailureRule,
-        PlacementQuery,
-        place,
+    original = merge_at_m(A2, B1)
+    net = original.network
+    from ngraph.model._typed_network import Network
+
+    network = Network(
+        net.node_names,
+        net.link_source,
+        net.link_target,
+        net.link_capacity,
+        net.link_metric,
+        node_local_repair=(False,) * len(net.node_names),
+        routing_domains=net.routing_domains,
     )
-
     prep = merge_at_m(A2, B1)
-    refs = prep.topology.edge_refs
+    # This fixture keeps the same prepared roster and controller graph; the
+    # installed program differs only in the explicit local reaction facts.
+    from dataclasses import replace
+
+    prep = replace(prep, network=network)
+    refs = prep._topology.edge_refs
+    wire_names = labels(prep.network)
 
     def flows(result):
         return {
-            refs[e].link: int(v)
+            wire_names[refs[e].link]: int(v)
             for e, v in enumerate(result.edge_flows)
-            if v and refs[e].direction == "forward"
+            if v and direction_name(prep.network, refs[e]) == "forward"
         }
 
-    failure = FailureRequest(
-        FailurePolicy(
-            modes=[FailureMode(1, [FailureRule("link", mode="all", path="^M\\|Y$")])]
-        ),
-        1,
-        1,
-    )
-    analysis = place(
-        prep,
-        PlacementQuery(
-            prep.demand_sets["d"],
-            failures=failure,
-            states=("converged", "stale"),
-            workers=1,
-            outputs=ngc.OutputOptions(edge_flows=True),
-        ),
-    )
-    baseline = analysis.cases[0].states["converged"].rows
+    failure = physical_case(prep, links=("M|Y|0",))
+    options = Outputs(edge_flows=True, forwarding=True, drops_by_edge=True)
+    fitted = PlacementQuery("d").run(prep, workers=1, outputs=options)
+    baseline = placement_readings(prep, "d", fitted).rows
     assert {r.id: r.result.delivered for r in baseline} == {"a|0": 11, "b|0": 5}
     total = {}
     for r in baseline:
@@ -301,11 +321,16 @@ def test_the_weighted_solve_has_complete_flows_and_stale_replays_it_unchanged():
         "X|t|0": 8,
         "Y|t|0": 8,
     }
-    stale = analysis.cases[1].states["stale"].rows
+    (installed,) = fitted.outputs.forwarding
+    assert isinstance(installed, Forwarding)
+    delivery = installed._run(
+        cases=(failure,), workers=1, outputs=replace(options, forwarding=False)
+    )
+    stale = placement_readings(prep, "d", delivery).rows
     assert {r.id: r.result.delivered for r in stale} == {"a|0": 3, "b|0": 5}
     a_stale = next(r for r in stale if r.id == "a|0").result
     assert flows(a_stale) == {"A|M|0": 11, "M|X|0": 3, "X|t|0": 3}
-    assert sum(units for _, units in a_stale.edge_drops) == 8
+    assert int(delivery.edge_drops[0, 0]) == 8
 
 
 @pytest.mark.parametrize(
@@ -324,9 +349,9 @@ def test_multi_leaf_declaration_source_weights_use_each_continuous_share(
         q=q,
     )
     assert source_weights(prep) == expected
-    ds = prep.demand_sets["d"]
+    ds = prep.rosters["d"]
     assert [
-        (d.id, d.endpoints.sources, d.endpoints.destinations) for d in ds.demands
+        (d.id, d.endpoints.sources, d.endpoints.destinations) for d in ds._demands
     ] == [
         ("matrix|0", ("A",), ("t",)),
         ("matrix|1", ("B",), ("t",)),
@@ -334,7 +359,7 @@ def test_multi_leaf_declaration_source_weights_use_each_continuous_share(
     ]
     assert ds.accounting[0].discards == ()
     assert (
-        ds.accounting[0].declared_units
-        == ds.accounting[0].resolved_units
-        == (32 if q == 1 / 8 else 0)
+        ds.accounting[0].declared
+        == ds.accounting[0].resolved
+        == (32 if q == 1 / 8 else 1)
     )

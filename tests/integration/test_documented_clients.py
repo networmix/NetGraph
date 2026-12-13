@@ -2,52 +2,116 @@
 
 import contextlib
 import io
-import re
+import json
+import shlex
+import subprocess
+import sysconfig
 from pathlib import Path
 
 import pytest
 import yaml
+from netlab_model import build_answers, build_model, read_answers
 
-from tests.docs.pages import GENERATED, fences, pages, workspace
-
-PYTHON_PAGES = tuple(
-    page
-    for page in pages()
-    if page not in GENERATED and any(f.lang == "python" for f in fences(page))
-)
+from tests.docs.pages import Fence, example_pages, fences, workspace
 
 
-assert PYTHON_PAGES
+def _commands(block: Fence) -> list[str]:
+    console = Path(sysconfig.get_path("scripts")) / "ngraph"
+    outputs = []
+    for line, text in enumerate(block.text.splitlines(), block.line + 1):
+        where = f"{block.page}:{line}"
+        try:
+            args = shlex.split(text, comments=True)
+        except ValueError as error:
+            raise AssertionError(f"{where}: invalid command") from error
+        if not args:
+            continue
+        assert args[0] == "ngraph", f"{where}: expected an ngraph command"
+        try:
+            result = subprocess.run(
+                [console, *args[1:]], capture_output=True, text=True, timeout=10
+            )
+        except subprocess.TimeoutExpired as error:
+            raise AssertionError(f"{where}: {text} timed out") from error
+        assert result.returncode == 0, (
+            f"{where}: {text} exited {result.returncode}\n{result.stderr}"
+        )
+        outputs.append(result.stdout)
+    assert outputs, f"{block.page}:{block.line}: no commands"
+    return outputs
 
 
-@pytest.mark.parametrize("page", PYTHON_PAGES)
-def test_documented_python_client(page, tmp_path, monkeypatch):
-    """Each Python example runs in order, in a reader's working directory, and prints
-    exactly the output the page shows after it (nothing, if the page shows none)."""
+def _check_cli_reference(outputs: list[str], directory: Path) -> None:
+    assert any("\nLinks\n  a-small " in output for output in outputs)
+    assert any(
+        "--loads" in output and "--cost-distribution" in output for output in outputs
+    )
+    (stdout,) = (output for output in outputs if output.startswith("{"))
+    document = read_answers(directory / "analysis.json")
+    assert build_answers(json.loads(stdout)) == document
+    (answer,) = document["answers"]
+    assert answer["question"] == "unrestricted" and answer["q"] == 1
+    (pair,) = answer["result"]["studies"][0]["cases"][0]["pairs"]
+    assert pair["result"]["delivered_units"] == 12
+    assert {path.name for path in directory.iterdir() if path.suffix == ".json"} == {
+        "analysis.json"
+    }
+    assert not (directory / "-").exists()
+
+
+@pytest.mark.parametrize("page", example_pages())
+def test_documented_examples(page, tmp_path, monkeypatch):
+    """Run each page's examples in order, from the text the reader sees."""
     monkeypatch.chdir(workspace(tmp_path))
     namespace = {"__name__": "__documented_client__"}
+    shell_outputs = []
     found = fences(page)
     for index, block in enumerate(found):
-        if block.lang != "python":
+        where = f"{page}:{block.line}"
+        if block.lang == "text" and block.marker == "output":
+            assert index > 0 and found[index - 1].lang in ("python", "bash", "sh"), (
+                where
+            )
             continue
-        printed = io.StringIO()
-        with contextlib.redirect_stdout(printed):
-            exec(compile(block.text, f"{page}:{block.line}", "exec"), namespace)
+        if block.lang == "text" and block.marker == "synopsis":
+            continue
+        assert block.marker is None, f"{where}: unexpected marker {block.marker!r}"
+        if block.lang == "yaml":
+            try:
+                build_model(load_example(block.text))
+            except (ValueError, yaml.YAMLError) as error:
+                raise AssertionError(f"{where}: invalid model example") from error
+            continue
+        if block.lang == "python":
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                exec(compile(block.text, where, "exec"), namespace)
+            stdout = printed.getvalue()
+        elif block.lang in ("bash", "sh"):
+            commands = _commands(block)
+            shell_outputs.extend(commands)
+            stdout = commands[-1]
+        else:
+            pytest.fail(f"{where}: unclassified fence {block.lang!r}")
         shown = found[index + 1] if index + 1 < len(found) else None
-        expected = shown.text if shown is not None and shown.marker == "output" else ""
-        assert printed.getvalue() == expected, f"{page}:{block.line}"
+        if shown is not None and shown.marker == "output":
+            assert stdout == shown.text, where
+        elif block.lang == "python":
+            assert stdout == "", where
 
-
-def test_every_shown_output_follows_a_python_or_shell_example():
-    """A Python example's output is checked above; a shell example's in the CLI tests."""
-    for page in pages():
-        found = fences(page)
-        for index, block in enumerate(found):
-            if block.marker == "output":
-                assert block.lang == "text" and index > 0, f"{page}:{block.line}"
-                assert found[index - 1].lang in ("python", "bash"), (
-                    f"{page}:{block.line}"
-                )
+    if page == "docs/reference/cli.md":
+        _check_cli_reference(shell_outputs, tmp_path)
+    elif page == "README.md":
+        (answer,) = read_answers(tmp_path / "quickstart.answers.json")["answers"]
+        assert answer["question"] == "flow"
+        (pair,) = answer["result"]["studies"][0]["cases"][0]["pairs"]
+        assert pair["result"]["delivered_units"] == 12
+        assert any(
+            output.startswith("Model quickstart.yaml\n") for output in shell_outputs
+        )
+    elif page == "docs/getting-started/tutorial.md":
+        answers = read_answers(tmp_path / "model.answers.json")["answers"]
+        assert [answer["question"] for answer in answers] == ["ecmp", "unrestricted"]
 
 
 class UniqueKeyLoader(yaml.SafeLoader):
@@ -71,143 +135,7 @@ def load_example(block):
     return yaml.load(block, Loader=UniqueKeyLoader)
 
 
-def _escape(token):
-    return token.replace("~", "~0").replace("/", "~1")
-
-
-def _resolve(schema, pointer):
-    """The node a JSON pointer names, following a node that is only a ``$ref``."""
-    node = schema
-    for token in pointer.removeprefix("#").split("/")[1:]:
-        node = node[token.replace("~1", "/").replace("~0", "~")]
-    while set(node) <= {"$ref", "description"} and "$ref" in node:
-        pointer = node["$ref"]
-        node = _resolve(schema, pointer)[0]
-    return node, pointer
-
-
-def fragment_contexts(schema, pointer, data):
-    """(key, pointer to its schema) for each key of the block, in the object ``pointer`` names.
-
-    A block is one mapping, or a list of mappings (one example per item); every key must
-    be a property of that object, match one of its patterns or fall under its additional
-    properties schema.
-    """
-    container, at = _resolve(schema, pointer)
-    items = data if isinstance(data, list) else [data]
-    assert items, "empty fragment"
-    out = []
-    for item in items:
-        assert isinstance(item, dict) and item, (
-            f"fragment item is not a mapping: {item!r}"
-        )
-        for key in item:
-            if key in container.get("properties", {}):
-                out.append((key, f"{at}/properties/{_escape(key)}"))
-                continue
-            pattern = next(
-                (
-                    p
-                    for p in container.get("patternProperties", {})
-                    if re.search(p, key)
-                ),
-                None,
-            )
-            if pattern is not None:
-                out.append((key, f"{at}/patternProperties/{_escape(pattern)}"))
-            elif isinstance(container.get("additionalProperties"), dict):
-                out.append((key, f"{at}/additionalProperties"))
-            else:
-                raise AssertionError(f"{key!r} is not a key of {pointer}")
-    return out
-
-
-def check_example(kind, argument, block):
-    """Check one marked (or unmarked) YAML example; shared with the skill's examples."""
-    import json
-    from importlib import resources
-
-    import jsonschema
-
-    from ngraph.scenario import Scenario, prepare
-
-    schema = json.loads(
-        resources.files("ngraph.schemas").joinpath("scenario.json").read_text()
-    )
-    validator = jsonschema.validators.validator_for(schema)(schema)
-    data = load_example(block)
-    if kind == "fragment":
-        items = data if isinstance(data, list) else [data]
-        contexts = iter(fragment_contexts(schema, argument, data))
-        for item in items:
-            for value in item.values():
-                _, at = next(contexts)
-                validator.evolve(schema={"$ref": at}).validate(value)
-    elif kind == "unprepared":
-        validator.validate(data)
-    elif kind == "refusal":
-        with pytest.raises(ValueError, match=re.escape(argument)):
-            prepare(Scenario.from_yaml(block))
-    else:
-        prepare(Scenario.from_yaml(block))
-
-
-MARKER = re.compile(r"<!-- example: (fragment|unprepared|refusal)(?: (.*?))? -->\n\n$")
-
-
-def _yaml_examples():
-    root = Path(__file__).resolve().parents[2]
-    for path in [root / "README.md", *sorted((root / "docs").rglob("*.md"))]:
-        text = path.read_text()
-        for index, match in enumerate(
-            re.finditer(r"```yaml\n(.*?)```", text, re.DOTALL)
-        ):
-            found = MARKER.search(text[: match.start()][-200:])
-            kind, argument = (found[1], found[2]) if found else ("scenario", None)
-            yield pytest.param(
-                kind, argument, match[1], id=f"{path.relative_to(root)}#{index}"
-            )
-
-
-EXAMPLES = tuple(_yaml_examples())
-assert EXAMPLES
-
-
-@pytest.mark.parametrize(("kind", "argument", "block"), EXAMPLES)
-def test_documented_yaml_examples(kind, argument, block):
-    """Every YAML example is a scenario that prepares, or is marked before its fence.
-
-    `fragment <JSON pointer>`: the pointer names the schema object that holds the block's
-    keys; each key (the wrapper included) must belong to that object and its value be
-    valid there. A list block holds one such mapping per item. `unprepared`: a whole
-    scenario valid against the schema whose references the page does not declare;
-    `refusal <text>`: preparation refuses with that text. No block repeats a key.
-    """
-    check_example(kind, argument, block)
-
-
-DEMAND = "#/properties/demands/additionalProperties/items"
-
-
-@pytest.mark.parametrize(
-    ("argument", "block", "message"),
-    [
-        # A misspelt wrapper key is not a key of the demand.
-        (DEMAND, "modle:\n  admission: lossless\n", "'modle' is not a key"),
-        # A repeated key: YAML would keep only the last example.
-        (DEMAND, "source: {path: 7}\nsource: a\n", "repeated key 'source'"),
-        # The value is checked in its context, not only for the key.
-        (DEMAND, "- source: a\n- source: {path: 7}\n", "is not valid"),
-        # A key under a closed object.
-        (
-            "#/$defs/matchSpec",
-            "conditions: []\nflow_policy: x\n",
-            "'flow_policy' is not a key",
-        ),
-    ],
-)
-def test_a_fragment_is_checked_in_its_schema_context(argument, block, message):
-    with pytest.raises(
-        (AssertionError, yaml.YAMLError, ValueError, Exception), match=message
-    ):
-        check_example("fragment", argument, block)
+def test_duplicate_keys_are_refused_in_documented_yaml():
+    with pytest.raises(yaml.YAMLError, match="repeated key 'source'"):
+        load_example("source: {path: 7}\nsource: a\n")
+    assert load_example("source: a\ntarget: b\n") == {"source": "a", "target": "b"}

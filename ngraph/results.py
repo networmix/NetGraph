@@ -6,12 +6,11 @@ are retained only when requested by the corresponding output option.
 
 from __future__ import annotations
 
-import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import MISSING, FrozenInstanceError, dataclass, field, fields, replace
+from enum import IntEnum
 from fractions import Fraction
-from functools import cache
-from types import MappingProxyType
+from functools import cache, cached_property
 from typing import (
     TYPE_CHECKING,
     ClassVar,
@@ -23,30 +22,43 @@ from typing import (
 )
 
 import netgraph_core as ngc
+from netlab_model import (
+    DeliveredByPathCost,
+    ForwardingFailure,
+    MarginalCurve,
+    PlacementTotals,
+)
 
-from ngraph.model.network import DirectedLink
-from ngraph.utils.values import JSONValue, frozen_attrs, physical
+from ngraph._errors import InputPath
+from ngraph.model._typed_network import DirectedLink
+from ngraph.utils.values import Number
 
 if TYPE_CHECKING:
+    import numpy as np
+    from numpy.typing import NDArray
+
     from ngraph.analysis.capacity import CapacityQuery
-    from ngraph.analysis.controller import DestinationTable
-    from ngraph.analysis.counts import TunnelCountQuery
-    from ngraph.analysis.msd import MSDQuery
-    from ngraph.analysis.paths import PathQuery
-    from ngraph.analysis.placement import PlacementQuery
-    from ngraph.analysis.preparation import PreparedScenario
-    from ngraph.analysis.sensitivity import SensitivityQuery
-    from ngraph.analysis.topology import PreparedTopology
-    from ngraph.model.demand import DemandPolicy
-    from ngraph.model.selectors import Selector
-    from ngraph.workflow.build_graph import BuildGraph
-    from ngraph.workflow.cost_power import CostPower
-    from ngraph.workflow.network_stats import NetworkStats
+    from ngraph.analysis.cases import Case
+    from ngraph.analysis.controller import ControllerSetup, DestinationTable
+    from ngraph.analysis.demands import _Expansion
+    from ngraph.analysis.first_hops import FirstHops
+    from ngraph.analysis.flow_results import (
+        PlacementAnalysis,
+        TunnelPlan,
+    )
+    from ngraph.analysis.meshes import MeshInstall
+    from ngraph.analysis.preparation import Prepared
+    from ngraph.analysis.topology import _Topology
+    from ngraph.model.demand import DemandPolicy, Flow, ForwardingModel, Mesh
 
 
 @cache
-def _record_fields(kind: type) -> tuple[str, ...]:
-    return tuple(item.name for item in fields(kind))
+def _record_fields(
+    kind: type, flag: Literal["compare", "repr"] | None = None
+) -> tuple[str, ...]:
+    return tuple(
+        item.name for item in fields(kind) if flag is None or getattr(item, flag)
+    )
 
 
 def _compile_init(kind: type):
@@ -104,15 +116,18 @@ class _ResultRecord:
             return NotImplemented
         return all(
             getattr(self, name) == getattr(other, name)
-            for name in _record_fields(type(self))
+            for name in _record_fields(type(self), "compare")
         )
 
     def __hash__(self):
-        return hash(tuple(getattr(self, name) for name in _record_fields(type(self))))
+        return hash(
+            tuple(getattr(self, name) for name in _record_fields(type(self), "compare"))
+        )
 
     def __repr__(self):
         members = ", ".join(
-            f"{name}={getattr(self, name)!r}" for name in _record_fields(type(self))
+            f"{name}={getattr(self, name)!r}"
+            for name in _record_fields(type(self), "repr")
         )
         return f"{type(self).__qualname__}({members})"
 
@@ -132,7 +147,7 @@ def _record(cls: type[_RecordT]) -> type[_RecordT]:
     params = vars(result)["__dataclass_params__"]
     params.init = True
     params.frozen = True
-    params.eq = cls.__name__ == "FailurePattern"
+    params.eq = False
     return result
 
 
@@ -142,95 +157,60 @@ def _record(cls: type[_RecordT]) -> type[_RecordT]:
 
 
 @_record
-class ExactAlpha(_ResultRecord):
-    """An alpha (the demand multiplier) as a binary64 value and its exact fraction."""
-
-    value: float = field(metadata={"exclusiveMinimum": 0})
-    """Alpha as a binary64 value."""
-    numerator: int
-    """Alpha's exact numerator."""
-    denominator: int = field(metadata={"minimum": 1})
-    """Alpha's exact denominator."""
-
-
-@_record
 class Endpoints(_ResultRecord):
-    """The source and destination node names of a row, each sorted."""
+    """The source and destination node names of a row.
 
-    sources: tuple[str, ...]
-    """Source node names, sorted."""
-    destinations: tuple[str, ...]
-    """Destination node names, sorted."""
-
-
-@_record
-class SyntheticIngress(_ResultRecord):
-    """One attachment of a TE ingress pool: the private link from the pool head to one
-    physical source.
+    Pairs and flows retain the given order.
     """
 
-    pool_id: str
-    """The pool's identifier."""
-    source: str
-    """The physical source this attachment feeds."""
+    sources: tuple[str, ...]
+    """Source node labels in the given order."""
+    destinations: tuple[str, ...]
+    """Destination node labels in the given order."""
 
 
 @_record
 class PoolHead(_ResultRecord):
-    """The private head of a TE ingress pool and the physical sources it feeds."""
+    """The head of a pool, shared by claims on the same placement mesh pair."""
 
-    pool_id: str
-    """The pool's identifier."""
-    physical_sources: tuple[str, ...]
-    """The physical sources behind the pool head."""
+    owner: int
+    """First row using the placement pool, or position of an independent capacity pair."""
 
 
 @_record
 class PoolMetadata(_ResultRecord):
-    """A TE ingress pool; ``offer_limit_units`` is its prepared lossy offer budget."""
+    """A row's pool head and the physical sources attached to it."""
 
     head: PoolHead
-    """The pool head and its physical sources."""
-    offer_limit_units: int = 0
-    """The prepared lossy offer budget of the pool (integer units of q)."""
+    physical_sources: tuple[str, ...]
+    _tail: int | None = field(default=None, repr=False)
     synthetic_ingress_cost: ClassVar[Literal[1]] = 1
-    """The cost of each pool attachment (1)."""
 
 
 @_record
 class DiscardedShare(_ResultRecord):
-    """One expansion leaf whose units were discarded, and why."""
+    """A branch that received units but did not resolve to a flow."""
 
-    label: str
-    """The discarded expansion leaf."""
+    branch: tuple[int, ...]
     units: int
-    """Its discarded units."""
-    reason: Literal["self_pair", "filtered", "empty_selection"]
-    """Why it was discarded: an empty selection, or an entirely excluded declaration (a self pair or identical group labels). If a declaration is excluded for both reasons, the first exclusion in canonical group and node order supplies its reason."""
+    reason: str
 
 
 @_record
 class ExpansionAccounting(_ResultRecord):
-    """How a declared demand's units were divided: declared, resolved and discarded
-    units, with each discarded share.
-    """
+    """Whole units declared, resolved and discarded for one demand."""
 
-    base_id: str
-    """The declared demand's identifier, before expansion."""
-    declared_units: int
-    """The declared demand's units: its scaled total, converted to units once."""
-    resolved_units: int
-    """Units split among eligible leaves, after excluding self and same-label group pairs."""
-    discarded_units: int
-    """Units of its discarded leaves."""
+    demand: str
+    declared: int
+    resolved: int
+    discarded: int
     discards: tuple[DiscardedShare, ...]
-    """Empty-selection shares, or the whole declaration when all pairs are excluded, with their reasons."""
 
 
 @_record
 class ResolvedDemand(_ResultRecord):
     """One demand bound to the prepared graph: its identity, endpoints, priority, units
-    at alpha 1 and native configuration.
+    at scale 1 and native configuration.
     """
 
     id: str
@@ -241,8 +221,16 @@ class ResolvedDemand(_ResultRecord):
     nominal_units: int
     config: ngc.FlowPolicyConfig
     pool: PoolMetadata | None
+    _native_endpoints: tuple[tuple[int, ...], tuple[int, ...]]
     # The YAML declaration that labels this demand's refusals, if any.
     yaml_label: str | None = None
+    _barred_nodes: tuple[int, ...] = ()
+    _excluded: tuple[tuple[int, ...], tuple[int, ...]] = ((), ())
+
+    @property
+    def _restrictions(self) -> tuple[tuple[int, ...], tuple[int, ...]]:
+        nodes, edges = self._excluded
+        return (*self._barred_nodes, *nodes), edges
 
 
 @_record
@@ -257,6 +245,8 @@ class MemberWeight(_ResultRecord):
 
 @_record
 class ProgrammedRouter(_ResultRecord):
+    """A programmed router and the weights for its outgoing directions."""
+
     router: str
     """The programmed router."""
     members: tuple[MemberWeight, ...]
@@ -270,7 +260,7 @@ class SourceWeight(_ResultRecord):
     source: str
     """The source node."""
     nominal_physical: Fraction
-    """Its share of declared physical volumes toward the destination (a fraction, before alpha)."""
+    """Its share of declared physical volumes toward the destination (a fraction, before scale)."""
     weight: int
     """Its integer source weight."""
 
@@ -293,134 +283,87 @@ class TableReport(_ResultRecord):
     """all_routers: each source's share of declared physical volumes and its weight."""
 
 
-def approximations(demands: ResolvedDemandSet) -> tuple[WeightApproximation, ...]:
+def approximations(demands: Roster) -> tuple[WeightApproximation, ...]:
     """The weight approximations of a demand set's controller tables."""
     return tuple(
         entry
-        for _, table in demands.controller_tables
+        for _, table in demands._destination_tables
         for entry in table.approximations
     )
 
 
 @_record
-class ResolvedDemandSet(_ResultRecord):
+class Leaf(_ResultRecord):
+    """One resolved flow, with its exact share and the whole units at scale one."""
+
+    demand: str
+    branch: tuple[int, ...]
+    flow: Flow
+    priority: int
+    rate: Fraction
+    units: int
+    forwarding: ForwardingModel | Mesh
+
+
+@_record
+class Roster(_ResultRecord):
     """Resolved demands; a set the WCMP controller programs also holds its tables.
 
-    ``controller_tables`` are the internal tables with their destination
-    names; ``controller`` is their report (None when the controller programs
-    nothing).
+    ``controller_tables`` reports the controller's programmed weights, or
+    is None when no controller programs the roster.
     """
 
     name: str
-    demands: tuple[ResolvedDemand, ...]
+    _demands: tuple[ResolvedDemand, ...]
     accounting: tuple[ExpansionAccounting, ...]
-    expansion_template: tuple[ExpansionParent, ...]
-    controller_tables: tuple[tuple[str, DestinationTable], ...] = ()
-    controller: tuple[TableReport, ...] | None = None
+    _expansion_template: tuple[ExpansionParent, ...]
+    _destination_tables: tuple[tuple[str, DestinationTable], ...] = ()
+    controller_tables: tuple[TableReport, ...] | None = None
+    _graph_uid: int | None = None
+    _plans: tuple[_Expansion, ...] = field(default=(), compare=False, repr=False)
 
-    def controller_table(self, destination: str) -> DestinationTable:
-        """The internal table toward one destination router."""
-        for name, table in self.controller_tables:
-            if name == destination:
-                return table
-        raise KeyError(
-            f"demand set {self.name}: the WCMP controller has no table toward "
-            f"{destination}"
-        )
+    _setup: ControllerSetup | None = field(default=None, compare=False, repr=False)
+    _topology: _Topology | None = field(default=None, compare=False, repr=False)
 
+    _leaf_reader: Callable[[Roster], tuple[Leaf, ...]] | None = field(
+        default=None, compare=False, repr=False
+    )
 
-@_record
-class FailurePattern(_ResultRecord):
-    """The nodes and links one draw fails, each sorted; equal patterns are one case."""
-
-    excluded_nodes: tuple[str, ...]
-    """Failed nodes, sorted."""
-    excluded_links: tuple[str, ...]
-    """Failed links (both directions), sorted."""
-
-    def __eq__(self, other):
-        if self is other:
-            return True
-        if type(self) is type(other):
-            return (
-                self.excluded_nodes == other.excluded_nodes
-                and self.excluded_links == other.excluded_links
-            )
-        return NotImplemented
-
-    def __hash__(self):
-        return hash((self.excluded_nodes, self.excluded_links))
-
-
-@_record
-class FailureSelection(_ResultRecord):
-    """What one failure rule selected in a draw."""
-
-    rule_index: int
-    """The rule's index in its mode."""
-    scope: Literal["node", "link", "risk_group"]
-    """What the rule selects: node, link or risk_group."""
-    selected: tuple[str, ...]
-    """The selected entities."""
-
-
-@_record
-class FailureTrace(_ResultRecord):
-    """The first draw that produced a failure pattern: its mode and what each rule
-    selected.
-    """
-
-    draw_index: int
-    """The draw that first produced the pattern."""
-    mode_index: int | None = field(metadata={"null_when": "the policy has no modes"})
-    """The mode drawn."""
-    mode_attrs: Mapping[str, JSONValue]
-    """The drawn mode's attributes."""
-    selections: tuple[FailureSelection, ...]
-    """What each rule selected."""
-    expanded_nodes: tuple[str, ...]
-    """Nodes the selections expand to."""
-    expanded_links: tuple[str, ...]
-    """Links the selections expand to."""
+    @cached_property
+    def leaves(self) -> tuple[Leaf, ...]:
+        """The roster's flows, with exact rates and whole units at scale one."""
+        return () if self._leaf_reader is None else self._leaf_reader(self)
 
 
 @_record
 class FailureCase(_ResultRecord):
-    """The baseline or one distinct failure pattern and how many draws produced it."""
+    """The input and identity of one explicit case."""
 
     id: str
     kind: Literal["baseline", "failure"]
-    pattern: FailurePattern
-    occurrences: int
-    trace: FailureTrace | None
+    pattern: Case
 
 
 @_record
 class PreparationScope(_ResultRecord):
-    """What a preparation covered: its workflow steps, and the demand sets bound for the
-    workflow and for library callers.
-    """
+    """The planned queries and bound rosters included in the unit report."""
 
-    workflow_steps: tuple[str, ...]
-    """The workflow steps prepared."""
-    workflow_demand_sets: tuple[str, ...]
-    """The demand sets the workflow names."""
-    library_demand_sets: tuple[str, ...]
-    """The demand sets the library caller named."""
+    queries: tuple[int, ...]
+    rosters: tuple[str, ...]
 
 
 @_record
 class InputConstraint(_ResultRecord):
-    """The input bound of one positive input v at precision p (q at most 2pv), and
-    whether q meets it.
-    """
+    """The rounding bound for a positive input at the requested precision."""
 
     kind: ClassVar[Literal["input"]] = "input"
     """The record kind, a fixed tag."""
-    label: str
-    """The input or constraint label: where the value is declared."""
+    path: InputPath
+    """Where the input value is declared."""
+    amount: Fraction
+    """The exact positive physical amount of the input."""
     q_upper_bound: Fraction
-    """The largest q at which rounding this input is guaranteed within the precision: 2 times the precision times the input (rounding moves it half a unit at most)."""
+    """The largest q at which rounding this input is guaranteed within the precision: precision times the input."""
     met: bool
     """Whether the chosen q meets it."""
 
@@ -431,9 +374,9 @@ class RangeConstraint(_ResultRecord):
 
     kind: Literal["capacity_sum", "cost_sum", "amount"]
     """What is bounded: a capacity sum, a cost sum, or one amount."""
-    label: str
-    """The input or constraint label: where the value is declared."""
-    tested_q: float
+    path: InputPath | None
+    """Where the limiting value is declared, if one input fixes it."""
+    tested_q: Fraction
     """The q tested."""
     units_value: int
     """The value at that q (integer units of q)."""
@@ -445,21 +388,13 @@ class RangeConstraint(_ResultRecord):
 
 @_record
 class WeightApproximation(_ResultRecord):
-    """Controller weights whose exact values reached 2^62 and were apportioned.
-
-    The label names a router (``controller.<set>.<t>.router.<r>``) or, for an
-    ``all_routers`` source vector, its source with the largest error
-    (``controller.<set>.<t>.source.<s>``). ``max_relative_error`` is the
-    largest relative error of the normalized shares over the positive members
-    or sources.
-    """
+    """Controller weights apportioned because their exact values reached 2^62."""
 
     kind: ClassVar[Literal["weight_approximation"]] = "weight_approximation"
-    """The record kind, a fixed tag."""
-    label: str
-    """The router (controller.<set>.<t>.router.<r>) or all_routers source (controller.<set>.<t>.source.<s>) whose weights were apportioned."""
+    path: InputPath
+    """The controller roster, destination and router or source with the largest error."""
     max_relative_error: Fraction
-    """The largest relative error of the apportioned weights (a fraction)."""
+    """Largest relative error of the normalized positive shares."""
 
 
 @_record
@@ -468,16 +403,16 @@ class SplitCountConstraint(_ResultRecord):
 
     kind: ClassVar[Literal["split_count"]] = "split_count"
     """The record kind, a fixed tag."""
-    capacity_label: str
+    path: InputPath
     """The first smallest positive link capacity in link insertion order."""
-    capacity: float
-    """The smallest positive physical link capacity, including disabled links."""
+    capacity: Fraction
+    """The exact smallest positive physical link capacity, including excluded links."""
     nodes: int
-    """The physical network's node count, including disabled nodes."""
+    """The physical network's node count, including excluded nodes."""
     directed_links: int
-    """Twice the physical link count, including disabled links and excluding pool attachments."""
-    group: str | None = field(metadata={"null_when": "the floor sets the count"})
-    """The demand set or workflow.<step> that sets the count; the floor wins ties."""
+    """Twice the physical link count, including excluded links and excluding pool attachments."""
+    group: InputPath | None = field(metadata={"null_when": "the floor sets the count"})
+    """The roster or query that sets the count. The floor wins ties."""
     demands: int
     """Lossless shared equal-split leaves in the winning group, or zero for the floor."""
     tunnels: int
@@ -494,24 +429,22 @@ class SplitCountConstraint(_ResultRecord):
 class UnitsReport(_ResultRecord):
     """The prepared unit, its input/count bounds and augmented graph range sums."""
 
-    q: float
+    q: Fraction
     """The bandwidth unit: one unit is q in physical terms."""
-    exponent: int
-    """q as a power of two: q = 2^exponent."""
     mode: Literal["auto", "manual"]
     """auto (chosen from static bounds) or manual (declared)."""
-    precision: float
+    precision: Fraction
     """The target input/count budget, greater than zero and at most 0.5."""
     target_met: bool
     """Whether both present input/count bounds hold at q; this does not certify arbitrary analysis answers."""
-    input_convention: ClassVar[Literal["promoted_binary64_half_up"]] = (
-        "promoted_binary64_half_up"
+    input_convention: ClassVar[Literal["offer_up_capacity_down"]] = (
+        "offer_up_capacity_down"
     )
-    """Physical inputs round half-up from their binary64 value."""
+    """Available capacity rounds down. Offers, design amounts, and minimum unreserved bandwidth round up."""
     display_convention: ClassVar[Literal["units_authoritative_binary64_display"]] = (
         "units_authoritative_binary64_display"
     )
-    """Units are authoritative; physical values are binary64 displays."""
+    """Whole-unit bandwidth results are authoritative. Physical displays derived from these units use binary64."""
     scope: PreparationScope
     """What the preparation covered."""
     limited_by: Literal[
@@ -521,11 +454,11 @@ class UnitsReport(_ResultRecord):
     achieved_precision: Fraction | None = field(
         metadata={"null_when": "there is no positive input or capacity"}
     )
-    """The maximum of q/(2*v_min) and q*count/c_min over present denominators; an input/count budget, not a general answer guarantee."""
+    """The maximum of q/v for offers, q/(2*v) for other inputs, and q*count/c_min over present denominators; an input/count budget, not a general answer guarantee."""
     input_bound: InputConstraint | None = field(
         metadata={"null_when": "there is no positive prepared bandwidth input"}
     )
-    """The smallest positive input's bound, with ties in preparation insertion order."""
+    """The tightest positive input bound, with ties in preparation insertion order."""
     split_bound: SplitCountConstraint | None = field(
         metadata={"null_when": "there is no positive link capacity"}
     )
@@ -548,8 +481,8 @@ class UnitsReport(_ResultRecord):
 
         They change neither ``target_met`` nor the input/count bounds.
         """
-        known = {entry.label for entry in self.weight_approximations}
-        new = tuple(entry for entry in entries if entry.label not in known)
+        known = {entry.path for entry in self.weight_approximations}
+        new = tuple(entry for entry in entries if entry.path not in known)
         if not new:
             return self
         return replace(self, weight_approximations=(*self.weight_approximations, *new))
@@ -570,122 +503,24 @@ class OutputSelection(_ResultRecord):
 
 
 @_record
-class SamplingMetadata(_ResultRecord):
-    """How failures were drawn: the seed and its source, the number of draws and the
-    fixed drawing rules.
-    """
-
-    random_rule_algorithm: ClassVar[Literal["per_entity_bernoulli"]] = (
-        "per_entity_bernoulli"
-    )
-    """The random-rule algorithm: one Bernoulli trial per entity."""
-    rng: ClassVar[Literal["random.Random"]] = "random.Random"
-    """The random number generator."""
-    python_version: ClassVar[str] = sys.version.split()[0]
-    """The Python version that drew."""
-    seed: int | None = field(metadata={"null_when": "the draws are unseeded"})
-    """The base seed."""
-    seed_source: Literal["query", "step", "scenario", "policy", "unseeded"]
-    """Where the base seed comes from."""
-    draw_seed_rule: ClassVar[Literal["base_plus_draw_index"]] = "base_plus_draw_index"
-    """Draw i uses the base seed plus i."""
-    entity_order: ClassVar[Literal["sorted_identifier"]] = "sorted_identifier"
-    """Entities are drawn in sorted identifier order."""
-    rule_order: ClassVar[Literal["declaration"]] = "declaration"
-    """Rules are applied in declaration order."""
-    iterations: int
-    """The number of draws."""
-
-
-@_record
 class AnalysisMetadata(_ResultRecord):
-    """How an analysis ran: its effective number of workers and its failure sampling."""
+    """How many workers an analysis used."""
 
     workers: int
-    """The effective number of workers."""
-    sampling: SamplingMetadata | None = field(
-        metadata={"null_when": "the analysis draws no failures"}
-    )
-    """The failure sampling metadata."""
-
-
-@_record
-class PathCostBin(_ResultRecord):
-    """Delivered units at one path cost, in a cost report."""
-
-    cost: int
-    """The path cost (analysis graph for a pool)."""
-    physical_path_cost: int
-    """The path cost without the pool attachment."""
-    delivered_units: int
-    """The units delivered over paths of this cost."""
-
-
-@_record
-class MarginalCostBin(_ResultRecord):
-    """One piece of a marginal cost curve: its marginal cost and its units."""
-
-    marginal_cost: int
-    """The increase of the minimum total cost per additional unit."""
-    units: int
-    """The units delivered at that marginal cost."""
-
-
-@_record
-class DeliveredByPathCost(_ResultRecord):
-    """A cost report: delivered units per path cost, cheapest first."""
-
-    kind: ClassVar[Literal["delivered_by_path_cost"]] = "delivered_by_path_cost"
-    """The record kind, a fixed tag."""
-    cost_domain: Literal["physical_network", "analysis_graph"]
-    """physical_network, or analysis_graph when costs include the pool attachment's 1."""
-    bins: tuple[PathCostBin, ...]
-    """Delivered units per path cost, in ascending cost."""
-
-
-@_record
-class MarginalCurve(_ResultRecord):
-    """A cost report: the native marginal cost curve of an optimized flow."""
-
-    kind: ClassVar[Literal["marginal_curve"]] = "marginal_curve"
-    """The record kind, a fixed tag."""
-    cost_domain: Literal["physical_network", "analysis_graph"]
-    """physical_network, or analysis_graph when costs include the pool attachment's 1."""
-    bins: tuple[MarginalCostBin, ...]
-    """The native marginal cost curve: each piece's marginal cost and units, in ascending cost."""
 
 
 CostReport: TypeAlias = DeliveredByPathCost | MarginalCurve
 """A cost report: delivered units per path cost, or a marginal cost curve."""
 
-CostUnavailableReason: TypeAlias = Literal[
-    "mixed_cost_dag", "unsupported_model", "controller_table"
-]
-"""Why a requested cost report is unavailable: ``controller_table`` (the demand forwards
-on a WCMP controller table, which does not attribute delivery to path costs),
+CostUnavailableReason: TypeAlias = Literal["mixed_cost_dag", "unsupported_model"]
+"""Why a requested capacity cost report is unavailable:
 ``mixed_cost_dag`` (a pinned DAG whose routes differ in cost) or
 ``unsupported_model`` (the model's delivery cannot be attributed to path costs).
 """
 
 
 @_record
-class PlacementRow(_ResultRecord):
-    """One placed demand: its identity, endpoints, reference request, native result and
-    optional reports.
-    """
-
-    id: str
-    base_id: str
-    endpoints: Endpoints
-    reference_request_units: int
-    result: ngc.PlacementResult
-    pool: PoolMetadata | None
-    cost_distribution: CostReport | None
-    unavailable_outputs: Mapping[Literal["cost_distribution"], CostUnavailableReason]
-
-
-@_record
-class CapacityRow(_ResultRecord):
+class _CapacityRow(_ResultRecord):
     """One capacity answer between a source and a destination group: its native result
     and optional reports.
     """
@@ -696,10 +531,15 @@ class CapacityRow(_ResultRecord):
     pool: PoolMetadata | None
     cost_distribution: CostReport | None
     unavailable_outputs: Mapping[Literal["cost_distribution"], CostUnavailableReason]
+    _topology: _Topology | None = field(default=None, compare=False, repr=False)
+    _first_hops: FirstHops | None = field(default=None, compare=False, repr=False)
+    _mesh_install: MeshInstall | None = field(default=None, compare=False, repr=False)
+    _mesh_plan: TunnelPlan | None = field(default=None, compare=False, repr=False)
+    _allowed: NDArray[np.bool_] | None = field(default=None, compare=False, repr=False)
 
 
 @_record
-class SelfPair(_ResultRecord):
+class _SelfPair(_ResultRecord):
     """A node paired with itself in a capacity question; its capacity is 0."""
 
     kind: ClassVar[Literal["self"]] = "self"
@@ -712,31 +552,22 @@ class SelfPair(_ResultRecord):
     """Always 0: a node's capacity to itself is not a question."""
 
 
-@_record
-class PlacementTotals(_ResultRecord):
-    """A state's totals in units: the reference request, the delivery, the losses by
-    kind, the shortfall, the delivery ratio and whether every row was placed in full.
+RowT = TypeVar("RowT")
+
+
+class Termination(IntEnum):
+    """Outcome of one row in a flow analysis.
+
+    Read the code as `Termination(int(analysis.termination[case, row]))`.
+    `NOT_RUN` marks a row that was never evaluated.
     """
 
-    reference_request_units: int
-    """The scaled declared requests over the rows (integer units of q)."""
-    delivered_units: int
-    """Units delivered over the rows."""
-    unadmitted_units: int
-    """Lossless units not admitted over the rows."""
-    source_drop_units: int
-    """Lossy units lost at sources over the rows."""
-    edge_drop_units: int
-    """Lossy units dropped on physical links and TE ingress pool attachments over the rows."""
-    reference_shortfall_units: int
-    """The reference request minus the delivery (integer units of q)."""
-    delivery_ratio: Fraction
-    """Delivered over the reference request (a fraction; 1 for no request)."""
-    feasible: bool
-    """Whether every row delivered its whole reference request, without loss."""
+    NOT_RUN = -1
+    COMPLETE = 0
+    NO_ROUTE = 1
+    EXHAUSTED = 2
+    NO_ACTIVE_WEIGHT = 3
 
-
-RowT = TypeVar("RowT")
 
 StateName: TypeAlias = Literal["converged", "stale", "repair"]
 # The order in which a case computes and reports its states.
@@ -760,19 +591,6 @@ class DeadCap(_ResultRecord):
     """The root group's index in the tree."""
     cap: Fraction
     """The group's fixed cap: its share of the router's traffic (a fraction)."""
-
-
-@_record
-class ForwardingFailure(_ResultRecord):
-    """The case and state's bounded lossy forwarding cycled or reached its round limit.
-
-    This does not prove that no stable answer exists.
-    """
-
-    kind: ClassVar[Literal["loss_iteration"]] = "loss_iteration"
-    """The record kind, a fixed tag."""
-    message: str
-    """The native error text."""
 
 
 @_record
@@ -804,11 +622,11 @@ class _PreparedResult(_ResultRecord):
     """
 
     __slots__ = ()
-    prepared: PreparedScenario
+    prepared: Prepared
 
     @property
-    def topology(self) -> PreparedTopology:
-        return self.prepared.topology
+    def _topology(self) -> _Topology:
+        return self.prepared._topology
 
     @property
     def units_report(self) -> UnitsReport:
@@ -817,439 +635,69 @@ class _PreparedResult(_ResultRecord):
         demands = getattr(getattr(self, "query", None), "demands", None)
         if demands is None:
             return report
-        return report.with_approximations(approximations(demands))
+        return report.with_approximations(
+            approximations(self.prepared.rosters[demands])
+        )
 
 
 @_record
-class CapacityAnalysis(_PreparedResult):
+class _CapacityCapture(_PreparedResult):
     """The answer of ``capacity``: the question asked and one result per failure case."""
 
     kind: ClassVar[Literal["capacity"]] = "capacity"
-    prepared: PreparedScenario
+    prepared: Prepared
     metadata: AnalysisMetadata
     outputs: OutputSelection
-    question: Literal["lossless_bound", "fixed_offer_delivery", "first_hop_experiment"]
-    offer_source: Literal["unlimited", "explicit", "design", "first_hop"]
-    cases: tuple[CaseResult[CapacityRow | SelfPair], ...]
+    cases: tuple[CaseResult[_CapacityRow | _SelfPair], ...]
     query: CapacityQuery
 
 
-@_record
-class PlacementAnalysis(_PreparedResult):
-    """The answer of ``place``: alpha, one result per failure case and the expansion
-    accounting.
-    """
-
-    kind: ClassVar[Literal["placement"]] = "placement"
-    prepared: PreparedScenario
-    metadata: AnalysisMetadata
-    outputs: OutputSelection
-    alpha: ExactAlpha
-    cases: tuple[CaseResult[PlacementRow], ...]
-    accounting: tuple[ExpansionAccounting, ...]
-    query: PlacementQuery
-
-
-@_record
-class SensitivityAnalysis(_PreparedResult):
-    """The answer of ``edge_sensitivity``: the native baseline and the reduction each
-    directed edge's removal causes.
-    """
-
-    kind: ClassVar[Literal["sensitivity"]] = "sensitivity"
-    prepared: PreparedScenario
-    metadata: AnalysisMetadata
-    outputs: OutputSelection
-    endpoints: Endpoints
-    question: Literal["lossless_bound", "fixed_offer_delivery"]
-    offer_source: Literal["unlimited", "explicit", "design"]
-    result: ngc.SensitivityResult
-    query: SensitivityQuery
-
-
-@_record
-class PathRow(_ResultRecord):
-    """The paths between one source and destination group: their cost and native paths."""
-
-    id: str
-    endpoints: Endpoints
-    kind: Literal["paths", "self"]
-    cost: int | None
-    paths: tuple[ngc.Path, ...] | None
-
-
-@_record
-class PathAnalysis(_PreparedResult):
-    """The answer of ``paths``: one row per endpoint pair."""
-
-    kind: ClassVar[Literal["paths"]] = "paths"
-    prepared: PreparedScenario
-    metadata: AnalysisMetadata
-    algorithm: Literal["spf", "ksp"]
-    mode: Literal["combine", "pairwise"]
-    costs_only: bool
-    rows: tuple[PathRow, ...]
-    query: PathQuery
-
-
-MSDStatus: TypeAlias = Literal[
-    "feasible", "none_feasible", "range", "stagnation", "limit", "trivial"
-]
-"""How an MSD search ended; each value is explained under ``MSDAnalysisJSON`` in the
-results reference.
-"""
-MSDStopReason: TypeAlias = Literal[
-    "tolerance",
-    "alpha_bound",
-    "bracket_limit",
-    "bisect_limit",
-    "offer_range",
-    "representable_limit",
-    "nothing_offered",
-    "unit_resolution",
-]
-"""Why an MSD search stopped; each value is explained under ``MSDAnalysisJSON`` in the
-results reference.
-"""
-MSDProof: TypeAlias = Literal[
-    "fixed_program", "single_controller", "nothing_offered", "unproved"
-]
-"""What makes feasibility downward closed in alpha for an MSD question; each value is
-explained under ``MSDAnalysisJSON`` in the results reference.
-"""
+_ScaleStop = Literal["resolution", "up_to", "offer_range", "unbounded"]
+_ScaleOutcome = Literal["feasible", "infeasible", "range", "failed"]
 
 
 @_record
 class RangeRefusal(_ResultRecord):
-    """Why an MSD probe was out of range."""
+    """The amount or graph capacity sum that exceeded the units domain."""
 
-    label: str
-    """The input or constraint label: where the value is declared."""
-    reason: Literal["scaled_nonfinite", "native_units_range"]
-    """scaled_nonfinite or native_units_range."""
+    path: InputPath
+    reason: Literal["amount", "capacity_sum"]
     message: str
-    """The refusal text."""
-    binary64_hex: str | None = field(
-        metadata={"null_when": "the refused amount is not a binary64 value"}
-    )
-    """The refused binary64 value in hexadecimal."""
+    value: Fraction
+    q: Fraction
+    units: int
 
 
 @_record
-class MSDProbe(_ResultRecord):
-    """One MSD probe: its alpha, outcome and totals."""
+class MaxScaleProbe(_ResultRecord):
+    """One exact trial scale and its totals, range refusal or placement failure."""
 
     index: int
-    """The probe's position in the search history (0 first)."""
-    alpha: ExactAlpha
-    """The probe's exact alpha."""
-    outcome: Literal["feasible", "infeasible", "below_resolution", "range"]
-    """feasible, infeasible, below_resolution (rounds to zero) or range (out of native range)."""
-    totals: PlacementTotals | None = field(
-        metadata={"null_when": "the probe was out of range"}
-    )
-    """The probe's totals."""
-    range_refusal: RangeRefusal | None = field(
-        metadata={"null_when": "the probe was in range"}
-    )
-    """Why the probe was out of range."""
+    scale: Fraction
+    outcome: _ScaleOutcome
+    totals: PlacementTotals | None
+    range_refusal: RangeRefusal | None
+    failure: ForwardingFailure | None
 
 
 @_record
-class UpperCertificate(_ResultRecord):
-    """A proved bracket around the largest feasible alpha: a feasible probe and the
-    smallest infeasible probe above it.
-    """
+class MaxScaleAnalysis(_ResultRecord):
+    """A search on one case, reporting the greatest fitting factor on the declared grid."""
 
-    proof: Literal["fixed_program", "single_controller"]
-    """What proves the bracket."""
-    lower: ExactAlpha
-    """The feasible lower alpha."""
-    upper: ExactAlpha
-    """The infeasible upper alpha."""
-    lower_probe_index: int
-    """The history index of the lower probe."""
-    upper_probe_index: int
-    """The history index of the upper probe."""
-
-
-@_record
-class MSDAnalysis(_PreparedResult):
-    """The answer of ``maximum_supported_demand``: the largest tested feasible alpha,
-    how the search ended, its proof and every probe.
-
-    The values of ``search_status``, ``stop_reason`` and ``proof`` are explained
-    under ``MSDAnalysisJSON`` in the results reference.
-    """
-
-    kind: ClassVar[Literal["msd"]] = "msd"
-    prepared: PreparedScenario
-    metadata: AnalysisMetadata
-    outputs: OutputSelection
-    alpha_feasible: ExactAlpha | None
-    best_probe_index: int | None
-    monotone_proven: bool
-    proof: MSDProof
-    upper_certificate: UpperCertificate | None
-    search_status: MSDStatus
-    stop_reason: MSDStopReason
-    history: tuple[MSDProbe, ...]
-    query: MSDQuery
-    best_rows: tuple[PlacementRow, ...] | None
-    best_accounting: tuple[ExpansionAccounting, ...] | None
-    probe_rows: Mapping[int, tuple[PlacementRow, ...]] | None
-
-
-@_record
-class TunnelCountRow(_ResultRecord):
-    """One demand's evaluation at one tunnel count.
-
-    ``count`` is the requested count per head, or the limit of an ``up_to``
-    row; the chosen count is ``result.plan.tunnels_per_head``. The plan's
-    tunnel cost is on the analysis graph: a pool row adds one cost-1 ingress
-    hop per tunnel, which ``physical_tunnel_cost`` leaves out.
-    ``lossless_at_design_units`` is min(design, the plan's largest lossless
-    offer).
-    """
-
-    id: str
-    base_id: str
-    endpoints: Endpoints
-    count: int
-    up_to: bool
-    result: ngc.PlacementResult
-    pool: PoolMetadata | None
-    lossless_at_design_units: int
-    physical_tunnel_cost: int
-
-
-@_record
-class TunnelCountAnalysis(_PreparedResult):
-    """The answer of ``tunnel_counts``: one row per demand and count."""
-
-    kind: ClassVar[Literal["tunnel_counts"]] = "tunnel_counts"
-    prepared: PreparedScenario
-    metadata: AnalysisMetadata
-    outputs: OutputSelection
-    rows: tuple[TunnelCountRow, ...]
-    query: TunnelCountQuery
-
-
-AnalysisResult: TypeAlias = (
-    CapacityAnalysis
-    | PlacementAnalysis
-    | SensitivityAnalysis
-    | PathAnalysis
-    | MSDAnalysis
-    | TunnelCountAnalysis
-)
-"""The result of any analysis: capacity, placement, sensitivity, paths, MSD or tunnel
-counts.
-"""
-
-
-@_record
-class BuildGraphResult(_ResultRecord):
-    """The BuildGraph step's result: the network in NetworkX node-link form."""
-
-    kind: ClassVar[Literal["build_graph"]] = "build_graph"
-    """The record kind, a fixed tag."""
-    add_reverse: bool
-    """Whether the exported graph has a reverse edge per link."""
-    node_count: int
-    """Nodes in the exported graph."""
-    edge_count: int
-    """Edges in the exported graph (two per link with add_reverse)."""
-    graph: Mapping[str, JSONValue]
-    """The node-link JSON of the network."""
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "graph", frozen_attrs(self.graph, "BuildGraph.graph"))
-
-
-@_record
-class NetworkStatsResult(_ResultRecord):
-    """The NetworkStats step's result: counts, and capacity, cost and degree statistics;
-    capacities are physical amounts.
-    """
-
-    kind: ClassVar[Literal["network_stats"]] = "network_stats"
-    """The record kind, a fixed tag."""
-    node_count: int
-    """Nodes counted."""
-    link_count: int
-    """Links counted."""
-    total_capacity: float
-    """The sum of link capacities."""
-    mean_capacity: float
-    """The mean link capacity."""
-    median_capacity: float
-    """The median link capacity."""
-    min_capacity: float
-    """The smallest link capacity."""
-    max_capacity: float
-    """The largest link capacity."""
-    mean_cost: float
-    """The mean link cost."""
-    median_cost: float
-    """The median link cost."""
-    min_cost: int
-    """The smallest link cost."""
-    max_cost: int
-    """The largest link cost."""
-    mean_degree: float
-    """The mean node degree."""
-    median_degree: float
-    """The median node degree."""
-    min_degree: float
-    """The smallest node degree."""
-    max_degree: float
-    """The largest node degree."""
-
-
-@_record
-class HardwareRow(_ResultRecord):
-    """Hardware cost and power of one hierarchy path."""
-
-    path: str
-    """The hierarchy path of the row (empty for the root level)."""
-    platform_capex: float
-    """Platform cost of the path's nodes."""
-    platform_power_watts: float
-    """Platform power of the path's nodes, in watts."""
-    optics_capex: float
-    """Optic cost of the path's link ends."""
-    optics_power_watts: float
-    """Optic power of the path's link ends, in watts."""
-    capex_total: float
-    """Platform and optic cost."""
-    power_total_watts: float
-    """Platform and optic power, in watts."""
-
-
-@_record
-class _CostPowerLevels(_ResultRecord, Mapping[int, tuple[HardwareRow, ...]]):
-    """Requested levels sharing the final aggregate beyond the deepest name."""
-
-    rows: tuple[tuple[HardwareRow, ...], ...]
-    requested: int
-
-    def __eq__(self, other):
-        if self is other:
-            return True
-        if not isinstance(other, Mapping):
-            return NotImplemented
-        if len(self) != len(other):
-            return False
-        return all(key in other and rows == other[key] for key, rows in self.items())
-
-    __hash__ = None  # type: ignore[assignment]
-
-    def __getitem__(self, level: int) -> tuple[HardwareRow, ...]:
-        key = level
-        try:
-            hashed = hash(key)
-        except TypeError:
-            # Let dict produce its interpreter-specific unhashable-key refusal.
-            return {}[key]
-        candidate = int(key) if type(key) in (int, bool) else None
-        if candidate is not None and candidate == key and hash(candidate) == hashed:
-            if 0 <= candidate <= self.requested:
-                return self.rows[min(candidate, len(self.rows) - 1)]
-            raise KeyError(key)
-        # Nonnegative integer keys hash to their value modulo this modulus.
-        # Inspect exactly that bucket, retaining dict's equality semantics for
-        # float, complex, Fraction and user-defined keys, without materializing it.
-        if hashed >= 0:
-            for candidate in range(hashed, self.requested + 1, sys.hash_info.modulus):
-                if candidate == key:
-                    return self.rows[min(candidate, len(self.rows) - 1)]
-        raise KeyError(key)
-
-    def __iter__(self):
-        return iter(range(self.requested + 1))
-
-    def __len__(self) -> int:
-        return self.requested + 1
-
-
-@_record
-class CostPowerResult(_ResultRecord):
-    """The CostPower step's result: hardware rows per aggregation level."""
-
-    kind: ClassVar[Literal["cost_power"]] = "cost_power"
-    include_disabled: bool
-    aggregation_level: int
-    levels: Mapping[int, tuple[HardwareRow, ...]]
-
-    def __post_init__(self) -> None:
-        if isinstance(self.levels, _CostPowerLevels):
-            return
-
-        object.__setattr__(
-            self,
-            "levels",
-            MappingProxyType(
-                {
-                    level: tuple(sorted(rows, key=lambda row: row.path))
-                    for level, rows in sorted(self.levels.items())
-                }
-            ),
-        )
-
-
-DomainResult: TypeAlias = BuildGraphResult | NetworkStatsResult | CostPowerResult
-"""The result of a built-in domain step: BuildGraph, NetworkStats or CostPower."""
-
-
-@_record
-class StepResult(_ResultRecord):
-    """One workflow step's published result: its name, type, order, seeds, question and
-    result.
-    """
-
-    name: str
-    step_type: str
-    execution_order: int
-    scenario_seed: int | None
-    step_seed: int | None
-    seed_source: Literal["explicit-step", "scenario-derived", "none"]
-    result: object
-    question: StepQuestion
-
-
-@_record
-class RunMetadata(_ResultRecord):
-    """What produced a run: package versions, the native extension's hash, the Python
-    version and the seed.
-    """
-
-    schema_version: ClassVar[Literal["1.0"]] = "1.0"
-    """The results schema version."""
-    netgraph_version: str
-    """The installed ngraph package version."""
-    core_version: str
-    """The netgraph-core version."""
-    core_extension_sha256: str
-    """The SHA-256 of the loaded native extension."""
-    python_version: str
-    """The Python version."""
-    seed: int | None = field(metadata={"null_when": "the scenario sets no seed"})
-    """The scenario seed."""
-
-
-@_record
-class RunResult(_ResultRecord):
-    """One run with the preparation's units report."""
-
-    metadata: RunMetadata
-    units_report: UnitsReport
-    steps: tuple[StepResult, ...]
-    prepared: PreparedScenario
-
-    @property
-    def topology(self) -> PreparedTopology:
-        return self.prepared.topology
+    scale: Fraction | None
+    """The established finite maximum, if any."""
+    best_probe: int | None
+    """The best feasible probe's index in history, if any."""
+    stop_reason: _ScaleStop | None
+    history: tuple[MaxScaleProbe, ...]
+    best: PlacementAnalysis | None
+    """The best probe's placement, if any."""
+    probes: Mapping[int, PlacementAnalysis] | None
+    """In-range, completed placements by history index when requested."""
+    failure: ForwardingFailure | None
+    """The reason the maximum could not be established for this case."""
+    bound: Fraction | None
+    """The solver's capacity bound when the proof uses it."""
 
 
 @_record
@@ -1261,7 +709,13 @@ class ExpansionLeaf(_ResultRecord):
     id: str
     order: int
     endpoints: Endpoints | None
-    discard_reason: Literal["self_pair", "filtered", "empty_selection"] | None
+    discard_reason: str | None
+    """The reason supplied by the demand tree, or None for a resolved leaf.
+    A model's demand expansion uses ``self_pair``, ``filtered`` and ``empty_selection``.
+    If every branch is excluded, the first exclusion in canonical group and node
+    order supplies the reason.
+    """
+    _pooled: bool = field(default=False, repr=False, compare=False)
 
 
 @_record
@@ -1280,81 +734,10 @@ class ExpansionParent(_ResultRecord):
     when every leaf of a named pinned declaration was discarded).
     """
 
-    source: Selector
-    target: Selector
     priority: int
     policy: DemandPolicy
     config: ngc.FlowPolicyConfig | None
     base_id: str
     declaration_ordinal: int
-    expand_leaf_index: int | None
-    physical_volume: float
-    mode: Literal["combine", "pairwise"]
-    group_mode: Literal["flatten", "per_group", "group_pairwise"]
+    physical_volume: Number
     root: ExpansionSplit | ExpansionLeaf
-
-
-if TYPE_CHECKING:
-    StepQuestion: TypeAlias = (
-        CapacityQuery
-        | PlacementQuery
-        | SensitivityQuery
-        | PathQuery
-        | MSDQuery
-        | TunnelCountQuery
-        | BuildGraph
-        | NetworkStats
-        | CostPower
-        | Mapping[str, JSONValue]
-    )
-    """A step's recorded question: an analysis's own query, a built-in domain step's
-    configuration, or a custom step's finite JSON parameters.
-    """
-else:
-    StepQuestion = object
-
-
-@_record
-class StepContext(_ResultRecord):
-    """What a custom step's ``run`` receives: the prepared scenario, earlier steps'
-    results, its name, order and seed.
-    """
-
-    prepared: PreparedScenario
-    prior_results: Mapping[str, StepResult]
-    step_name: str
-    execution_order: int
-    seed: int | None
-    seed_source: Literal["explicit-step", "scenario-derived", "none"]
-
-    def __post_init__(self) -> None:
-        object.__setattr__(
-            self, "prior_results", MappingProxyType(dict(self.prior_results))
-        )
-
-
-@_record
-class StepOutput(_ResultRecord):
-    """What a custom step's ``run`` returns: its question and its result."""
-
-    question: StepQuestion
-    result: object
-
-
-@_record
-class ExportContext(_ResultRecord):
-    """What a result encoder receives: the prepared scenario and the run's units report."""
-
-    prepared: PreparedScenario
-    units_report: UnitsReport
-
-    @property
-    def topology(self) -> PreparedTopology:
-        return self.prepared.topology
-
-
-def exact_alpha(value: float) -> ExactAlpha:
-    """The exact binary64 ratio of a positive physical multiplier."""
-    alpha = physical(value, "alpha", positive=True)
-    numerator, denominator = alpha.as_integer_ratio()
-    return ExactAlpha(alpha, numerator, denominator)

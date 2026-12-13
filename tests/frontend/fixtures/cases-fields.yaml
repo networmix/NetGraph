@@ -1,0 +1,34 @@
+cases:
+- id: C07-a-leaf-named-directly-under-a-scaled-set
+  docs:
+  - |-
+    network: {nodes: {a: {}, b: {}}, links: {l: {ends: [a, b], capacity: 5}}}
+    demands:
+      g:
+        scale: 2
+        demands:
+          d: {source: a, rate: 1, destination: b}
+    questions:
+      fit: {type: placement, demands: g/d}
+    domains:
+      net: {nodes: '**', forwarding: {routing: shortest_paths}}
+  expect:
+  - answer: {question: fit, demands: {g/d: {asked: 2, delivered: 2, lost_capacity: 0, lost_path: 0, excused: 0}}, discards: {g/d: {declared: 2, resolved: 2, discarded: 0}}}
+- id: B07-accepting-a-min-cut-output
+  docs:
+  - |-
+    network: {nodes: {a: {}, b: {}}, links: {l: {ends: [a, b], capacity: 1}}}
+    demands:
+      d: {source: a, rate: 1, destination: b}
+    questions:
+      q: {type: placement, demands: d}
+    domains:
+      net: {nodes: '**', forwarding: {routing: shortest_paths}}
+  expect:
+  - answer: {question: q, outputs: {edge_flows: true, min_cut: true}, demands: {d: {asked: 1, delivered: 1, lost_capacity: 0, lost_path: 0, excused: 0}}}
+- id: B07-asking-for-cost-power
+  docs:
+  - |-
+    network: {}
+  expect:
+  - model_cost: {capex: 0, power: 0, power_max: 0}

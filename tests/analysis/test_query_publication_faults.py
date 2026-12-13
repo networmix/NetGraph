@@ -3,108 +3,59 @@
 import importlib
 from functools import partial
 
-import netgraph_core as ngc
 import pytest
 
-from ngraph import (
-    CapacityQuery,
-    Link,
-    Network,
-    Node,
-    PathQuery,
-    Scenario,
-    Selector,
-    SensitivityQuery,
-    UnitsSettings,
-    capacity,
-    edge_sensitivity,
-    paths,
-    prepare,
-)
-from tests.results.test_analysis_wire import project
-from tests.scenario.test_publication_faults import fail_after
+from ngraph import Flow, Outputs
+from ngraph.analysis.capacity import CapacityQuery
+from ngraph.analysis.units import UnitsSettings
+from ngraph.model._typed_network import Network
+from tests.forwarding_inputs import OPTIMIZED
+from tests.prepared import link_columns, prepare
+from tests.result_values import fail_after, snapshot
 
 CASES = [
-    ("capacity", "ngraph.analysis.capacity", "selected_pairs", 1),
+    ("capacity", "ngraph.analysis.capacity", "pair_endpoints", 1),
     ("capacity", "netgraph_core", "evaluate_pairs", 1),
-    ("capacity", "ngraph.analysis.capacity", "CapacityRow", 5),
+    ("capacity", "ngraph.analysis.capacity", "_CapacityRow", 5),
     ("capacity", "ngraph.analysis.capacity", "CaseState", 1),
     ("capacity", "ngraph.analysis.capacity", "CaseResult", 1),
-    ("capacity", "ngraph.analysis.capacity", "CapacityAnalysis", 1),
-    ("spf", "netgraph_core", "spf", 5),
-    ("spf", "netgraph_core", "resolve_to_paths", 5),
-    ("spf", "ngraph.analysis.paths", "PathRow", 5),
-    ("spf", "ngraph.analysis.paths", "PathAnalysis", 1),
-    ("ksp", "netgraph_core", "ksp", 5),
-    ("ksp", "ngraph.analysis.paths", "PathRow", 5),
-    ("ksp", "ngraph.analysis.paths", "PathAnalysis", 1),
-    ("sensitivity", "netgraph_core", "evaluate_edge_failures", 1),
-    ("sensitivity", "ngraph.analysis.sensitivity", "SensitivityAnalysis", 1),
+    ("capacity", "ngraph.analysis.capacity", "_CapacityCapture", 1),
 ]
 
 
 def fixture(kind, workers):
-    network = Network()
-    for name in ("m", *(f"s{i}" for i in range(8)), *(f"t{i}" for i in range(8))):
-        network.add_node(Node(name))
-    for i in range(8):
-        network.add_link(Link(f"s{i}", "m", 10, 1))
-        network.add_link(Link("m", f"t{i}", 10, 2))
-    prepared = prepare(Scenario(network, units=UnitsSettings(1)))
-    source, target = Selector("^s", group_by="name"), Selector("^t", group_by="name")
-    if kind == "capacity":
-        query = CapacityQuery(
-            source,
-            target,
-            mode="pairwise",
-            workers=workers,
-            outputs=ngc.OutputOptions(edge_flows=True),
-        )
-        call = partial(capacity, prepared, query)
-    elif kind == "sensitivity":
-        query = SensitivityQuery(
-            source,
-            target,
-            ngc.FlowPolicyConfig(
-                routing=ngc.CentralizedTE(
-                    source_allocation=ngc.SourceAllocation.OPTIMIZED
-                )
-            ),
-            workers=workers,
-        )
-        call = partial(edge_sensitivity, prepared, query)
-    else:
-        query = PathQuery(
-            source,
-            target,
-            mode="pairwise",
-            options=ngc.KspOptions(2)
-            if kind == "ksp"
-            else ngc.SpfOptions(ngc.Direction.FORWARD),
-        )
-        call = partial(paths, prepared, query)
-    return prepared, call
+    network = Network(
+        ("m", *(f"s{i}" for i in range(8)), *(f"t{i}" for i in range(8))),
+        *link_columns(
+            tuple((i, 0, 10, 1) for i in range(1, 9))
+            + tuple((0, i, 10, 2) for i in range(9, 17))
+        ),
+    )
+    prepared = prepare(network, units=UnitsSettings(1))
+    pairs = tuple(
+        Flow((source,), (target,)) for source in range(1, 9) for target in range(9, 17)
+    )
+    query = CapacityQuery(pairs, OPTIMIZED)
+    return prepared, partial(
+        query.run, prepared, workers=workers, outputs=Outputs(edge_flows=True)
+    )
 
 
 @pytest.mark.parametrize("grown", [False, True])
 @pytest.mark.parametrize(
     "workers,kind,module,attribute,occurrence",
-    [
-        (workers, *case)
-        for case in CASES
-        for workers in ((1,) if case[0] in ("spf", "ksp") else (1, 2))
-    ],
+    [(workers, *case) for case in CASES for workers in (1, 2)],
 )
 def test_query_publication_failure_keeps_previous_result_and_same_thread_retry(
     monkeypatch, grown, workers, kind, module, attribute, occurrence
 ):
     prepared, call = fixture(kind, workers)
     previous = call()
-    expected = project(previous)
-    capacities = tuple(int(v) for v in prepared.topology.graph.edge_capacity_units())
+    expected = snapshot(previous)
+    capacities = tuple(int(v) for v in prepared._topology.graph.edge_capacity_units())
     report = prepared.units_report
     if grown:
-        assert project(call()) == expected
+        assert snapshot(call()) == expected
     with monkeypatch.context() as patch:
         calls = fail_after(
             patch, importlib.import_module(module), attribute, occurrence
@@ -112,11 +63,73 @@ def test_query_publication_failure_keeps_previous_result_and_same_thread_retry(
         published = []
         with pytest.raises(MemoryError, match="injected"):
             published.append(call())
-        assert not published and len(calls) == occurrence
+        assert not published
+        if attribute == "_collect_capacity" and workers > 1:
+            # Other submitted deletion jobs may finish before the error returns.
+            assert len(calls) >= occurrence
+        else:
+            assert len(calls) == occurrence
     assert (
-        tuple(int(v) for v in prepared.topology.graph.edge_capacity_units())
+        tuple(int(v) for v in prepared._topology.graph.edge_capacity_units())
         == capacities
     )
     assert prepared.units_report is report
-    assert project(previous) == expected
-    assert project(call()) == expected
+    assert snapshot(previous) == expected
+    assert snapshot(call()) == expected
+
+
+@pytest.mark.parametrize("warm", [False, True])
+@pytest.mark.parametrize(
+    "module,attribute",
+    [
+        ("ngraph.analysis.preparation", "_compile_columns"),
+        ("ngraph.analysis.preparation", "Prepared"),
+        ("ngraph.analysis.preparation", "make_report"),
+        ("ngraph.analysis.units", "InputConstraint"),
+    ],
+)
+def test_preparation_publication_failure_and_retry(
+    monkeypatch, warm, module, attribute
+):
+    names = tuple(f"site/{i}" for i in range(48))
+    network = Network(names, *link_columns(tuple((i, i + 1, 10, 2) for i in range(47))))
+    query = CapacityQuery((Flow((0,), (47,)),), OPTIMIZED)
+    control = prepare(network, units=UnitsSettings(1))
+    inputs = tuple(
+        getattr(network, name).tolist()
+        for name in (
+            "node_names",
+            "link_source",
+            "link_target",
+            "link_capacity",
+            "link_metric",
+        )
+    )
+
+    def answer(bound):
+        result = query.run(bound)
+        return snapshot(result), snapshot(bound.units_report)
+
+    expected = answer(control)
+    if warm:
+        assert answer(prepare(network, units=UnitsSettings(1))) == expected
+    with monkeypatch.context() as patch:
+        calls = fail_after(patch, importlib.import_module(module), attribute, 1)
+        with pytest.raises(MemoryError, match="injected"):
+            prepare(network, units=UnitsSettings(1))
+        assert len(calls) == 1
+    assert (
+        tuple(
+            getattr(network, name).tolist()
+            for name in (
+                "node_names",
+                "link_source",
+                "link_target",
+                "link_capacity",
+                "link_metric",
+            )
+        )
+        == inputs
+    )
+    assert answer(control) == expected
+    assert answer(prepare(network, units=UnitsSettings(1))) == expected

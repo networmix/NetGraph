@@ -1,0 +1,19 @@
+# demands.yaml
+network:
+  nodes: {s1: {}, s2: {}, t: {}}
+  links:
+    s1-t: {ends: [s1, t], capacity: 10}
+    s2-t: {ends: [s2, t], capacity: 2}
+domains: {net: {nodes: "**", forwarding: {routing: shortest_paths}}}
+demands:
+  gold:
+    priority: 0
+    demands:
+      pairs: {source: [s1, s2], destination: t, rate: 10, mode: pairwise}
+  bulk:
+    priority: 1
+    scale: 2
+    demands:
+      b: {source: s1, destination: t, rate: 4}
+questions:
+  fit: {type: placement, demands: '**'}

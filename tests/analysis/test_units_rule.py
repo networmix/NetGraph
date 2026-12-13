@@ -1,115 +1,102 @@
 """Static input/count bounds, final validation and fixed prepared reports."""
 
-from dataclasses import dataclass
 from fractions import Fraction as F
-from pathlib import Path
+from itertools import permutations, product
 
 import netgraph_core as core
 import pytest
 
+import ngraph as t3api
 from ngraph import (
-    CapacityQuery,
-    DemandSet,
-    DemandSpec,
-    FlowPolicyPreset,
-    Link,
-    Network,
-    Node,
-    PlacementQuery,
-    Scenario,
-    Selector,
-    UnitsSettings,
-    capacity,
-    place,
-    prepare,
+    Flow,
+    ForwardingModel,
+    InputError,
+    InputTypeError,
+    ShortestPaths,
+    UnitRangeError,
 )
-from ngraph.analysis.preparation import StepNeeds
-from ngraph.export import project
-from ngraph.model.demand import _ParsedModel, _ShortestPathsInput
-from ngraph.workflow import MaxFlow, TrafficMatrixPlacement, TunnelCountAnalysis
+from ngraph.analysis.capacity import CapacityQuery
+from ngraph.analysis.max_scale import MaxScaleQuery
+from ngraph.analysis.placement import PlacementQuery
+from ngraph.analysis.preparation import _prepare_columns
+from ngraph.analysis.topology import _ColumnInput
+from ngraph.analysis.units import UnitsSettings
+from ngraph.model._typed_network import Network
+from ngraph.model.demand import Demand, Split, Unplaced
+from tests.controller.helpers import controller_inputs
+from tests.controller.helpers import demand as controller_demand
+from tests.forwarding_inputs import OPTIMIZED, declared
+from tests.placement_fixture import network_of, placement_readings
+from tests.prepared import prepare, prepare_network, run_scale
+
+PAIR = (Flow((0,), (1,)),)
+TE16 = t3api.Mesh("te-16", 16, t3api.CentralizedTE("optimized", prefer_headroom=True))
+ECMP = t3api.ForwardingModel(t3api.ShortestPaths())
 
 
 def line(capacity=1):
-    net = Network(nodes={n: Node(n) for n in ("s", "t")})
-    net.add_link(Link("s", "t", capacity, 1))
-    return net
+    return Network(("s", "t"), (0,), (1,), (capacity,), (1,))
 
 
 def load(*policies, volume=1, name="d"):
-    return DemandSet(
-        name,
-        tuple(
-            DemandSpec(Selector("^s$"), Selector("^t$"), volume, policy)
-            for policy in policies
-        ),
+    return tuple(
+        Demand(f"{name}|{i}", volume, Flow((0,), (1,)), forwarding=declared(policy))
+        for i, policy in enumerate(policies)
     )
 
 
 def bound(*policies, capacity=1, volume=1, precision=0.25, resolution="auto"):
-    ds = load(*policies, volume=volume)
     return prepare(
-        Scenario(
-            line(capacity),
-            demand_sets={"d": ds},
-            units=UnitsSettings(resolution, precision),
-        ),
-        demand_sets=("d",),
+        line(capacity),
+        demands={"d": load(*policies, volume=volume)},
+        units=UnitsSettings(resolution, precision),
     )
 
 
-@pytest.mark.parametrize("requested,q,count", [((), 1 / 16, 3), (("d",), 1 / 32, 6)])
-def test_simultaneous_only_and_explicit_library_use(requested, q, count):
-    ds = load(
-        FlowPolicyPreset.SHORTEST_PATHS_ECMP, FlowPolicyPreset.SHORTEST_PATHS_ECMP
-    )
-    step = TrafficMatrixPlacement(demand_set="d", interaction="simultaneous", workers=1)
+@pytest.mark.parametrize("library", [False, True])
+def test_controlled_placement_includes_roster_in_its_unit_bound(library):
+    demands = {"d": load(ECMP, ECMP)}
+    query = PlacementQuery("d")
+    net = line()
+    settings = UnitsSettings(precision=0.25)
+    if library:
+        p = prepare(net, demands=demands, queries=(query,), units=settings)
+    else:
+        columns = _ColumnInput(net)
+        p = _prepare_columns(columns, settings, demands, (query,), question="place")
+    assert p._topology.q == 1 / 32
+    assert p.units_report.split_bound.count == F(6)
+    assert p.units_report.split_bound.group == ("demands", "d")
+    assert p.units_report.split_bound.demands == 2
+
+
+def test_two_planned_scales_count_the_roster_once():
+    queries = tuple(PlacementQuery("d", scale=scale) for scale in (1, 2))
     p = prepare(
-        Scenario(
-            line(), [step], demand_sets={"d": ds}, units=UnitsSettings(precision=0.25)
-        ),
-        demand_sets=requested,
+        line(),
+        queries=queries,
+        demands={"d": load(ECMP, ECMP)},
+        units=UnitsSettings(precision=0.25),
     )
-    assert p.topology.q == q
-    assert p.units_report.split_bound.count == F(count)
-    assert p.units_report.split_bound.group == ("d" if requested else None)
-    assert p.units_report.split_bound.demands == (2 if requested else 0)
-
-
-def test_ordered_and_simultaneous_uses_count_the_set_once():
-    ds = load(
-        FlowPolicyPreset.SHORTEST_PATHS_ECMP, FlowPolicyPreset.SHORTEST_PATHS_ECMP
-    )
-    steps = [
-        TrafficMatrixPlacement(
-            name=n, demand_set="d", interaction=interaction, workers=1
-        )
-        for n, interaction in [("lossy", "simultaneous"), ("ordered", "ordered")]
-    ]
-    p = prepare(
-        Scenario(
-            line(), steps, demand_sets={"d": ds}, units=UnitsSettings(precision=0.25)
-        ),
-        demand_sets=("d",),
-    )
-    assert p.topology.q == 1 / 32
+    assert p._topology.q == 1 / 32
     assert (
         p.units_report.split_bound.group,
         p.units_report.split_bound.demands,
         p.units_report.split_bound.count,
-    ) == ("d", 2, F(6))
+    ) == (("demands", "d"), 2, F(6))
 
 
 @pytest.mark.parametrize(
     "policy",
     [
-        FlowPolicyPreset.SHORTEST_PATHS_ECMP,
-        _ParsedModel(_ShortestPathsInput()),
+        t3api.ForwardingModel(t3api.ShortestPaths()),
+        ForwardingModel(ShortestPaths()),
         core.FlowPolicyConfig(routing=core.ShortestPaths()),
     ],
 )
 def test_equal_lossless_declarations_count_expanded_leaves(policy):
     p = bound(policy, policy)
-    assert p.topology.q == 1 / 32
+    assert p._topology.q == 1 / 32
     assert p.units_report.split_bound.demands == 2
     assert p.units_report.split_bound.count == F(6)
 
@@ -117,10 +104,10 @@ def test_equal_lossless_declarations_count_expanded_leaves(policy):
 @pytest.mark.parametrize(
     "policy",
     [
-        FlowPolicyPreset.SHORTEST_PATHS_ECMP_LOSSY,
-        FlowPolicyPreset.SHORTEST_PATHS_WCMP,
-        FlowPolicyPreset.SHORTEST_PATHS_MAXFLOW,
-        FlowPolicyPreset.TE_MAXFLOW_UNLIM,
+        t3api.ForwardingModel(t3api.ShortestPaths(), admission="none"),
+        t3api.ForwardingModel(t3api.ShortestPaths(allocation="weighted")),
+        t3api.ForwardingModel(t3api.ShortestPaths(allocation="optimized")),
+        t3api.ForwardingModel(t3api.CentralizedTE("optimized")),
         core.FlowPolicyConfig(
             routing=core.ShortestPaths(allocation=core.RouteAllocation.WEIGHTED)
         ),
@@ -129,7 +116,7 @@ def test_equal_lossless_declarations_count_expanded_leaves(policy):
 def test_out_of_scope_models_add_no_equal_split_leaves(policy):
     p = bound(policy, policy)
     r = p.units_report
-    assert p.topology.q == 1 / 16
+    assert p._topology.q == 1 / 16
     assert (
         r.split_bound.group,
         r.split_bound.demands,
@@ -140,22 +127,29 @@ def test_out_of_scope_models_add_no_equal_split_leaves(policy):
 
 @pytest.mark.parametrize(
     "resolution,limited,q,target",
-    [("auto", "input", 2**-9, True), (1, "declared", 1, False)],
+    [("auto", "input", 2**-10, True), (1, "declared", 1, False)],
 )
 def test_input_bound_uses_original_binary64_and_manual_reports_both(
     resolution, limited, q, target
 ):
     p = bound(
-        FlowPolicyPreset.SHORTEST_PATHS_ECMP,
+        t3api.ForwardingModel(t3api.ShortestPaths()),
         capacity=100,
         volume=1.0156,
         precision=0.001,
         resolution=resolution,
     )
     r = p.units_report
-    assert (r.q, r.exponent, r.mode, r.precision, r.limited_by, r.target_met) == (
+    assert (
+        r.q,
+        (r.q.numerator.bit_length() - r.q.denominator.bit_length()),
+        r.mode,
+        r.precision,
+        r.limited_by,
+        r.target_met,
+    ) == (
         q,
-        -9 if resolution == "auto" else 0,
+        -10 if resolution == "auto" else 0,
         "auto" if resolution == "auto" else "manual",
         0.001,
         limited,
@@ -163,27 +157,31 @@ def test_input_bound_uses_original_binary64_and_manual_reports_both(
     )
     assert (
         r.input_bound.kind,
-        r.input_bound.label,
+        r.input_bound.path,
         r.input_bound.q_upper_bound,
         r.input_bound.met,
-    ) == ("input", "demand.d|0.volume", 2 * F(0.001) * F(1.0156), resolution == "auto")
-    assert r.achieved_precision == max(F(q) / (2 * F(1.0156)), F(q) * 3 / 100)
+    ) == (
+        "input",
+        ("demands", "d", 0, "rate"),
+        F(0.001) * F(1.0156),
+        resolution == "auto",
+    )
+    assert r.achieved_precision == max(F(q) / F(1.0156), F(q) * 3 / 100)
     assert r.split_bound.q_upper_bound == F(0.001) * 100 / 3
     assert r.split_bound.met == (resolution == "auto")
     assert r.range_limit is None
-    assert p.demand_sets["d"].demands[0].nominal_units == (
-        520 if resolution == "auto" else 1
+    assert p.rosters["d"]._demands[0].nominal_units == (
+        1040 if resolution == "auto" else 2
     )
 
 
 def test_equal_bounds_name_input_and_floor_wins_group_tie():
-    net = Network(nodes={n: Node(n) for n in ("s", "t", "u", "v")})
-    net.add_link(Link("s", "t", 1, 1))
-    net.add_link(Link("u", "v", 1, 1))
-    ds = load(FlowPolicyPreset.SHORTEST_PATHS_ECMP, volume=1 / 8)
+    net = network_of((("s", "t", 1, 1), ("u", "v", 1, 1)))
+    ds = load(t3api.ForwardingModel(t3api.ShortestPaths()), volume=1 / 4)
     p = prepare(
-        Scenario(net, demand_sets={"d": ds}, units=UnitsSettings(precision=0.5)),
-        demand_sets=("d",),
+        net,
+        demands={"d": ds},
+        units=UnitsSettings(precision=0.5),
     )
     r = p.units_report
     assert r.q == 1 / 8 and r.limited_by == "input"
@@ -198,89 +196,137 @@ def test_equal_bounds_name_input_and_floor_wins_group_tie():
 
 
 def test_input_and_group_ties_keep_preparation_order():
-    first = load(
-        FlowPolicyPreset.SHORTEST_PATHS_ECMP,
-        FlowPolicyPreset.SHORTEST_PATHS_ECMP,
-        name="z",
-    )
-    second = load(
-        FlowPolicyPreset.SHORTEST_PATHS_ECMP,
-        FlowPolicyPreset.SHORTEST_PATHS_ECMP,
-        name="a",
-    )
-    steps = [
-        MaxFlow(
-            name="z",
-            model=core.FlowPolicyConfig(
-                routing=core.DistributedTE(tunnel_count=core.TunnelCount(1))
+    first = load(ECMP, ECMP, name="z")
+    second = load(ECMP, ECMP, name="a")
+    queries = (
+        CapacityQuery(
+            PAIR,
+            declared(
+                core.FlowPolicyConfig(routing=core.DistributedTE(core.TunnelCount(1)))
             ),
-            source=Selector("s"),
-            target=Selector("t"),
             offer=1,
             design_demand=1,
-            workers=1,
         ),
-        TrafficMatrixPlacement(name="active", demand_set="z", workers=1),
-    ]
-    p = prepare(
-        Scenario(line(), steps, demand_sets={"a": second, "z": first}),
-        demand_sets=("a", "z"),
+        PlacementQuery("z"),
     )
+    p = prepare(line(), queries=queries, demands={"z": first, "a": second})
     r = p.units_report
-    assert r.input_bound.label == "workflow.z.offer"
-    assert r.split_bound.capacity_label == "link.s|t|0.capacity"
-    assert (r.split_bound.group, r.split_bound.count) == ("z", F(6))
-    assert r.scope.workflow_demand_sets == ("z",) and r.scope.library_demand_sets == (
-        "a",
-        "z",
-    )
+    assert r.input_bound.path == ("queries", 0, "offer")
+    assert r.split_bound.path == ("network", "link_capacity", 0)
+    assert (r.split_bound.group, r.split_bound.count) == (("demands", "z"), F(6))
+    assert r.scope.queries == (0, 1)
+    assert r.scope.rosters == ("z", "a")
 
 
 def test_range_coarsens_after_static_choice_and_records_next_finer_failure():
-    net = line(2**41)
-    net.add_link(Link("s", "t", 2**41, 1))
-    ds = load(FlowPolicyPreset.SHORTEST_PATHS_ECMP, volume=0.001)
-    p = prepare(Scenario(net, demand_sets={"d": ds}), demand_sets=("d",))
+    net = network_of((("s", "t", 2**41, 1),) * 2)
+    ds = load(t3api.ForwardingModel(t3api.ShortestPaths()), volume=0.001)
+    p = prepare(net, demands={"d": ds})
     r = p.units_report
     assert (r.q, r.limited_by, r.target_met) == (2**-18, "range", False)
     assert (
         r.range_limit.kind,
-        r.range_limit.label,
+        r.range_limit.path,
         r.range_limit.tested_q,
         r.range_limit.units_value,
         r.range_limit.exclusive_limit,
         r.range_limit.met,
     ) == (
         "capacity_sum",
-        "topology.augmented_capacity_sum",
+        ("network", "link_capacity"),
         2**-19,
         2**62,
         2**62,
         False,
     )
     assert r.augmented_capacity_sum_units == 2**61
-    assert r.achieved_precision == F(2**-18) / (2 * F(0.001))
+    assert r.achieved_precision == F(2**-18) / F(0.001)
     assert r.input_bound.met is False and r.split_bound.met is True
-    assert p.demand_sets["d"].demands[0].nominal_units == 262
+    assert p.rosters["d"]._demands[0].nominal_units == 263
+
+
+def test_exact_bounds_and_directed_sum_match_the_declared_amounts():
+    p = bound(
+        t3api.ForwardingModel(t3api.ShortestPaths()),
+        capacity=100,
+        volume=1 - F(1, 2**60),
+        precision=0.5,
+    )
+    r = p.units_report
+    assert (r.q, r.limited_by) == (0.25, "input")
+    assert r.input_bound.amount == 1 - F(1, 2**60)
+    assert r.input_bound.q_upper_bound == r.input_bound.amount / 2
+
+    p = prepare(line(2**61 - 1), units=UnitsSettings(1))
+    assert p.units_report.augmented_capacity_sum_units == 2**62 - 2
+    assert p._topology.graph.edge_capacity_units().tolist() == [2**61 - 1] * 2
+    with pytest.raises(UnitRangeError) as failure:
+        prepare(line(2**61), units=UnitsSettings(1))
+    assert (
+        failure.value.path == ("network", "link_capacity")
+        and failure.value.units == 2**62
+    )
+
+
+def test_exact_offers_and_volume_are_exported_at_the_same_quantum():
+    p = bound(
+        t3api.ForwardingModel(t3api.ShortestPaths()),
+        capacity=100,
+        volume=F(29, 200),
+        resolution=1,
+    )
+    placed = PlacementQuery("d", scale=F(100)).run(p, workers=1)
+    assert placed.accounting[0].declared == 15
+    assert placed.scale == F(100)
+    assert (placed.scale.numerator, placed.scale.denominator) == (100, 1)
+    assert p.rosters["d"]._expansion_template[0].physical_volume == F(29, 200)
+    result = CapacityQuery(PAIR, OPTIMIZED, offer=F(29, 2)).run(p, workers=1)
+    assert result.delivered[0, 0] == 15
+    assert result.requested.tolist() == [[15]]
+
+
+@pytest.mark.parametrize(
+    "volume,alpha",
+    [(0.1, 10.0), (1, 1 + F(1, 2**60))],
+)
+def test_placement_does_not_lose_a_sub_float_remainder(volume, alpha):
+    p = bound(
+        t3api.ForwardingModel(t3api.ShortestPaths()),
+        capacity=10,
+        volume=volume,
+        resolution=1,
+    )
+    placed = PlacementQuery("d", scale=alpha).run(p, workers=1)
+    assert placed.scale == alpha
+    assert placed.accounting[0].declared == 2
+    assert placed.delivered[0, 0] == 2
 
 
 def test_resolution_floor_reports_unmet_input_bound():
-    p = bound(FlowPolicyPreset.SHORTEST_PATHS_ECMP, volume=2**-40, precision=0.5)
+    p = bound(
+        t3api.ForwardingModel(t3api.ShortestPaths()), volume=2**-40, precision=0.5
+    )
     r = p.units_report
     assert (r.q, r.limited_by, r.achieved_precision, r.target_met) == (
         2**-32,
         "resolution_floor",
-        F(128),
+        F(256),
         False,
     )
     assert not r.input_bound.met and r.split_bound.met
-    assert p.demand_sets["d"].demands[0].nominal_units == 0
+    assert p.rosters["d"]._demands[0].nominal_units == 1
 
 
-@pytest.mark.parametrize("net", [Network(), line(0)])
+@pytest.mark.parametrize("net", [network_of(()), line(0)])
 def test_no_positive_denominators_are_unbounded(net):
-    r = prepare(Scenario(net)).units_report
-    assert (r.q, r.exponent, r.mode, r.limited_by, r.target_met) == (
+    r = prepare(net).units_report
+    assert (
+        r.q,
+        (r.q.numerator.bit_length() - r.q.denominator.bit_length()),
+        r.mode,
+        r.limited_by,
+        r.target_met,
+    ) == (
         2**32,
         32,
         "auto",
@@ -294,9 +340,8 @@ def test_no_positive_denominators_are_unbounded(net):
 
 
 def test_disabled_capacity_still_sets_the_bound_and_count():
-    net = line(100)
-    net.add_link(Link("s", "t", 1, 1, disabled=True))
-    r = prepare(Scenario(net)).units_report
+    net = Network(("s", "t"), (0, 0), (1, 1), (100, 1), (1, 1))
+    r = prepare_network(net, "auto", excluded_links=(1,)).units_report
     assert (
         r.q,
         r.split_bound.capacity,
@@ -304,161 +349,115 @@ def test_disabled_capacity_still_sets_the_bound_and_count():
         r.split_bound.directed_links,
         r.split_bound.count,
     ) == (2**-12, 1.0, 2, 4, F(7, 2))
-    assert r.split_bound.capacity_label == "link.s|t|1.capacity"
+    assert r.split_bound.path == ("network", "link_capacity", 1)
 
 
 @pytest.mark.parametrize("q", [2**-32, 2**32])
 def test_manual_endpoints_keep_declared_reason(q):
-    r = prepare(Scenario(Network(), units=UnitsSettings(q))).units_report
+    r = prepare(network_of(()), units=UnitsSettings(q)).units_report
     assert r.q == q and r.limited_by == "declared" and r.mode == "manual"
     assert r.target_met and r.achieved_precision is None
 
 
 def test_manual_and_exhausted_range_refusals_have_legal_controls():
-    with pytest.raises(
-        ValueError,
-        match="topology.augmented_capacity_sum: no legal resolution represents the complete prepared input/augmented graph",
-    ):
-        prepare(Scenario(line(2**61), units=UnitsSettings(1)))
+    with pytest.raises(UnitRangeError) as failure:
+        prepare(line(2**61), units=UnitsSettings(1))
+    assert (failure.value.path, failure.value.q, failure.value.units) == (
+        ("network", "link_capacity"),
+        F(1),
+        2**62,
+    )
     assert (
         prepare(
-            Scenario(line(2**61), units=UnitsSettings(2))
+            line(2**61), units=UnitsSettings(2)
         ).units_report.augmented_capacity_sum_units
         == 2**61
     )
-    with pytest.raises(
-        ValueError,
-        match="no legal resolution represents the complete prepared input/augmented graph",
-    ):
-        prepare(Scenario(line(2**95)))
-    assert prepare(Scenario(line())).topology.q == 2**-12
+    with pytest.raises(UnitRangeError) as failure:
+        prepare(line(2**95))
+    assert (failure.value.path, failure.value.q, failure.value.units) == (
+        ("network", "link_capacity", 0),
+        F(2**32),
+        2**63,
+    )
+    assert prepare(line())._topology.q == 2**-12
 
 
 @pytest.mark.parametrize(
     "value", [True, False, 0, -1, 0.50001, float("inf"), float("nan"), "0.1"]
 )
 def test_precision_refusal_is_complete_and_has_endpoint_control(value):
-    with pytest.raises(ValueError) as error:
+    bad_type = type(value) in (bool, str)
+    kind = InputTypeError if bad_type else InputError
+    with pytest.raises(kind) as error:
         UnitsSettings(precision=value)
-    assert (
-        str(error.value)
-        == f"units.precision: expected a number greater than 0 and at most 0.5, got {value!r}"
+    assert type(error.value) is kind and error.value.path == ("precision",)
+    assert error.value.value is value
+    reason = (
+        "expected a finite real number"
+        if bad_type
+        else "expected a number at most 0.5"
+        if value == 0.50001
+        else "expected a finite positive amount"
     )
+    assert str(error.value) == f"precision: {reason}, got {value!r}"
     assert UnitsSettings(precision=0.5).precision == 0.5
 
 
 def test_one_final_compile_and_masked_capacity_validation(monkeypatch):
+    import importlib
+
     import ngraph.analysis.preparation as module
 
+    evaluator = importlib.import_module("ngraph.analysis.capacity")
     compiled = []
     evaluated = []
-    original_compile = module.compile_topology
-    original_evaluate = module.evaluate
+    original_compile = module._compile_columns
+    original_evaluate = evaluator.evaluate
 
     def compile(*args, **kwargs):
         compiled.append(args[1])
         return original_compile(*args, **kwargs)
 
-    def evaluate(topology, query, pairs, options, workers):
+    def evaluate(topology, query, pairs, options, workers, **kwargs):
         evaluated.append(
             (tuple(pairs), options.eligibility.node_allowed().tolist(), workers)
         )
-        return original_evaluate(topology, query, pairs, options, workers)
+        return original_evaluate(topology, query, pairs, options, workers, **kwargs)
 
-    monkeypatch.setattr(module, "compile_topology", compile)
-    monkeypatch.setattr(module, "evaluate", evaluate)
-    step = MaxFlow(
-        name="cap",
-        source=Selector("s"),
-        target=Selector("t"),
-        model=core.FlowPolicyConfig(routing=core.ShortestPaths()),
-        workers=1,
-    )
-    p = prepare(Scenario(line(100), [step]))
-    assert compiled == [p.topology.q] and len(evaluated) == 1
+    monkeypatch.setattr(module, "_compile_columns", compile)
+    monkeypatch.setattr(evaluator, "evaluate", evaluate)
+    step = CapacityQuery(PAIR, t3api.ForwardingModel(t3api.ShortestPaths()))
+    p = prepare(line(100), queries=(step,))
+    assert compiled == [p._topology.q] and len(evaluated) == 1
     assert evaluated[0][1:] == ([False, False], 1)
-    assert (
-        capacity(p, step.query(p)).cases[0].states["converged"].rows[0].result.delivered
-        * p.topology.q
-        == 100
-    )
+    assert step.run(p, workers=1).delivered[0, 0] * p._topology.q == 100
 
 
-def test_capacity_validation_retains_full_workflow_refusal_and_cause():
-    def scenario(weights):
-        config = core.FlowPolicyConfig(
-            routing=core.ShortestPaths(
-                allocation=core.RouteAllocation.WEIGHTED,
-                weight_basis=core.WeightBasis.EXPLICIT,
-                edge_weights=weights,
-            )
+def test_capacity_validation_retains_direction_refusal_and_control():
+    def question(link):
+        model = t3api.ForwardingModel(
+            t3api.ShortestPaths(allocation="weighted", edge_weights="w"),
+            weights={"w": ((t3api.DirectedLink(link, 0), 1),)},
         )
-        return Scenario(
-            line(100),
-            [
-                MaxFlow(
-                    name="cap",
-                    source=Selector("s"),
-                    target=Selector("t"),
-                    model=config,
-                    workers=1,
-                )
-            ],
-        )
+        return CapacityQuery(PAIR, model)
 
     with pytest.raises(ValueError) as error:
-        prepare(scenario([1]))
-    assert (
-        str(error.value) == "workflow[0] (name 'cap'): edge_weights: expected 2 entries"
+        prepare(line(100), queries=(question(4),))
+    assert error.value.path == (
+        "queries",
+        0,
+        "forwarding",
+        "weights",
+        "w",
+        0,
+        0,
+        "link",
     )
-    assert type(error.value.__cause__) is ValueError
-    p = prepare(scenario([1, 1]))
-    result = capacity(p, p.scenario.workflow[0].query(p))
-    assert (
-        result.cases[0].states["converged"].rows[0].result.delivered * p.topology.q
-        == 100
-    )
-
-
-def test_custom_capacity_callback_runs_only_after_final_compile(monkeypatch):
-    calls = []
-
-    @dataclass
-    class Opaque(MaxFlow):
-        def needs(self):
-            def query(p):
-                calls.append(p.topology.q)
-                return CapacityQuery(Selector("s"), Selector("t"), workers=1)
-
-            return StepNeeds(numerical=True, capacity=query)
-
-    p = prepare(Scenario(line(), [Opaque(name="opaque")]))
-    assert calls == [p.topology.q]
-    assert p.units_report.split_bound.group is None
-
-
-def test_builtin_subclass_does_not_publish_its_unknown_tunnel_count():
-    class CustomMaxFlow(MaxFlow):
-        pass
-
-    fields = dict(
-        name="cap",
-        source=Selector("s"),
-        target=Selector("t"),
-        preset=FlowPolicyPreset.TE_ECMP_16_LSP,
-        workers=1,
-    )
-    builtin = prepare(
-        Scenario(line(), [MaxFlow(**fields)], units=UnitsSettings(precision=0.5))
-    )
-    custom = prepare(
-        Scenario(line(), [CustomMaxFlow(**fields)], units=UnitsSettings(precision=0.5))
-    )
-    assert (builtin.units_report.split_bound.tunnels, builtin.topology.q) == (
-        16,
-        1 / 64,
-    )
-    assert (custom.units_report.split_bound.tunnels, custom.topology.q) == (0, 1 / 8)
+    assert error.value.reason == "unknown link"
+    good = question(0)
+    prepared = prepare(line(100), queries=(good,), units=UnitsSettings(1))
+    assert good.run(prepared).delivered[0, 0] == 100
 
 
 @pytest.mark.parametrize(
@@ -468,182 +467,86 @@ def test_builtin_subclass_does_not_publish_its_unknown_tunnel_count():
 def test_capacity_tunnels_count_heads_from_the_selected_sources(
     pooled, tunnels, count, q
 ):
-    net = Network(nodes={n: Node(n) for n in ("s1", "s2", "t")})
-    for source in ("s1", "s2"):
-        net.add_link(Link(source, "t", 1, 1))
-    policy = (
-        {"preset": FlowPolicyPreset.TE_ECMP_16_LSP}
-        if pooled
-        else {
-            "model": core.FlowPolicyConfig(
-                routing=core.CentralizedTE(
-                    source_allocation=core.SourceAllocation.EQUAL,
-                    tunnel_count=core.TunnelCount(16),
-                )
-            )
-        }
+    routing = core.CentralizedTE(
+        source_allocation=core.SourceAllocation.EQUAL, tunnel_count=core.TunnelCount(16)
     )
-    p = prepare(
-        Scenario(
-            net,
-            [
-                MaxFlow(
-                    name="cap",
-                    source=Selector("^s"),
-                    target=Selector("^t$"),
-                    mode="combine",
-                    workers=1,
-                    **policy,
-                )
-            ],
-            units=UnitsSettings(precision=0.5),
-        )
-    )
+    policy = TE16 if pooled else core.FlowPolicyConfig(routing=routing)
+    question = CapacityQuery((Flow((0, 1), (2,)),), declared(policy))
+    p = prepare(two_sources(), queries=(question,), units=UnitsSettings(precision=0.5))
     b = p.units_report.split_bound
-    # Three nodes and four directed physical edges: floor = 7/4 + 2.
     assert (b.nodes, b.directed_links, b.group, b.demands, b.tunnels, b.count) == (
         3,
         4,
-        "workflow.cap",
+        ("queries", 0),
         0,
         tunnels,
         count,
     )
-    assert p.topology.q == q
-
-
-def test_count_question_validates_late_graph_support_during_preparation():
-    from dataclasses import replace
-
-    from ngraph import run
-    from ngraph.analysis.programs import dag_from_edges
-
-    other = prepare(Scenario(line(), units=UnitsSettings(1)))
-
-    def scenario(foreign):
-        class LateCount(TunnelCountAnalysis):
-            def query(self, prepared):
-                graph = other.topology.graph if foreign else prepared.topology.graph
-                config = core.FlowPolicyConfig(
-                    routing=core.CentralizedTE(
-                        source_allocation=core.SourceAllocation.EQUAL,
-                        tunnel_count=core.TunnelCount(1),
-                        support=dag_from_edges(graph, [0]),
-                    )
-                )
-                ds = prepared.demand_sets[self.demand_set]
-                return self.query_for(
-                    replace(
-                        ds, demands=tuple(replace(d, config=config) for d in ds.demands)
-                    )
-                )
-
-        return Scenario(
-            line(),
-            [
-                LateCount(
-                    name="counts",
-                    demand_set="d",
-                    counts=(1,),
-                    design_demand=1,
-                    offer=1,
-                    workers=1,
-                )
-            ],
-            demand_sets={
-                "d": load(
-                    core.FlowPolicyConfig(
-                        routing=core.CentralizedTE(
-                            source_allocation=core.SourceAllocation.EQUAL,
-                            tunnel_count=core.TunnelCount(1),
-                        )
-                    )
-                )
-            },
-            units=UnitsSettings(1),
-        )
-
-    valid = prepare(scenario(False))
-    assert run(valid).steps[0].result.rows[0].result.delivered == 1
-    with pytest.raises(ValueError) as error:
-        prepare(scenario(True))
-    assert (
-        str(error.value)
-        == "workflow[0] (name 'counts'): support belongs to another graph"
-    )
-    assert type(error.value.__cause__) is ValueError
-
-
-def test_count_rows_use_declared_maximum_and_masked_native_validation(monkeypatch):
-    # The declared set contributes one tunnel; the count question contributes 16.
-    config = core.FlowPolicyConfig(
-        routing=core.CentralizedTE(
-            source_allocation=core.SourceAllocation.EQUAL,
-            tunnel_count=core.TunnelCount(1),
-        )
-    )
-    ds = load(config)
-    step = TunnelCountAnalysis(
-        name="counts",
-        demand_set="d",
-        counts=(2, 4),
-        up_to=16,
-        design_demand=1,
-        offer=1,
-        workers=1,
-    )
-    validations = []
-    original = core.evaluate_pairs
-
-    def evaluated(graph, pairs, options, **kwargs):
-        if options.eligibility is not None and not any(
-            options.eligibility.node_allowed()
-        ):
-            count = getattr(options.config.routing, "tunnel_count", None)
-            validations.append(
-                (
-                    count.per_head if count is not None else None,
-                    tuple(pairs),
-                    kwargs.get("workers"),
-                )
-            )
-        return original(graph, pairs, options, **kwargs)
-
-    monkeypatch.setattr(core, "evaluate_pairs", evaluated)
-    p = prepare(
-        Scenario(
-            line(), [step], demand_sets={"d": ds}, units=UnitsSettings(precision=0.5)
-        )
-    )
-    assert p.topology.q == 1 / 64
-    assert (
-        p.units_report.split_bound.group,
-        p.units_report.split_bound.count,
-        p.units_report.split_bound.tunnels,
-    ) == ("workflow.counts", F(19), 16)
-    assert [n for n, _, _ in validations if n in (2, 4, 16)] == [2, 4, 16]
-    assert all(workers == 1 for _, _, workers in validations)
+    assert p._topology.q == q
 
 
 def test_later_small_offer_keeps_prepared_report():
-    p = prepare(Scenario(line(100)))
-    assert p.topology.q == 1 / 32
-    r = capacity(
-        p, CapacityQuery(Selector("s"), Selector("t"), offer=1 / 128, workers=1)
-    )
-    assert r.cases[0].states["converged"].rows[0].result.delivered == 0
-    assert r.units_report is p.units_report
+    p = prepare(line(100))
+    assert p._topology.q == 1 / 32
+    r = CapacityQuery(PAIR, OPTIMIZED, offer=1 / 128).run(p, workers=1)
+    assert r.delivered[0, 0] == 1
+    assert r.q == p.units_report.q == F(1, 32)
 
 
 def test_readme_and_square_mesh_hand_values():
-    cases = [
-        ("readme_example.yml", -9, F(14), F(7, 12800), 48),
-        ("square_mesh.yaml", -17, F(72), F(9, 16384), 16),
-    ]
-    for name, exponent, count, achieved, L in cases:
-        p = prepare(Scenario.from_yaml((Path("scenarios") / name).read_text()))
+    leaf = lambda site, i: f"site{site}/leaf/{i}"  # noqa: E731
+    spine = lambda site, i: f"site{site}/spine/{i}"  # noqa: E731
+    fabric = network_of(
+        tuple(
+            (leaf(site, i), spine(site, j), 100, 1)
+            for site, i, j in product((1, 2), range(4), range(2))
+        )
+        + tuple((spine(1, j), spine(2, j), 50, 1) for j in range(2))
+    )
+    mesh = Network(
+        ("N1", "N2", "N3", "N4"),
+        (0, 0, 0, 1, 1, 2),
+        (1, 2, 3, 2, 3, 3),
+        (2, 1, 2, 2, 1, 2),
+        (1, 1, 1, 1, 1, 1),
+    )
+    cases = (
+        (
+            fabric,
+            Demand(
+                "global",
+                100,
+                Flow(tuple(range(4)), tuple(range(6, 10))),
+                forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+            ),
+            -9,
+            F(14),
+            F(7, 12800),
+            48,
+        ),
+        (
+            mesh,
+            Demand(
+                "baseline",
+                12,
+                Split(tuple((Flow((a,), (b,)) for a, b in permutations(range(4), 2)))),
+                forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+            ),
+            -17,
+            F(72),
+            F(9, 16384),
+            16,
+        ),
+    )
+    for net, spec, exponent, count, achieved, L in cases:
+        p = prepare(net, demands={"d": (spec,)})
         r = p.units_report
-        assert (r.exponent, r.limited_by, r.achieved_precision, r.target_met) == (
+        assert (
+            (r.q.numerator.bit_length() - r.q.denominator.bit_length()),
+            r.limited_by,
+            r.achieved_precision,
+            r.target_met,
+        ) == (
             exponent,
             "split_count",
             achieved,
@@ -651,25 +554,28 @@ def test_readme_and_square_mesh_hand_values():
         )
         assert r.split_bound.count == count
         assert r.split_bound.nodes + r.split_bound.directed_links == L
-        assert p.topology.graph.num_nodes() + p.topology.graph.num_edges() == L
-        assert project(r)["split_bound"]["count"] == {
-            "numerator": count.numerator,
-            "denominator": count.denominator,
-        }
+        assert p._topology.graph.num_nodes() + p._topology.graph.num_edges() == L
+        assert (r.split_bound.count.numerator, r.split_bound.count.denominator) == (
+            count.numerator,
+            count.denominator,
+        )
 
 
 def test_fifty_source_merge_delivery_and_msd():
-    from ngraph import MSDQuery, maximum_supported_demand
-
     names = [f"S{i:02d}" for i in range(50)]
-    net = Network(nodes={name: Node(name) for name in [*names, "X1", "X2", "X3", "T"]})
-    for source in names:
-        for spine in ("X1", "X2", "X3"):
-            net.add_link(Link(source, spine, 1000, 1))
-    for spine in ("X1", "X2", "X3"):
-        net.add_link(Link(spine, "T", 1, 1))
-    ds = DemandSet("d", (DemandSpec(Selector("^S"), Selector("^T$"), 100),))
-    p = prepare(Scenario(net, demand_sets={"d": ds}), demand_sets=("d",))
+    net = network_of(
+        tuple(
+            (source, spine, 1000, 1) for source in names for spine in ("X1", "X2", "X3")
+        )
+        + tuple((spine, "T", 1, 1) for spine in ("X1", "X2", "X3"))
+    )
+    spec = Demand(
+        "d",
+        100,
+        Flow(tuple(range(50)), (50,)),
+        forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+    )
+    p = prepare(net, demands={"d": (spec,)})
     r = p.units_report
     assert (
         r.q,
@@ -678,38 +584,39 @@ def test_fifty_source_merge_delivery_and_msd():
         r.split_bound.count,
         r.achieved_precision,
     ) == (2**-17, 54, 306, F(92), F(23, 32768))
-    result = place(p, PlacementQuery(p.demand_sets["d"], workers=1))
-    delivered = result.cases[0].states["converged"].rows[0].result.delivered
+    result = PlacementQuery("d").run(p, workers=1)
+    delivered = int(result.delivered[0, 0])
     # 22 sources at 7864 and 28 at 7863 place exactly 131072 units on each
     # first spine; a 23rd larger share would overflow. This is one direct
     # lossless shared equal-DAG demand on positive original capacities.
     assert delivered == 50 * 7863 + 22 == 393172
     assert abs(F(delivered) * F(r.q) - 3) <= F(r.precision) * 3
-    msd = maximum_supported_demand(
-        p, MSDQuery(p.demand_sets["d"], alpha_tolerance=0.0001)
-    )
-    assert F(msd.alpha_feasible.value) == F(491, 16384)
+    (scaled,) = run_scale(MaxScaleQuery("d"), p, resolution=F(1, 10000))
+    assert scaled.scale == F(299, 10000)
 
 
 @pytest.mark.parametrize(
     "q,expected,achieved", [("auto", 32769, F(7, 8192)), (1, 9, F(7, 2))]
 )
 def test_shared_route_delivery_and_declared_coarse_unit(q, expected, achieved):
-    net = Network(nodes={n: Node(n) for n in ("A", "B", "C", "X", "Y", "D")})
-    for source, target, amount, cost in (
-        ("A", "B", 100, 1),
-        ("B", "D", 100, 2),
-        ("A", "C", 100, 1),
-        ("C", "X", 2, 1),
-        ("C", "Y", 100, 1),
-        ("X", "D", 100, 1),
-        ("Y", "D", 100, 1),
-    ):
-        net.add_link(Link(source, target, amount, cost))
-    ds = DemandSet("d", (DemandSpec(Selector("^A$"), Selector("^D$"), 12),))
-    p = prepare(
-        Scenario(net, demand_sets={"d": ds}, units=UnitsSettings(q)), demand_sets=("d",)
+    net = network_of(
+        (
+            ("A", "B", 100, 1),
+            ("B", "D", 100, 2),
+            ("A", "C", 100, 1),
+            ("C", "X", 2, 1),
+            ("C", "Y", 100, 1),
+            ("X", "D", 100, 1),
+            ("Y", "D", 100, 1),
+        )
     )
+    spec = Demand(
+        "d",
+        12,
+        Flow((0,), (3,)),
+        forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+    )
+    p = prepare(net, demands={"d": (spec,)}, units=UnitsSettings(q))
     r = p.units_report
     assert (r.q, r.limited_by, r.achieved_precision, r.target_met) == (
         2**-12 if q == "auto" else 1,
@@ -717,8 +624,8 @@ def test_shared_route_delivery_and_declared_coarse_unit(q, expected, achieved):
         achieved,
         q == "auto",
     )
-    result = place(p, PlacementQuery(p.demand_sets["d"], workers=1))
-    assert result.cases[0].states["converged"].rows[0].result.delivered == expected
+    result = PlacementQuery("d").run(p, workers=1)
+    assert result.delivered[0, 0] == expected
     if q == "auto":
         # I=32769 gives C floor(I/2)=16384 and X ceil(C/2)=8192, exactly
         # the rounded capacity. I+1 would give X 8193. All theorem premises hold.
@@ -726,35 +633,34 @@ def test_shared_route_delivery_and_declared_coarse_unit(q, expected, achieved):
 
 
 def test_tunnel_setup_is_a_discrete_observed_answer():
-    net = line(6)
-    net.add_link(Link("s", "t", 4, 1))
+    net = network_of((("s", "t", 6, 1), ("s", "t", 4, 1)))
     config = core.FlowPolicyConfig(routing=core.DistributedTE(core.TunnelCount(2)))
     ds = load(config, volume=8 + 2**-12)
-    p = prepare(Scenario(net, demand_sets={"d": ds}), demand_sets=("d",))
-    assert (p.topology.q, p.units_report.split_bound.count) == (2**-11, F(11, 2))
-    result = place(p, PlacementQuery(p.demand_sets["d"], workers=1))
-    assert result.cases[0].states["converged"].rows[0].result.delivered == 16385
+    p = prepare(net, demands={"d": ds})
+    assert (p._topology.q, p.units_report.split_bound.count) == (2**-11, F(11, 2))
+    result = PlacementQuery("d").run(p, workers=1)
+    assert result.delivered[0, 0] == 16385
     # Exact setup asks each tunnel for 4+2^-13 and retains only the capacity-6
     # path. The whole-unit result is an observation, outside the delivery theorem.
 
 
 def test_declared_heads_times_tunnels_avoid_zero_delivery_at_small_target():
     sources = [f"S{i:02d}" for i in range(12)]
-    net = Network(nodes={name: Node(name) for name in ("H", "T", *sources)})
-    for source in sources:
-        net.add_link(Link(source, "H", 1000, 1))
-    net.add_link(Link("H", "T", 10, 1))
+    net = network_of(
+        tuple((source, "H", 1000, 1) for source in sources) + (("H", "T", 10, 1),)
+    )
     config = core.FlowPolicyConfig(
         routing=core.CentralizedTE(
             source_allocation=core.SourceAllocation.EQUAL,
             tunnel_count=core.TunnelCount(16),
         )
     )
-    ds = DemandSet("d", (DemandSpec(Selector("^S"), Selector("^T$"), 1000, config),))
-    p = prepare(
-        Scenario(net, demand_sets={"d": ds}, units=UnitsSettings(precision=0.1)),
-        demand_sets=("d",),
+    ds = (
+        Demand(
+            "d", 1000, Flow(tuple(range(1, 13)), (13,)), forwarding=declared(config)
+        ),
     )
+    p = prepare(net, demands={"d": ds}, units=UnitsSettings(precision=0.1))
     r = p.units_report
     assert (
         r.q,
@@ -763,144 +669,97 @@ def test_declared_heads_times_tunnels_avoid_zero_delivery_at_small_target():
         r.split_bound.tunnels,
         r.split_bound.count,
     ) == (2**-8, 14, 26, 192, F(204))
-    result = place(p, PlacementQuery(p.demand_sets["d"], workers=1))
-    assert result.cases[0].states["converged"].rows[0].result.delivered == 2560
+    result = PlacementQuery("d").run(p, workers=1)
+    assert result.delivered[0, 0] == 2560
 
 
-def test_zero_capacity_member_has_no_relative_delivery_promise():
-    net = line(5)
-    net.add_link(Link("s", "t", 0, 1))
-    ds = load(FlowPolicyPreset.SHORTEST_PATHS_ECMP, volume=5)
-    p = prepare(Scenario(net, demand_sets={"d": ds}), demand_sets=("d",))
-    assert p.topology.q == 2**-10 and p.units_report.target_met
-    result = place(p, PlacementQuery(p.demand_sets["d"], workers=1))
-    assert result.cases[0].states["converged"].rows[0].result.delivered == 1
+def test_zero_capacity_member_does_not_reduce_delivery():
+    net = network_of((("s", "t", 5, 1), ("s", "t", 0, 1)))
+    ds = load(t3api.ForwardingModel(t3api.ShortestPaths()), volume=5)
+    p = prepare(net, demands={"d": ds})
+    assert p._topology.q == 2**-10 and p.units_report.target_met
+    result = PlacementQuery("d").run(p, workers=1)
+    assert result.delivered[0, 0] == 5120
 
 
 def test_ordered_residual_is_an_observation_outside_single_demand_theorem():
-    ds = DemandSet(
-        "d",
-        tuple(
-            DemandSpec(Selector("^s$"), Selector("^t$"), amount)
-            for amount in (9.9999, 10)
-        ),
+    ds = tuple(
+        Demand(
+            f"d|{i}",
+            amount,
+            Flow((0,), (1,)),
+            forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+            priority=i,
+        )
+        for i, amount in enumerate((9.9999, 10))
     )
-    p = prepare(Scenario(line(10), demand_sets={"d": ds}), demand_sets=("d",))
-    assert p.topology.q == 2**-10 and p.units_report.split_bound.count == F(6)
-    result = place(p, PlacementQuery(p.demand_sets["d"], workers=1))
-    assert [
-        row.result.delivered for row in result.cases[0].states["converged"].rows
-    ] == [10240, 0]
+    p = prepare(line(10), demands={"d": ds})
+    assert p._topology.q == 2**-10 and p.units_report.split_bound.count == F(6)
+    result = PlacementQuery("d").run(p, workers=1)
+    assert result.delivered.tolist() == [[10240, 0]]
 
 
 def test_uncapped_optimized_flow_is_exact_on_rounded_capacities():
-    step = MaxFlow(name="flow", source=Selector("s"), target=Selector("t"), workers=1)
-    p = prepare(Scenario(line(1.00015), [step]))
-    assert p.topology.q == 2**-12
-    result = capacity(p, step.query(p))
-    assert result.cases[0].states["converged"].rows[0].result.delivered == 4097
+    step = CapacityQuery(PAIR, OPTIMIZED)
+    p = prepare(line(1.00015), queries=(step,))
+    assert p._topology.q == 2**-12
+    result = step.run(p, workers=1)
+    assert result.delivered[0, 0] == 4096
 
 
 def test_power_selection_keeps_the_exact_binary64_ratio_bound():
-    # binary64(1/3) * 3 is exactly 1 - 2^-54; rounding the bound to float
-    # would admit q=1. The exact comparison requires q=1/2 and three units.
+    # binary64(1/3) * 1.5 is exactly 1/2 - 2^-55; rounding the bound to float
+    # would admit q=1/2. The exact comparison requires q=1/4 and six units.
     p = bound(
-        FlowPolicyPreset.SHORTEST_PATHS_ECMP, capacity=100, volume=1.5, precision=1 / 3
+        t3api.ForwardingModel(t3api.ShortestPaths()),
+        capacity=100,
+        volume=1.5,
+        precision=1 / 3,
     )
     r = p.units_report
-    assert r.input_bound.q_upper_bound == F(2**54 - 1, 2**54)
+    assert r.input_bound.q_upper_bound == F(2**54 - 1, 2**55)
     assert (r.q, r.limited_by, r.target_met, r.input_bound.met, r.split_bound.met) == (
-        0.5,
+        0.25,
         "input",
         True,
         True,
         True,
     )
     assert r.achieved_precision == F(1, 6)
-    rows = (
-        place(p, PlacementQuery(p.demand_sets["d"], workers=1))
-        .cases[0]
-        .states["converged"]
-        .rows
-    )
-    assert rows[0].result.delivered == 3
-    assert rows[0].result.delivered * r.q == 1.5
+    units = int(PlacementQuery("d").run(p, workers=1).delivered[0, 0])
+    assert units == 6
+    assert units * r.q == 1.5
 
 
 def two_sources():
-    net = Network(nodes={n: Node(n) for n in "abc"})
-    for source in "ab":
-        net.add_link(Link(source, "c", 1, 1))
-    return net
+    return Network(("a", "b", "c"), (0, 1), (2, 2), (1, 1), (1, 1))
 
 
-def test_pooled_set_and_count_rows_have_one_tunnel_head():
-    # L=7, floor=15/4. A pooled set has t=16, Gamma=79/4; the count
-    # question has t=20, Gamma=95/4. Both select q=1/64 at p=1/2.
-    ds = DemandSet(
-        "d",
-        (
-            DemandSpec(
-                Selector("^[ab]$"), Selector("^c$"), 1, FlowPolicyPreset.TE_ECMP_16_LSP
-            ),
-        ),
+def test_pooled_set_has_one_tunnel_head():
+    # L=7, floor=15/4. The pooled set has t=16 and Gamma=79/4.
+    ds = (Demand("d", 1, Flow((0, 1), (2,)), forwarding=declared(TE16)),)
+    p = prepare(two_sources(), demands={"d": ds}, units=UnitsSettings(precision=0.5))
+    b = p.units_report.split_bound
+    assert (p.q, b.nodes, b.directed_links, b.group, b.count, b.tunnels, b.demands) == (
+        F(1, 64),
+        3,
+        4,
+        ("demands", "d"),
+        F(79, 4),
+        16,
+        0,
     )
-    for steps, requested, group, count, tunnels in [
-        ([], ("d",), "d", F(79, 4), 16),
-        (
-            [
-                TunnelCountAnalysis(
-                    name="tc",
-                    demand_set="d",
-                    counts=(1,),
-                    up_to=20,
-                    design_demand=1,
-                    offer=1,
-                    workers=1,
-                )
-            ],
-            (),
-            "workflow.tc",
-            F(95, 4),
-            20,
-        ),
-    ]:
-        p = prepare(
-            Scenario(
-                two_sources(),
-                steps,
-                demand_sets={"d": ds},
-                units=UnitsSettings(precision=0.5),
-            ),
-            demand_sets=requested,
-        )
-        b = p.units_report.split_bound
-        assert (
-            p.topology.q,
-            b.nodes,
-            b.directed_links,
-            b.group,
-            b.count,
-            b.tunnels,
-            b.demands,
-        ) == (1 / 64, 3, 4, group, count, tunnels, 0)
 
 
 def test_each_capacity_pair_forms_its_own_count_group():
     # Two singleton pairs each have t=16, not a combined t=32.
-    step = MaxFlow(
-        name="mf",
-        source=Selector("^(a|b)$"),
-        target=Selector("^c$"),
-        mode="pairwise",
-        preset=FlowPolicyPreset.TE_ECMP_16_LSP,
-        workers=1,
-    )
-    p = prepare(Scenario(two_sources(), [step], units=UnitsSettings(precision=0.5)))
+    # Two singleton pairs each have t=16.
+    step = CapacityQuery((Flow((0,), (2,)), Flow((1,), (2,))), declared(TE16))
+    p = prepare(two_sources(), queries=(step,), units=UnitsSettings(precision=0.5))
     b = p.units_report.split_bound
-    assert (p.topology.q, b.group, b.count, b.demands, b.tunnels) == (
+    assert (p._topology.q, b.group, b.count, b.demands, b.tunnels) == (
         1 / 64,
-        "workflow.mf",
+        ("queries", 0),
         F(79, 4),
         0,
         16,
@@ -909,23 +768,20 @@ def test_each_capacity_pair_forms_its_own_count_group():
 
 def test_explicit_equal_source_allocation_counts_like_the_default():
     # Pairwise expansion makes two ECMP leaves: Gamma=2*(15/4), q=1/16.
-    policy = _ParsedModel(
-        _ShortestPathsInput(source_allocation=core.SourceAllocation.EQUAL)
-    )
-    ds = DemandSet(
-        "e",
-        (DemandSpec(Selector("^[ab]$"), Selector("^c$"), 1, policy, mode="pairwise"),),
-    )
-    p = prepare(
-        Scenario(
-            two_sources(), demand_sets={"e": ds}, units=UnitsSettings(precision=0.5)
+    policy = ForwardingModel(ShortestPaths(source_allocation="equal"))
+    ds = (
+        Demand(
+            "e",
+            1,
+            Split((Flow((0,), (2,)), Flow((1,), (2,)))),
+            forwarding=declared(policy),
         ),
-        demand_sets=("e",),
     )
+    p = prepare(two_sources(), demands={"e": ds}, units=UnitsSettings(precision=0.5))
     b = p.units_report.split_bound
-    assert (p.topology.q, b.group, b.count, b.demands, b.tunnels) == (
+    assert (p._topology.q, b.group, b.count, b.demands, b.tunnels) == (
         1 / 16,
-        "e",
+        ("demands", "e"),
         F(15, 2),
         2,
         0,
@@ -933,21 +789,23 @@ def test_explicit_equal_source_allocation_counts_like_the_default():
 
 
 def test_a_declaration_selecting_no_source_adds_no_leaf():
-    ds = DemandSet(
-        "f",
-        (
-            DemandSpec(Selector("^a$"), Selector("^c$"), 1),
-            DemandSpec(Selector("^nothing$"), Selector("^c$"), 1),
+    ds = (
+        Demand(
+            "a",
+            1,
+            Flow((0,), (2,)),
+            forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+        ),
+        Demand(
+            "absent",
+            1,
+            Unplaced("empty_selection"),
+            forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
         ),
     )
-    p = prepare(
-        Scenario(
-            two_sources(), demand_sets={"f": ds}, units=UnitsSettings(precision=0.5)
-        ),
-        demand_sets=("f",),
-    )
+    p = prepare(two_sources(), demands={"f": ds}, units=UnitsSettings(precision=0.5))
     b = p.units_report.split_bound
-    assert (p.topology.q, b.group, b.count, b.demands, b.tunnels) == (
+    assert (p._topology.q, b.group, b.count, b.demands, b.tunnels) == (
         1 / 8,
         None,
         F(15, 4),
@@ -957,8 +815,10 @@ def test_a_declaration_selecting_no_source_adds_no_leaf():
 
 
 def test_resolution_floor_when_the_input_bound_is_just_below_it():
-    # 2*p*v = 3*2^-34 lies strictly between half the minimum q and q.
-    p = bound(FlowPolicyPreset.SHORTEST_PATHS_ECMP, volume=3 * 2.0**-34, precision=0.5)
+    # p*v = 3*2^-34 lies strictly between half the minimum q and q.
+    p = bound(
+        t3api.ForwardingModel(t3api.ShortestPaths()), volume=3 * 2.0**-33, precision=0.5
+    )
     r = p.units_report
     assert (
         r.q,
@@ -969,157 +829,111 @@ def test_resolution_floor_when_the_input_bound_is_just_below_it():
     ) == (2.0**-32, "resolution_floor", F(3, 2**34), False, False)
 
 
-def boundary_document(q, volume=1, capacity=100, routing=None):
-    demand = dict(source="^S$", target="^T$", volume=volume)
-    if routing:
-        demand["model"] = dict(routing=routing)
-    else:
-        demand["preset"] = "SHORTEST_PATHS_ECMP"
-    return dict(
-        units=dict(resolution=q),
-        network=dict(
-            nodes={"S": {}, "T": {}},
-            links=[dict(source="S", target="T", capacity=capacity)],
-        ),
-        demands={"d": [demand]},
-        workflow=[
-            dict(type="TrafficMatrixPlacement", name="p", demand_set="d", workers=1)
-        ],
+def prepared_placement(network, q, demands, *, precision=0.001, **query_options):
+    p = prepare(network, demands={"d": demands}, units=UnitsSettings(q, precision))
+    assert p._topology.q == q
+    result = PlacementQuery("d", **query_options).run(
+        p,
+        workers=1,
+        outputs=t3api.Outputs(plan=True, drops_by_edge=True),
     )
-
-
-def boundary_run(doc):
-    import yaml
-
-    from ngraph import run
-
-    p = prepare(Scenario.from_yaml(yaml.safe_dump(doc, sort_keys=False)))
-    assert p.topology.q == doc["units"]["resolution"]
-    return p, run(p)
+    return p, result
 
 
 def boundary_rows(result):
-    return result.steps[0].result.cases[0].states["converged"].rows
+    return placement_readings(result._prepared, "d", result).rows
 
 
 def test_expanded_parent_rounding_is_distinct_from_direct_leaf_conversion():
-    doc = boundary_document(1 / 8)
-    doc["units"]["precision"] = 0.1
-    doc["network"] = dict(
-        nodes={n: {} for n in [*(f"S{i}" for i in range(6)), "T"]},
-        links=[dict(source=f"S{i}", target="T", capacity=1000) for i in range(6)],
+    net = network_of(tuple((f"S{i}", "T", 1000, 1) for i in range(6)))
+    split = Split(tuple(Flow((i,), (6,)) for i in range(6)))
+    _, result = prepared_placement(
+        net,
+        1 / 8,
+        (
+            Demand(
+                "d", 1, split, forwarding=t3api.ForwardingModel(t3api.ShortestPaths())
+            ),
+        ),
+        precision=0.1,
     )
-    doc["demands"]["d"][0].update(source="^S", mode="pairwise")
-    _, result = boundary_run(doc)
     units = tuple(r.result.delivered for r in boundary_rows(result))
     # Eight rounded parent units are apportioned over six independent pairs.
     assert units == (2, 2, 1, 1, 1, 1)
     assert F(units[0], 8) - F(1, 6) == F(1, 12) > F(1, 16)
 
 
-def test_scaled_product_conversion_does_not_cover_binary64_multiplication():
+def test_scaled_product_rounds_once_after_exact_multiplication():
     alpha = float(1 - F(1, 2**28) + F(1, 2**53))
-    doc = boundary_document(2**-31, 2**28 + 1, 2**28 + 1)
-    doc["units"]["precision"] = 2**-57
-    doc["workflow"][0]["alpha"] = alpha
-    p, result = boundary_run(doc)
-    physical = F(boundary_rows(result)[0].result.delivered) * F(p.topology.q)
-    assert physical == 2**28
-    assert abs(F(alpha * float(2**28 + 1)) - physical) == 0
+    p, result = prepared_placement(
+        line(2**28 + 1),
+        2**-31,
+        load(ECMP, volume=2**28 + 1),
+        precision=2**-57,
+        scale=alpha,
+    )
+    physical = F(boundary_rows(result)[0].result.delivered) * F(p._topology.q)
+    # Before rounding, the exact product is 2^28 + 234881025 / 2^53.
+    # The excess in units is 234881025 / 2^22, strictly between 56 and 57.
+    assert physical == 2**28 + 57 * F(p._topology.q)
+    assert F(alpha * float(2**28 + 1)) == 2**28
     exact = F(alpha) * (2**28 + 1)
-    assert exact - physical == F(234881025, 2**53)
-    assert exact - physical > F(2**-57) * exact + F(p.topology.q) / 2
+    assert 0 <= physical - exact < F(p._topology.q)
 
 
 def test_many_rounded_requests_change_the_later_residual():
-    doc = boundary_document(2**-16, capacity=10)
-    doc["network"]["nodes"].update(U={}, V={})
-    doc["network"]["links"].append(dict(source="U", target="V", capacity=1))
-    prior = dict(
-        source="^S$", target="^T$", volume=1051 / 131072, preset="TE_MAXFLOW_UNLIM"
+    net = network_of((("S", "T", 10, 1), ("U", "V", 1, 1)))
+    prior = load(
+        *([t3api.ForwardingModel(t3api.CentralizedTE("optimized"))] * 1000),
+        volume=1051 / 131072,
     )
-    doc["demands"]["d"] = [dict(prior) for _ in range(1000)] + [
-        dict(source="^S$", target="^T$", volume=10, preset="SHORTEST_PATHS_ECMP")
-    ]
-    p, result = boundary_run(doc)
+    p, result = prepared_placement(
+        net,
+        2**-16,
+        (
+            *prior,
+            Demand(
+                "last",
+                10,
+                Flow((0,), (1,)),
+                forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+                priority=1,
+            ),
+        ),
+    )
     units = [r.result.delivered for r in boundary_rows(result)]
     assert units[:-1] == [526] * 1000
     assert units[-1] == 129360
-    proportional_units = (F(10) - 1000 * F(1051, 131072)) / F(p.topology.q)
+    proportional_units = (F(10) - 1000 * F(1051, 131072)) / F(p._topology.q)
     assert proportional_units == 129860
     assert proportional_units - units[-1] == 500
 
 
 def test_declared_finite_maxflow_offer_is_not_the_uncapped_maximum():
-    doc = boundary_document(2**-9)
-    del doc["demands"]
-    doc["workflow"] = [
-        dict(type="MaxFlow", name="cap", source="^S$", target="^T$", offer=1, workers=1)
-    ]
-    p, result = boundary_run(doc)
-    assert boundary_rows(result)[0].result.delivered == 512
-    uncapped = capacity(p, CapacityQuery(Selector("^S$"), Selector("^T$"), workers=1))
-    assert uncapped.cases[0].states["converged"].rows[0].result.delivered == 51200
-
-
-def test_a_later_count_can_exceed_the_prepared_tunnel_size():
-    from ngraph import TunnelCountQuery, tunnel_counts
-
-    doc = boundary_document(
-        1 / 8,
-        capacity=1,
-        routing=dict(
-            type="centralized_te",
-            source_allocation="equal",
-            tunnel_count=dict(per_head=1),
-        ),
-    )
-    doc["units"]["precision"] = 0.5
-    p, result = boundary_run(doc)
-    later = tunnel_counts(
-        p,
-        TunnelCountQuery(
-            p.demand_sets["d"], (16,), design_demand=2, offer=2, workers=1
-        ),
-    )
-    assert boundary_rows(result)[0].result.plan.max_bandwidth_per_tunnel == 8
-    assert later.rows[0].result.plan.max_bandwidth_per_tunnel == 0
+    question = CapacityQuery(PAIR, OPTIMIZED, offer=1)
+    p = prepare(line(100), queries=(question,), units=UnitsSettings(2**-9))
+    assert question.run(p, workers=1).delivered[0, 0] == 512
+    uncapped = CapacityQuery(PAIR, OPTIMIZED).run(p, workers=1)
+    assert uncapped.delivered[0, 0] == 51200
 
 
 def test_repeated_supplied_dags_retain_separate_rounding():
-    from ngraph.analysis.programs import dag_from_edges
-
     q = 2**-14
-    net = Network(nodes={n: Node(n) for n in "abcd"})
-    for destination in "bc":
-        for _ in range(10):
-            net.add_link(Link("a", destination, 100, 1))
-    net.add_link(Link("b", "d", 1, 1))
-    net.add_link(Link("c", "d", 100, 1))
-    p = prepare(Scenario(net, units=UnitsSettings(q)))
-    t = p.topology
-    dag = dag_from_edges(
-        t.graph,
-        [i for ref, i in t._edge_id_by_ref.items() if ref.direction == "forward"],
+    net = network_of(
+        tuple(("a", dest, 100, 1) for dest in "bc" for _ in range(10))
+        + (("b", "d", 1, 1), ("c", "d", 100, 1))
     )
-    source, destination = t.node_id_by_name["a"], t.node_id_by_name["d"]
-    program = core.ForwardingProgram.from_routes(
-        t.graph,
-        source,
-        destination,
-        [core.RouteDefinition(source, dag) for _ in range(100)],
+    p = prepare(net, units=UnitsSettings(q))
+    refs = tuple(
+        t3api.DirectedLink(i, int(sender)) for i, sender in enumerate(net.link_source)
     )
-    result = capacity(
-        p,
-        CapacityQuery(
-            Selector("^a$"),
-            Selector("^d$"),
-            core.FlowPolicyConfig(routing=core.Pinned(program)),
-            offer=20,
-            workers=1,
-        ),
+    model = t3api.ForwardingModel(
+        t3api.PinnedRoutes(("copies",) * 100),
+        routes={"copies": t3api.RouteSpec(head=0, support="dag")},
+        supports={"dag": refs},
     )
-    delivered = result.cases[0].states["converged"].rows[0].result.delivered
+    result = CapacityQuery((Flow((0,), (3,)),), model, offer=20).run(p, workers=1)
+    delivered = result.delivered[0, 0]
     # Half of proportional traffic crosses capacity one: fluid delivery is two.
     assert F(delivered) * F(q) == F(253, 128)
     assert F(2) - F(delivered) * F(q) == F(3, 128)
@@ -1127,38 +941,33 @@ def test_repeated_supplied_dags_retain_separate_rounding():
 
 def test_lossy_weighted_delivery_has_no_equal_split_certificate():
     offer = 24458019
-    net = line(2 * offer)
-    for _ in range(19):
-        net.add_link(Link("s", "t", 24000.5, 1))
-    p = prepare(Scenario(net, units=UnitsSettings(1)))
-    weights = [0] * p.topology.graph.num_edges()
-    for ref, i in p.topology._edge_id_by_ref.items():
-        weights[i] = 1000 if ref.link == "s|t|0" else 1
-    config = core.FlowPolicyConfig(
-        routing=core.ShortestPaths(
-            allocation=core.RouteAllocation.WEIGHTED,
-            weight_basis=core.WeightBasis.EXPLICIT,
-            edge_weights=weights,
-        ),
-        admission=core.Admission.LOSSY,
+    net = network_of((("s", "t", 2 * offer, 1),) + (("s", "t", 24000.5, 1),) * 19)
+    p = prepare(net, units=UnitsSettings(1))
+    refs = tuple(
+        (ref, 1000 if ref.link == 0 else 1) for ref in p._topology._edge_id_by_ref
     )
-    result = capacity(
-        p,
-        CapacityQuery(Selector("^s$"), Selector("^t$"), config, offer=offer, workers=1),
+    config = t3api.ForwardingModel(
+        t3api.ShortestPaths(allocation="weighted", edge_weights="unequal"),
+        weights={"unequal": refs},
     )
-    delivered = result.cases[0].states["converged"].rows[0].result.delivered
-    assert delivered == 24458019
+    result = CapacityQuery(PAIR, declared(config), offer=offer).run(p, workers=1)
+    delivered = result.delivered[0, 0]
+    assert delivered == 24001 * 1000 + 19 * 24000
     proportional = F(offer * 1000, 1019) + 19 * F(48001, 2)
-    assert delivered - proportional == F(57361, 2038)
+    assert delivered - proportional == F(-2019361, 2038)
 
 
-def test_lossy_simultaneous_sharing_is_integer_apportionment():
-    doc = boundary_document(1, capacity=3)
-    doc["demands"]["d"] = [
-        dict(source="^S$", target="^T$", volume=v) for v in (5, 1, 1)
-    ]
-    doc["workflow"][0]["interaction"] = "simultaneous"
-    _, result = boundary_run(doc)
+def test_uncontrolled_priority_sharing_is_integer_apportionment():
+    ds = tuple(
+        Demand(
+            f"d|{i}",
+            v,
+            Flow((0,), (1,)),
+            forwarding=t3api.ForwardingModel(t3api.ShortestPaths(), admission="none"),
+        )
+        for i, v in enumerate((5, 1, 1))
+    )
+    _, result = prepared_placement(line(3), 1, ds)
     delivered = tuple(r.result.delivered for r in boundary_rows(result))
     assert delivered == (3, 0, 0)
     assert tuple(
@@ -1167,44 +976,24 @@ def test_lossy_simultaneous_sharing_is_integer_apportionment():
 
 
 def test_controller_weights_change_when_the_graph_quantum_changes():
+    links = (("S", "X1", 100), ("S", "X2", 100), ("X1", "T", 30.0012), ("X2", "T", 10))
     actual = []
     for q in (1, 1 / 1024):
-        doc = boundary_document(q, 40)
-        doc["network"] = dict(
-            nodes={n: {} for n in ("S", "X1", "X2", "T")},
-            links=[
-                dict(source=s, target=t, capacity=c)
-                for s, t, c in [
-                    ("S", "X1", 100),
-                    ("S", "X2", 100),
-                    ("X1", "T", 30.0007),
-                    ("X2", "T", 10),
-                ]
-            ],
+        cfg = controller_inputs(
+            links, "^X", "^(S|T)$", (controller_demand("^S$", "^T$", 40),), q=q
         )
-        doc["demands"]["d"][0]["preset"] = "SHORTEST_PATHS_WCMP"
-        doc["routing"] = dict(igp_domain=dict(path="^X"), bgp_edge=dict(path="^(S|T)$"))
-        doc["wcmp_controller"] = dict(scope="next_hop")
-        p, _ = boundary_run(doc)
+        p = cfg.prepare()
         actual.append(
             tuple(
-                m.weight for m in p.demand_sets["d"].controller[0].programmed[0].members
+                m.weight
+                for m in p.rosters["d"].controller_tables[0].programmed[0].members
             )
         )
     assert actual == [(3, 1), (30721, 10240)]
 
 
-def test_msd_limit_stops_before_the_proportional_threshold():
-    doc = boundary_document(1 / 512, capacity=10)
-    doc["workflow"] = [
-        dict(
-            type="MaximumSupportedDemand",
-            name="m",
-            demand_set="d",
-            alpha_max=1,
-        )
-    ]
-    _, result = boundary_run(doc)
-    answer = result.steps[0].result
-    assert (F(answer.alpha_feasible.value), answer.search_status) == (F(1), "limit")
-    assert F(10) / F(doc["demands"]["d"][0]["volume"]) == 10
+def test_max_scale_limit_stops_before_the_proportional_threshold():
+    p = prepare(line(10), demands={"d": load(ECMP)}, units=UnitsSettings(1 / 512))
+    (answer,) = run_scale(MaxScaleQuery("d"), p, up_to=1)
+    assert (answer.scale, answer.stop_reason) == (F(1), "up_to")
+    assert F(10) / F(p.rosters["d"]._expansion_template[0].physical_volume) == 10

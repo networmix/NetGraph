@@ -1,92 +1,23 @@
-"""Command-line interface for NetGraph."""
+"""Command-line interface for NetGraph model files."""
 
 from __future__ import annotations
 
 import argparse
 import logging
 import os
+import signal
 import stat
 import sys
-from contextlib import contextmanager
-from dataclasses import replace
-from enum import Enum
+from contextlib import ExitStack, nullcontext
+from io import TextIOWrapper
 from pathlib import Path
-from statistics import median
-from time import perf_counter
-from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional
+from select import select
+from tempfile import TemporaryFile, mkstemp
 
-from ngraph.logging import get_logger, set_global_log_level, setup_root_logger
-from ngraph.utils.output_paths import (
-    ensure_parent_dir,
-    results_path_for_run,
-)
-
-if TYPE_CHECKING:
-    from ngraph.model.selectors import Selector
-    from ngraph.workflow.base import WorkflowStep
-
-logger = get_logger(__name__)
-
-
-def _format_table(
-    headers: List[str],
-    rows: List[List[str]],
-    min_width: int = 8,
-    max_col_width: Optional[int] = None,
-) -> str:
-    """Format data as a simple ASCII table.
-
-    Args:
-        headers: Column labels, one per column.
-        rows: One list of cell values per row, each the same length as
-            ``headers``.
-        min_width: Floor for every column width, in characters.
-        max_col_width: Clip longer cells to this width with a trailing "...".
-            None leaves cells unclipped.
-
-    Returns:
-        The rendered table, or "" when ``rows`` is empty.
-    """
-    if not rows:
-        return ""
-
-    def clip(val: Any) -> str:
-        s = str(val)
-        if max_col_width is not None and len(s) > max_col_width:
-            return s[: max_col_width - 3] + "..."
-        return s
-
-    clipped_headers = [clip(h) for h in headers]
-    clipped_rows = [[clip(item) for item in row] for row in rows]
-
-    # Widths come from the clipped content, not the originals.
-    all_data = [clipped_headers] + clipped_rows
-    col_widths = []
-    for col_idx in range(len(clipped_headers)):
-        max_width = max(len(str(row[col_idx])) for row in all_data)
-        col_widths.append(max(max_width, min_width))
-
-    def format_row(row_data: List[str]) -> str:
-        return "   " + " | ".join(
-            f"{str(item):<{col_widths[i]}}" for i, item in enumerate(row_data)
-        )
-
-    lines = []
-    lines.append(format_row(clipped_headers))
-    lines.append("   " + "-+-".join("-" * width for width in col_widths))
-    for row in clipped_rows:
-        lines.append(format_row(row))
-
-    return "\n".join(lines)
-
-
-def _format_cost(value: int) -> str:
-    """Return an integer link cost with thousands separators: 1234 -> "1,234"."""
-    return f"{value:,}"
+from ngraph.logging import set_global_log_level, setup_root_logger
 
 
 def _result_mode(destination: Path) -> int:
-    """A results file keeps its mode, or gets the mode open() would give it."""
     try:
         return stat.S_IMODE(destination.stat().st_mode)
     except FileNotFoundError:
@@ -95,1088 +26,326 @@ def _result_mode(destination: Path) -> int:
         return 0o666 & ~umask
 
 
-def _format_duration(seconds: float) -> str:
-    """Format seconds as a short ASCII duration for logs.
-
-    Examples:
-        >>> [_format_duration(seconds) for seconds in (0.123, 1.234, 75.2)]
-        ['123.0 ms', '1.23 s', '1m 15.2s']
-    """
-    if seconds < 1.0:
-        return f"{seconds * 1000.0:.1f} ms"
-    if seconds < 60.0:
-        return f"{seconds:.2f} s"
-    minutes = int(seconds // 60)
-    rem = seconds - minutes * 60
-    return f"{minutes}m {rem:.1f}s"
-
-
-def _selector_label(selector: Selector) -> str:
-    """Return a selector's preview label: its path (``*`` without one), then its other parts.
-
-    Examples:
-        >>> from ngraph import Condition, MatchSpec, Selector
-        >>> _selector_label(Selector(path="^A"))
-        '^A'
-        >>> either = MatchSpec((Condition("role", "==", "edge"), Condition("tier", "==", 1)))
-        >>> _selector_label(Selector(path="^A", match=either))
-        '^A [match: role == edge or tier == 1]'
-        >>> _selector_label(Selector(path="^A", match=MatchSpec((Condition("role", "exists"),))))
-        '^A [match: role exists]'
-        >>> _selector_label(Selector(group_by="role"))
-        '* [group_by: role]'
-        >>> _selector_label(Selector(path="^A", active_only=False))
-        '^A [active_only: false]'
-    """
-
-    def text(value: Any) -> str:
-        if isinstance(value, (list, tuple)):
-            return "[" + ", ".join(str(item) for item in value) + "]"
-        return str(value)
-
-    parts = [selector.path if selector.path is not None else "*"]
-    if selector.match is not None:
-        conditions = f" {selector.match.logic} ".join(
-            f"{c.attr} {c.op}"
-            if c.op in ("exists", "not_exists")
-            else f"{c.attr} {c.op} {text(c.value)}"
-            for c in selector.match.conditions
-        )
-        parts.append(f"[match: {conditions}]")
-    if selector.group_by is not None:
-        parts.append(f"[group_by: {selector.group_by}]")
-    if selector.active_only is False:
-        parts.append("[active_only: false]")
-    return " ".join(parts)
-
-
-def _summarize_selector(selector: Selector, net: Any) -> Dict[str, Any]:
-    """Count what a selector matches with the selector engine, its active filter lifted.
-
-    Returns:
-        Dict with ``label``, ``groups``, ``nodes`` (all matches), ``enabled_nodes``
-        (the enabled ones among them) and ``labels`` (first five group labels), or
-        ``label`` and ``error`` when the selector engine refuses it (for example
-        a group key too long to write as text).
-    """
-    from ngraph.model.selectors import select_nodes
-
-    label = _selector_label(selector)
+def _copy_stdout(output) -> None:
+    stdout = sys.stdout
+    fd = stdout.fileno() if stdout is sys.__stdout__ else None
     try:
-        groups = select_nodes(
-            net, replace(selector, active_only=False), default_active_only=False
-        )
-    except (ValueError, OverflowError) as exc:
-        return {"label": label, "error": f"{type(exc).__name__}: {exc}"}
-    labels = list(groups.keys())
-    return {
-        "label": label,
-        "groups": len(labels),
-        "nodes": sum(len(nodes) for nodes in groups.values()),
-        "enabled_nodes": sum(
-            1 for nodes in groups.values() for nd in nodes if not nd.disabled
-        ),
-        "labels": labels[:5],
-    }
-
-
-def _summarize_node_matches(step: Any, net: Any) -> Dict[str, Dict[str, Any]]:
-    """Map each selector field of a workflow step to its match summary."""
-    from ngraph.model.selectors import Selector
-
-    return {
-        name: _summarize_selector(value, net)
-        for name, value in vars(step).items()
-        if not name.startswith("_") and isinstance(value, Selector)
-    }
-
-
-def _match_text(info: Dict[str, Any]) -> str:
-    """``groups``/``nodes`` (``enabled``) of a summary, or its error."""
-    if "error" in info:
-        return f"ERROR {info['error']}"
-    return f"{info['groups']}g/{info['nodes']}n ({info['enabled_nodes']}e)"
-
-
-def _preview_text(info: Dict[str, Any]) -> str:
-    """One preview phrase of a summary, or its error."""
-    if "error" in info:
-        return f"ERROR {info['error']}"
-    return (
-        f"{info['groups']} groups, {info['nodes']} nodes "
-        f"({info['enabled_nodes']} enabled)"
-    )
-
-
-def _parameter_text(value: Any) -> str:
-    """A step parameter as text; native output options by their fields."""
-    import netgraph_core as ngc
-
-    from ngraph.export import _output_options
-
-    if isinstance(value, Enum):
-        return value.name
-    if isinstance(value, ngc.OutputOptions):
-        fields = ", ".join(f"{k}={v}" for k, v in _output_options(value).items())
-        return f"OutputOptions({fields})"
-    return str(value)
-
-
-def _print_network_structure(
-    network: Any, components_library: Any, detail: bool, active: Dict[str, bool]
-) -> float:
-    """Print network structure summary and return total enabled link capacity.
-
-    Args:
-        network: Network to summarize.
-        components_library: Components library used for hierarchy analysis.
-        detail: Print the full hierarchy, every violation, and per-node and
-            per-link tables instead of previews.
-        active: Whether each link (by key) is enabled: it and both of its end
-            nodes are enabled (``ngraph.hardware.link_active``). Every figure
-            below uses it.
-
-    Returns:
-        Total capacity across enabled links as a float. Returns 0.0 when
-        there are no enabled links.
-    """
-    nodes = network.nodes
-    links = network.links
-
-    print(f"   Total Nodes: {len(nodes):,}")
-    print(f"   Total Links: {len(links):,}")
-
-    enabled_nodes = [n for n in nodes.values() if not n.disabled]
-    disabled_nodes = [n for n in nodes.values() if n.disabled]
-    enabled_links = [link for key, link in links.items() if active[key]]
-    disabled_links = [link for key, link in links.items() if not active[key]]
-
-    # Per-node attached capacity and enabled-link counts, computed in a single
-    # O(E) pass shared by the detail-mode node table and the statistics block.
-    # Self-loops contribute once per link, matching per-node match semantics.
-    cap_by_node: Dict[str, float] = {}
-    link_count_by_node: Dict[str, int] = {}
-    for link in enabled_links:
-        endpoints = (
-            (link.source,) if link.source == link.target else (link.source, link.target)
-        )
-        for endpoint in endpoints:
-            cap_by_node[endpoint] = cap_by_node.get(endpoint, 0.0) + float(
-                link.capacity
-            )
-            link_count_by_node[endpoint] = link_count_by_node.get(endpoint, 0) + 1
-
-    enabled_nodes_pct = (len(enabled_nodes) / len(nodes) * 100.0) if nodes else 0.0
-    print(f"   Enabled Nodes: {len(enabled_nodes):,} ({enabled_nodes_pct:.1f}%)")
-    if disabled_nodes:
-        print(f"   Disabled Nodes: {len(disabled_nodes):,}")
-
-    enabled_links_pct = (len(enabled_links) / len(links) * 100.0) if links else 0.0
-    print(f"   Enabled Links: {len(enabled_links):,} ({enabled_links_pct:.1f}%)")
-    if disabled_links:
-        print(f"   Disabled Links: {len(disabled_links):,}")
-
-    if nodes:
-        pkg_logger = logging.getLogger("ngraph")
-        original_level = pkg_logger.level
-        pkg_logger.setLevel(logging.WARNING)
-        explorer = None
-        try:
-            from ngraph.explorer import NetworkExplorer
-
-            # Use non-strict validation so hierarchy is printable even with issues
-            explorer = NetworkExplorer.explore_network(
-                network, components_library, strict_validation=False
-            )
-            print("\n   Network Hierarchy:")
-            print(
-                "   Legend: counts include disabled nodes/links; cost/power are\n"
-                "           aggregated from components if defined."
-            )
-            # Keep the printed tree shallow in non-detailed mode for readability
-            explorer.print_tree(
-                max_depth=2 if not detail else None,
-                skip_leaves=not detail,
-                detailed=detail,
-                max_external_lines=8 if detail else 4,
-                line_prefix="   ",
-            )
-        except ValueError as e:
-            # Invalid hardware (a count or a non-mapping value) is reported here.
-            print(f"   Network Hierarchy: Unable to analyze ({e})")
-        finally:
-            pkg_logger.setLevel(original_level)
-
-        if explorer is not None:
-            node_utils = explorer.get_node_utilization()
-            link_issues = explorer.get_link_issues()
-
-            cap_viol = [u for u in node_utils if u.capacity_violation]
-            port_viol = [u for u in node_utils if u.ports_violation]
-
-            print("\n   Validation & Hardware Utilization:")
-            print(
-                f"     nodes with capacity violations: {len(cap_viol):,}; ports violations: {len(port_viol):,}"
-            )
-
-            if cap_viol:
-                cap_viol_sorted = sorted(
-                    cap_viol,
-                    key=lambda u: (u.capacity_utilization, u.node_name),
-                    reverse=True,
-                )
-                top = cap_viol_sorted if detail else cap_viol_sorted[:10]
-                rows: list[list[str]] = []
-                for u in top:
-                    rows.append(
-                        [
-                            u.node_name,
-                            str(u.component_name or "-"),
-                            f"{u.hw_count:g}",
-                            f"{u.capacity_supported:,.1f}",
-                            f"{u.attached_capacity_active:,.1f}",
-                            f"{u.capacity_utilization:,.2f}",
-                        ]
-                    )
-                print("     Over-capacity nodes:")
-                tbl = _format_table(
-                    [
-                        "Node",
-                        "Component",
-                        "HW Cnt",
-                        "Supported",
-                        "Attached",
-                        "Util",
-                    ],
-                    rows,
-                    max_col_width=48,
-                )
-                print("\n".join(f"       {ln}" for ln in tbl.split("\n")))
-                if not detail and len(cap_viol_sorted) > len(top):
-                    print(f"       ... and {len(cap_viol_sorted) - len(top)} more")
-
-            if detail and port_viol:
-                port_sorted = sorted(
-                    port_viol,
-                    key=lambda u: (u.ports_utilization, u.node_name),
-                    reverse=True,
-                )
-                rows2: list[list[str]] = []
-                for u in port_sorted:
-                    rows2.append(
-                        [
-                            u.node_name,
-                            str(u.component_name or "-"),
-                            f"{u.hw_count:g}",
-                            f"{u.ports_available:,.1f}",
-                            f"{u.ports_used:,.1f}",
-                            f"{u.ports_utilization:,.2f}",
-                        ]
-                    )
-                print("     Port capacity violations:")
-                tbl2 = _format_table(
-                    [
-                        "Node",
-                        "Component",
-                        "HW Cnt",
-                        "Ports Avail",
-                        "Ports Used",
-                        "Util",
-                    ],
-                    rows2,
-                    max_col_width=48,
-                )
-                print("\n".join(f"       {ln}" for ln in tbl2.split("\n")))
-
-            if link_issues:
-                issues = link_issues if detail else link_issues[:10]
-                rows3: list[list[str]] = []
-                for iss in issues:
-                    rows3.append(
-                        [
-                            iss.source,
-                            iss.target,
-                            f"{iss.capacity:,.1f}",
-                            f"{iss.limit:,.1f}",
-                            iss.reason,
-                        ]
-                    )
-                print(f"     links exceeding per-end HW capacity: {len(link_issues):,}")
-                tbl3 = _format_table(
-                    ["Source", "Target", "Capacity", "Limit", "Reason"], rows3
-                )
-                print("\n".join(f"       {ln}" for ln in tbl3.split("\n")))
-                if not detail and len(link_issues) > len(issues):
-                    print(f"       ... and {len(link_issues) - len(issues)} more")
-
-    if detail:
-        if nodes:
-            print("\n   Nodes:")
-            node_rows = []
-            for node_name in sorted(nodes.keys()):
-                node = nodes[node_name]
-                status = "disabled" if node.disabled else "enabled"
-
-                node_capacity = cap_by_node.get(node_name, 0.0)
-                node_link_count = link_count_by_node.get(node_name, 0)
-
-                capacity_str = f"{node_capacity:,.0f}" if node_capacity > 0 else "0"
-
-                node_rows.append(
-                    [node_name, status, capacity_str, str(node_link_count)]
-                )
-
-            node_table = _format_table(
-                ["Node", "Status", "Tot. Capacity", "Links"], node_rows
-            )
-            print(node_table)
-
-        if links:
-            print("\n   Links:")
-            link_rows = []
-            for link_id, link in links.items():
-                status = "enabled" if active[link_id] else "disabled"
-                capacity = f"{link.capacity:,.0f}"
-                cost = _format_cost(link.cost)
-
-                link_rows.append([link.source, link.target, status, capacity, cost])
-
-            link_table = _format_table(
-                ["Source", "Target", "Status", "Capacity", "Cost"], link_rows
-            )
-            print(link_table)
-
-    total_enabled_link_capacity: float = 0.0
-    if links:
-        link_caps = [float(link.capacity) for link in enabled_links]
-        if link_caps:
-            total_enabled_link_capacity = float(sum(link_caps))
-            print("\n   Link Capacity Statistics:")
-            cap_table = _format_table(
-                ["Metric", "Value"],
-                [
-                    ["Min", f"{min(link_caps):,.1f}"],
-                    ["Max", f"{max(link_caps):,.1f}"],
-                    ["Mean", f"{sum(link_caps) / len(link_caps):,.1f}"],
-                    ["Median", f"{median(link_caps):,.1f}"],
-                    ["Total", f"{total_enabled_link_capacity:,.1f}"],
-                ],
-            )
-            print(cap_table)
-
-    if nodes and links:
-        print("\n   Node Capacity Statistics:")
-        # Only include nodes with enabled links attached
-        node_capacities = [cap_by_node[n] for n in nodes if cap_by_node.get(n, 0.0) > 0]
-
-        if node_capacities:
-            node_cap_table = _format_table(
-                ["Metric", "Value"],
-                [
-                    ["Min", f"{min(node_capacities):,.1f}"],
-                    ["Max", f"{max(node_capacities):,.1f}"],
-                    ["Mean", f"{sum(node_capacities) / len(node_capacities):,.1f}"],
-                    ["Median", f"{median(node_capacities):,.1f}"],
-                    ["Total", f"{sum(node_capacities):,.1f}"],
-                ],
-            )
-            print(node_cap_table)
-
-    return total_enabled_link_capacity
-
-
-def _print_risk_groups(network: Any, detail: bool) -> None:
-    """Print the risk group count and names (first five unless ``detail``).
-
-    Args:
-        network: Network instance containing optional ``risk_groups`` mapping.
-        detail: When True, list individual group names; otherwise show a preview.
-    """
-    print("\n3. RISK GROUPS")
-    print("-" * 30)
-    if network.risk_groups:
-        print(f"   Total: {len(network.risk_groups)}")
-        if detail:
-            for rg_name, rg in network.risk_groups.items():
-                status = "disabled" if rg.disabled else "enabled"
-                print(f"     {rg_name} ({status})")
-        else:
-            risk_items = list(network.risk_groups.items())[:5]
-            for rg_name, rg in risk_items:
-                status = "disabled" if rg.disabled else "enabled"
-                print(f"     {rg_name} ({status})")
-            if len(network.risk_groups) > 5:
-                remaining = len(network.risk_groups) - 5
-                print(f"     ... and {remaining} more")
-    else:
-        print("   Total: 0")
-
-
-def _print_components_library(components_library: Any, detail: bool) -> None:
-    """Print the component count and names (first five unless ``detail``).
-
-    Args:
-        components_library: Components library with ``components`` mapping.
-        detail: When True, list all component names; otherwise show a preview.
-    """
-    print("\n4. COMPONENTS LIBRARY")
-    print("-" * 30)
-    comp_count = len(components_library.components)
-    print(f"   Total: {comp_count}")
-    if components_library.components:
-        if detail:
-            for comp_name in components_library.components.keys():
-                print(f"     {comp_name}")
-        else:
-            comp_items = list(components_library.components.keys())[:5]
-            for comp_name in comp_items:
-                print(f"     {comp_name}")
-            if comp_count > 5:
-                remaining = comp_count - 5
-                print(f"     ... and {remaining} more")
-
-
-def _print_failure_policies(failure_policies: Any, detail: bool) -> None:
-    """Print named failure policies and optional per-mode details.
-
-    Args:
-        failure_policies: Collection of failure policies under ``policies``.
-        detail: When True, also show the first three modes of each policy
-            and the first three rules of each mode.
-    """
-    print("\n5. FAILURE POLICIES")
-    print("-" * 30)
-    policy_count = len(failure_policies)
-    print(f"   Total: {policy_count}")
-    if failure_policies:
-        policy_items = list(failure_policies.items())[:5]
-        for policy_name, policy in policy_items:
-            mode_count = len(policy.modes)
-            print(
-                f"     {policy_name}: {mode_count} mode{'s' if mode_count != 1 else ''}"
-            )
-            if detail and mode_count > 0:
-                for mi, mode in enumerate(policy.modes[:3]):
-                    rule_count = len(mode.rules)
-                    print(
-                        f"       {mi + 1}. weight={mode.weight:g} | {rule_count} rule{'s' if rule_count != 1 else ''}"
-                    )
-                    for ri, rule in enumerate(mode.rules[:3]):
-                        extra = (
-                            f" count={rule.count}"
-                            if rule.mode == "choice"
-                            else (
-                                f" p={rule.probability}"
-                                if rule.mode == "random"
-                                else ""
-                            )
-                        )
-                        print(f"           - {ri + 1}. {rule.scope} {rule.mode}{extra}")
-                    if rule_count > 3:
-                        print(f"           ... and {rule_count - 3} more rules")
-        if policy_count > 5:
-            remaining = policy_count - 5
-            print(f"     ... and {remaining} more")
-
-
-def _print_demand_sets(
-    network: Any, ds: Any, detail: bool, total_enabled_link_capacity: float
-) -> None:
-    """Print demand sets summary and capacity-vs-demand ratio if available.
-
-    Selectors are counted and previewed one entry per whole selector (keyed by
-    its repr), so two selectors that share a path stay apart.
-
-    Args:
-        network: Network instance for node selection previews.
-        ds: Demand set collection to summarize.
-        detail: Whether to print detailed tables.
-        total_enabled_link_capacity: Sum of capacities of enabled links.
-    """
-    print("\n6. DEMAND SETS")
-    print("-" * 30)
-    set_count = len(ds)
-    print(f"   Total: {set_count}")
-    if not ds:
-        return
-
-    # Totals across all sets print before the per-set breakdown.
-    grand_total_demand = 0.0
-    grand_demand_count = 0
-    for demand_set in ds.values():
-        demands = demand_set.demands
-        grand_demand_count += len(demands)
-        for d in demands:
-            grand_total_demand += float(d.volume)
-
-    print("\n   Capacity vs Demand:")
-    print(f"     enabled link capacity: {total_enabled_link_capacity:,.1f}")
-    print(
-        f"     total demand (all sets): {grand_total_demand:,.1f} ({grand_demand_count:,} demands)"
-    )
-    if total_enabled_link_capacity > 0.0 and grand_total_demand > 0.0:
-        cap_per_demand = total_enabled_link_capacity / grand_total_demand
-        demand_util = grand_total_demand / total_enabled_link_capacity
-        print(f"     capacity/demand: {cap_per_demand:,.2f}x")
-        print(f"     demand/capacity: {demand_util:,.2%}")
-    else:
-        print("     ratio: N/A (zero capacity or zero demand)")
-
-    set_items = list(ds.items())[:5]
-    for set_name, demand_set in set_items:
-        demands = demand_set.demands
-        demand_count = len(demands)
-        total_volume = sum(d.volume for d in demands)
-        print(
-            f"     {set_name}: {demand_count} demand{'s' if demand_count != 1 else ''}"
-        )
-
-        selectors: Dict[str, Any] = {}
-        src_counts: Dict[str, int] = {}
-        tgt_counts: Dict[str, int] = {}
-        pair_counts: Dict[tuple[str, str], Dict[str, float | int]] = {}
-        for d in demands:
-            src_key, tgt_key = repr(d.source), repr(d.target)
-            selectors[src_key], selectors[tgt_key] = d.source, d.target
-            src_counts[src_key] = src_counts.get(src_key, 0) + 1
-            tgt_counts[tgt_key] = tgt_counts.get(tgt_key, 0) + 1
-            stats = pair_counts.setdefault(
-                (src_key, tgt_key), {"count": 0, "volume": 0.0}
-            )
-            stats["count"] = int(stats["count"]) + 1
-            stats["volume"] = float(stats["volume"]) + float(d.volume)
-
-        if detail:
-            print(f"       total demand: {total_volume:,.0f}")
-            print(
-                f"       unique source patterns: {len(src_counts)}; unique target patterns: {len(tgt_counts)}"
-            )
-
-            rows: list[list[str]] = []
-            for (src_key, tgt_key), stats in list(pair_counts.items())[:10]:
-                src_info = _summarize_selector(selectors[src_key], network)
-                tgt_info = _summarize_selector(selectors[tgt_key], network)
-                label_preview = ", ".join(src_info.get("labels", [])) or "-"
-                rows.append(
-                    [
-                        src_info["label"],
-                        tgt_info["label"],
-                        str(int(stats["count"])),
-                        f"{float(stats['volume']):,.0f}",
-                        _match_text(src_info),
-                        _match_text(tgt_info),
-                        label_preview,
-                    ]
-                )
-            if rows:
-                print("       Demand patterns:")
-                table = _format_table(
-                    [
-                        "Source Pattern",
-                        "Target Pattern",
-                        "Demands",
-                        "Total",
-                        "Src Match",
-                        "Tgt Match",
-                        "Src Labels",
-                    ],
-                    rows,
-                )
-                print("\n".join(f"         {line}" for line in table.split("\n")))
-
-            top_n = 5
-            sorted_demands = sorted(
-                demands,
-                key=lambda d: float(d.volume),
-                reverse=True,
-            )[:top_n]
-            if sorted_demands:
-                print("       Top demands (by offered volume):")
-                top_rows = [
-                    [
-                        _selector_label(d.source),
-                        _selector_label(d.target),
-                        f"{float(d.volume):,.1f}",
-                        str(d.priority),
-                    ]
-                    for d in sorted_demands
-                ]
-                top_table = _format_table(
-                    ["Source", "Target", "Offered", "Priority"],
-                    top_rows,
-                )
-                print("\n".join(f"         {line}" for line in top_table.split("\n")))
-
-            for i, demand in enumerate(demands[:3]):
-                print(
-                    f"       {i + 1}. {_selector_label(demand.source)} -> "
-                    f"{_selector_label(demand.target)} ({demand.volume})"
-                )
-            if demand_count > 3:
-                print(f"       ... and {demand_count - 3} more demands")
-        else:
-            print(f"       total demand: {total_volume:,.0f}")
-            print("       Node selection preview:")
-            top_src = sorted(src_counts.items(), key=lambda kv: -kv[1])[:2]
-            top_tgt = sorted(tgt_counts.items(), key=lambda kv: -kv[1])[:2]
-            for role, top in (("source", top_src), ("target", top_tgt)):
-                for key, _ in top:
-                    info = _summarize_selector(selectors[key], network)
-                    print(f"         {role} {info['label']}: {_preview_text(info)}")
-
-    if set_count > 5:
-        remaining = set_count - 5
-        print(f"     ... and {remaining} more")
-
-
-def _print_workflow_steps(scenario: Any, detail: bool, network: Any) -> None:
-    """Print workflow steps with optional parameter and match details.
-
-    Args:
-        scenario: Scenario object providing the ``workflow`` sequence.
-        detail: When True, include step parameters and node match tables.
-        network: Network used to summarize the steps' selector fields.
-    """
-    from ngraph.workflow.base import step_name
-
-    print("\n7. WORKFLOW STEPS")
-    print("-" * 30)
-    step_count = len(scenario.workflow)
-    print(f"   Total: {step_count}")
-    if not scenario.workflow:
-        return
-    determinism = "deterministic" if scenario.seed is not None else "random"
-    if not detail:
-        workflow_rows = [
-            [str(i + 1), step_name(step), step.__class__.__name__, determinism]
-            for i, step in enumerate(scenario.workflow)
-        ]
-        # Column shows determinism (scenario-level), not the numeric step seed
-        workflow_table = _format_table(
-            ["#", "Name", "Type", "Determinism"], workflow_rows
-        )
-        print(workflow_table)
-
-        print("\n   Node selection preview:")
-        any_preview = False
-        for i, step in enumerate(scenario.workflow):
-            match_info = _summarize_node_matches(step, network)
-            if not match_info:
+        stdout.flush()
+    except OSError:
+        if fd is not None:
+            # A failed flush can retain bytes. Discard them at shutdown so
+            # Python cannot override the CLI's I/O failure status.
+            with open(os.devnull, "wb") as sink:
+                os.dup2(sink.fileno(), fd)
+        raise
+
+    # Keep the real stdout buffer empty while copying the document.
+    stream = stdout.buffer
+    for block in iter(lambda: output.read(65536), b""):
+        pending = memoryview(block)
+        while pending:
+            try:
+                count = stream.write(pending) if fd is None else os.write(fd, pending)
+            except BlockingIOError:
+                if fd is None:
+                    raise
+                select((), (fd,), ())
                 continue
-            any_preview = True
-            parts = [
-                f"{field_name}: {_preview_text(info)}"
-                for field_name, info in match_info.items()
-            ]
-            print(f"     {i + 1}. {step_name(step)}: " + "; ".join(parts))
-        if not any_preview:
-            print("     (no node selection fields in workflow steps)")
-    else:
-        for i, step in enumerate(scenario.workflow):
-            step_type = step.__class__.__name__
-            seed_info = (
-                f" (seed: {step.seed}, {determinism})"
-                if step.seed is not None
-                else f" ({determinism})"
+            if count is None or count <= 0:
+                raise OSError("stdout write made no progress")
+            pending = pending[count:]
+    if fd is None:
+        stream.flush()
+
+
+def _run_output(execute, destination: Path | None, stdout: bool) -> None:
+    if destination is None:
+        if stdout:
+            with TemporaryFile(mode="w+b") as output:
+                with TextIOWrapper(output, encoding="utf-8", newline="") as formatted:
+                    execute(formatted)
+                    formatted.flush()
+                    output.seek(0)
+                    _copy_stdout(output)
+        else:
+            execute(None)
+        return
+
+    staging_directory = destination.parent
+    while not staging_directory.exists():
+        staging_directory = staging_directory.parent
+    with ExitStack() as cleanup:
+        mask = None
+        # Unblock termination only once the staging file has a cleanup owner.
+        if hasattr(signal, "pthread_sigmask"):
+            mask = signal.pthread_sigmask(
+                signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM}
             )
-            print(f"     {i + 1}. {step_name(step)} ({step_type}){seed_info}")
-
-            param_rows = [
-                [key, _parameter_text(value)]
-                for key, value in step.__dict__.items()
-                if key not in ["name", "seed"] and not key.startswith("_")
-            ]
-            if param_rows:
-                param_table = _format_table(["Parameter", "Value"], param_rows)
-                indented_table = "\n".join(
-                    f"        {line}" for line in param_table.split("\n")
-                )
-                print(indented_table)
-
-            match_info = _summarize_node_matches(step, network)
-            if match_info:
-                rows: list[List[str]] = []
-                for field_name, info in match_info.items():
-                    if "error" in info:
-                        rows.append([field_name, info["label"], "ERROR", info["error"]])
-                    else:
-                        label_preview = (
-                            ", ".join(info["labels"]) if info["labels"] else "-"
-                        )
-                        rows.append(
-                            [
-                                field_name,
-                                info["label"],
-                                f"{info['groups']} groups / {info['nodes']} nodes",
-                                f"{info['enabled_nodes']} enabled; labels: {label_preview}",
-                            ]
-                        )
-                print("        Node matches:")
-                match_table = _format_table(
-                    ["Field", "Pattern", "Matches", "Details"], rows
-                )
-                indented = "\n".join(
-                    f"        {line}" for line in match_table.split("\n")
-                )
-                print(indented)
-                if all(
-                    (info.get("nodes", 0) == 0) and ("error" not in info)
-                    for info in match_info.values()
-                ):
-                    print("        WARNING: No nodes matched for the given patterns")
+        try:
+            fd, temporary = mkstemp(
+                prefix=f".{destination.name}.", suffix=".tmp", dir=staging_directory
+            )
+            cleanup.callback(Path(temporary).unlink, missing_ok=True)
+            output = cleanup.enter_context(
+                os.fdopen(fd, "w", encoding="utf-8", newline="")
+            )
+        finally:
+            if mask is not None:
+                signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+        execute(output)
+        output.close()
+        os.chmod(temporary, _result_mode(destination))
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(temporary, destination)
 
 
-def _inspect_scenario(path: Path, detail: bool = False) -> None:
-    """Load and validate a scenario file, then print a sectioned summary.
+def _run(args: argparse.Namespace) -> None:
+    from netlab_model import Place, Refusal, Refused, question_order, read_model
 
-    Exits with status 1 when the file is missing or fails to load.
+    from ngraph import InputError
+    from ngraph.analysis.flow_results import Outputs
+    from ngraph.frontend._answers import execute
 
-    Args:
-        path: Scenario YAML file.
-        detail: Include full node and link tables, all names, and step
-            parameters.
-    """
-    from ngraph.hardware import link_active
-    from ngraph.scenario import Scenario
+    stdout = args.results == "-"
+    destination = (
+        None
+        if args.no_results or stdout
+        else Path(args.results or f"{args.model.stem}.answers.json")
+    )
+    from ngraph.profiling._profiler import _StepProfiler, _top_functions
 
-    logger.info(f"Inspecting scenario from: {path}")
-    _start_time = perf_counter()
+    profiler = None
+
+    question = ""
+
+    def question_step(name, kind):
+        nonlocal question
+        question = name
+        return nullcontext() if profiler is None else profiler.profile_step(name, kind)
+
+    def answer(output):
+        execute(
+            model,
+            entries,
+            output=output,
+            outputs=Outputs(
+                **{
+                    name: getattr(args, name)
+                    for name in Outputs.__dataclass_fields__
+                    if hasattr(args, name)
+                }
+            ),
+            delay_questions=delay_questions,
+            hook=question_step,
+            workers=args.workers,
+        )
+
+    previous = signal.signal(signal.SIGTERM, signal.default_int_handler)
+    publication_error = None
     try:
-        yaml_text = path.read_text()
-        logger.info("✓ YAML file loaded")
-
-        scenario = Scenario.from_yaml(yaml_text)
-        logger.debug(
-            "Scenario loaded: nodes=%d, links=%d, steps=%d, policies=%d, demand_sets=%d",
-            len(scenario.network.nodes),
-            len(scenario.network.links),
-            len(scenario.workflow),
-            len(scenario.failure_policies),
-            len(scenario.demand_sets),
-        )
-        logger.info("✓ Scenario validated")
-
-        print("\n" + "=" * 60)
-        print("NETGRAPH SCENARIO INSPECTION")
-        print("=" * 60)
-
-        network = scenario.network
-        nodes = network.nodes
-        links = network.links
-        active = {key: link_active(network, link) for key, link in links.items()}
-        enabled_nodes = [n for n in nodes.values() if not n.disabled]
-        enabled_links = [lk for key, lk in links.items() if active[key]]
-        en_nodes_pct = (len(enabled_nodes) / len(nodes) * 100.0) if nodes else 0.0
-        en_links_pct = (len(enabled_links) / len(links) * 100.0) if links else 0.0
-        total_enabled_capacity = float(sum(float(lk.capacity) for lk in enabled_links))
-
-        ds = scenario.demand_sets
-        set_count = len(ds)
-        total_demands = 0
-        total_demand_volume = 0.0
-        for demand_set in ds.values():
-            demands = demand_set.demands
-            total_demands += len(demands)
-            for d in demands:
-                total_demand_volume += float(d.volume)
-
-        util = (
-            (total_demand_volume / total_enabled_capacity)
-            if total_enabled_capacity > 0
-            else 0.0
-        )
-
-        rg_total = len(network.risk_groups)
-        rg_disabled = sum(1 for rg in network.risk_groups.values() if rg.disabled)
-
-        print("\nOVERVIEW")
-        print("-" * 30)
-        rows: List[List[str]] = [
-            ["Nodes", f"{len(nodes):,}"],
-            ["Links", f"{len(links):,}"],
-            [
-                "Enabled",
-                f"{len(enabled_nodes):,} nodes ({en_nodes_pct:.1f}%), {len(enabled_links):,} links ({en_links_pct:.1f}%)",
-            ],
-            ["Capacity (enabled)", f"{total_enabled_capacity:,.1f}"],
-            [
-                "Demand (all sets)",
-                f"{total_demand_volume:,.1f} ({total_demands:,} demands across {set_count} sets)",
-            ],
-            ["Utilization", f"{util:,.2%}"],
-            ["Risk groups", f"{rg_total} total; {rg_disabled} disabled"],
-            ["Workflow steps", f"{len(scenario.workflow)}"],
-        ]
-        overview_table = _format_table(["Metric", "Value"], rows, max_col_width=64)
-        print(overview_table)
-
-        print("\n1. SCENARIO METADATA")
-        print("-" * 30)
-        if scenario.seed is not None:
-            print(f"   Seed: {scenario.seed} (deterministic)")
-            print(
-                "   All workflow step seeds are derived deterministically from scenario seed"
-            )
-        else:
-            print("   Seed: None (non-deterministic)")
-            print("   Workflow step seeds will be random on each run")
-
-        print("\n2. NETWORK STRUCTURE")
-        print("-" * 30)
-        total_enabled_link_capacity = _print_network_structure(
-            network, scenario.components_library, detail, active
-        )
-        _print_risk_groups(network, detail)
-        _print_components_library(scenario.components_library, detail)
-        _print_failure_policies(scenario.failure_policies, detail)
-        _print_demand_sets(
-            network, scenario.demand_sets, detail, total_enabled_link_capacity
-        )
-        _print_workflow_steps(scenario, detail, network)
-
-        print("\n" + "=" * 60)
-        print("INSPECTION COMPLETE")
-        print("=" * 60)
-
-        if scenario.workflow:
-            print(
-                f"\nReady to run with {len(scenario.workflow)} workflow step{'s' if len(scenario.workflow) != 1 else ''}"
-            )
-            print(f"Usage: python -m ngraph run {path}")
-        else:
-            print("\nNo workflow steps defined")
-
-        _elapsed = perf_counter() - _start_time
-        logger.info(f"Scenario inspection completed in {_format_duration(_elapsed)}")
-
-    except FileNotFoundError:
-        print(f"❌ ERROR: Scenario file not found: {path}", file=sys.stderr)
-        sys.exit(1)
-    except Exception as e:
-        logger.error(f"Failed to inspect scenario: {e}")
-        print("❌ ERROR: Failed to inspect scenario", file=sys.stderr)
-        print(f"  {type(e).__name__}: {e}", file=sys.stderr)
-        sys.exit(1)
-
-
-def _run_scenario(
-    path: Path,
-    results_override: Optional[Path],
-    no_results: bool,
-    stdout: bool,
-    keys: Optional[list[str]] = None,
-    profile: bool = False,
-    profile_memory: bool = False,
-    output_dir: Optional[Path] = None,
-) -> None:
-    """Execute a prepared scenario and project its result exactly once.
-
-    Selected keys filter only the export, in declaration order. Their original
-    execution_order values are retained, so a filtered export can have gaps.
-    File output replaces the destination atomically after complete encoding.
-    """
-    import tempfile
-
-    from ngraph.export import _encode_json
-    from ngraph.scenario import Scenario, prepare, run
-    from ngraph.workflow.base import step_name
-
-    logger.info("Loading scenario from: %s", path)
-    started = perf_counter()
-    try:
-        scenario = Scenario.from_yaml(path.read_text())
-        if keys:
-            names = {step_name(step) for step in scenario.workflow}
-            unknown = sorted(set(keys) - names)
-            if unknown:
-                raise ValueError(
-                    f"Unknown step name(s) in --keys: {', '.join(unknown)}"
+        model = read_model(args.model, args.library)
+        entries = question_order(model, args.question)
+        table = model.questions
+        questions = {name: row for row, name in enumerate(table.addresses)}
+        kinds = table.column("type")
+        for name in entries:
+            if kinds.value_at(questions[name]) == "loss_over_time":
+                print(
+                    f"Question {name!r}: time questions run with `netlab run` "
+                    "(with `netlab[sim]` installed).",
+                    file=sys.stderr,
                 )
-        prepared = prepare(scenario)
-        if profile:
-            from ngraph.profiling.profiler import (
-                PerformanceProfiler,
-                PerformanceReporter,
-            )
-
-            profiler = PerformanceProfiler(track_memory=profile_memory)
-            profiler.start_scenario()
-
-            @contextmanager
-            def profile_step(step: WorkflowStep) -> Iterator[None]:
-                with profiler.profile_step(step_name(step), type(step).__name__):
-                    yield
-
-            result = run(prepared, step_hook=profile_step)
-            profiler.end_scenario()
-            profiler.analyze_performance()
-            print(
-                "\n" + PerformanceReporter(profiler.results).generate_report(),
-                file=sys.stderr,
-            )
-        else:
-            result = run(prepared)
-        print("✅ Scenario execution completed", file=sys.stderr)
-        if not no_results or stdout:
-            if keys:
-                selected = set(keys)
-                result = replace(
-                    result,
-                    steps=tuple(step for step in result.steps if step.name in selected),
+                raise SystemExit(1)
+        delay_questions = None
+        if args.delay_distribution:
+            if args.question:
+                # question_order has already checked that each name selects one leaf.
+                delay_questions = {
+                    table.addresses[int(table.rows((name,))[0])]
+                    for name in args.question
+                }
+            else:
+                delay_questions = {
+                    name
+                    for name in entries
+                    if kinds.value_at(questions[name]) == "placement"
+                }
+                if not delay_questions:
+                    raise Refused(
+                        (
+                            Refusal(
+                                "engine-refused",
+                                "--delay-distribution requires at least one placement question",
+                                (Place(str(args.model), key_path=("questions",)),),
+                            ),
+                        )
+                    )
+        if args.profile:
+            profiler = _StepProfiler(track_memory=args.profile == "memory")
+        _run_output(answer, destination, stdout)
+    except InputError as error:
+        if (
+            len(error.path) != 2
+            or error.path[0] != "outputs"
+            or not error.reason.startswith("cannot publish ")
+        ):
+            raise
+        publication_error = error
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+        if profiler is not None:
+            print("QUESTION PROFILE", file=sys.stderr)
+            for row in profiler.steps:
+                print(
+                    f"{row.step_name} ({row.step_type})  wall {row.wall_time:.3f}s  CPU {row.cpu_time:.3f}s",
+                    file=sys.stderr,
                 )
-            text = _encode_json(result)
-            if not no_results:
-                destination = results_path_for_run(path, output_dir, results_override)
-                ensure_parent_dir(destination)
-                descriptor, temporary = tempfile.mkstemp(
-                    prefix=f".{destination.name}.",
-                    suffix=".tmp",
-                    dir=destination.parent,
-                )
-                try:
-                    with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-                        output.write(text)
-                        output.write("\n")
-                    os.chmod(temporary, _result_mode(destination))
-                    os.replace(temporary, destination)
-                finally:
-                    Path(temporary).unlink(missing_ok=True)
-                print(f"✅ Results written to: {destination}", file=sys.stderr)
-            if stdout:
-                print(text)
-        logger.info(
-            "Scenario run completed in %s", _format_duration(perf_counter() - started)
+                if row.memory_peak is not None:
+                    print(
+                        f"  peak traced memory {int(row.memory_peak)} bytes",
+                        file=sys.stderr,
+                    )
+                if row.cprofile_stats is not None:
+                    for name, time, calls in _top_functions(row.cprofile_stats, 5):
+                        print(f"  {time:.6f}s  {calls} calls  {name}", file=sys.stderr)
+
+    if publication_error is not None:
+        flag = str(publication_error.path[1]).replace("_", "-")
+        reason = publication_error.reason.removeprefix("cannot publish ").replace(
+            "use edge_flows", "use --edge-flows"
         )
-    except FileNotFoundError:
-        print(f"❌ ERROR: Scenario file not found: {path}", file=sys.stderr)
-        raise SystemExit(1) from None
-    except Exception as exc:
-        logger.error("Failed to run scenario: %s: %s", type(exc).__name__, exc)
         print(
-            f"❌ ERROR: Failed to run scenario: {type(exc).__name__}: {exc}",
-            file=sys.stderr,
+            f"Question {question!r}: cannot publish --{flag} {reason}", file=sys.stderr
         )
-        raise SystemExit(1) from None
+        raise SystemExit(1)
 
 
-def main(argv: Optional[List[str]] = None) -> None:
-    """Entry point for the ``ngraph`` command.
+def _logging_options(parser: argparse.ArgumentParser, default=None) -> None:
+    level = parser.add_mutually_exclusive_group()
+    level.add_argument(
+        "-v",
+        "--verbose",
+        dest="level",
+        action="store_const",
+        const=logging.DEBUG,
+        default=default,
+        help="Show detailed diagnostics",
+    )
+    level.add_argument(
+        "--quiet",
+        dest="level",
+        action="store_const",
+        const=logging.WARNING,
+        default=default,
+        help="Show warnings and errors only",
+    )
 
-    Prints help and exits with status 0 when no arguments are given.
 
-    Args:
-        argv: Arguments without the program name. If ``None``,
-            ``sys.argv[1:]`` is used.
-    """
+def _positive_workers(value: str) -> int:
+    try:
+        count = int(value)
+    except ValueError:
+        count = 0
+    if count < 1:
+        raise argparse.ArgumentTypeError("expected a positive integer")
+    return count
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Run the command line with the supplied arguments."""
     parser = argparse.ArgumentParser(
-        prog="ngraph",
-        description="Run and analyze network scenarios.",
+        prog="ngraph", description="Run and inspect NetLab network models."
     )
-
-    parser.add_argument(
-        "--verbose", "-v", action="store_true", help="Enable debug logging"
+    _logging_options(parser, logging.INFO)
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run", help="Answer a model's questions")
+    inspect = commands.add_parser("inspect", help="Show a model's resolved structure")
+    for command in (run, inspect):
+        command.add_argument("model", type=Path, help="Model YAML file")
+        command.allow_abbrev = False
+        command.add_argument(
+            "--library",
+            type=Path,
+            action="append",
+            default=[],
+            metavar="FILE",
+            help="Read definitions from this library; may be repeated",
+        )
+        _logging_options(command, argparse.SUPPRESS)
+    run.add_argument(
+        "--question",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="Run a question and its dependencies",
     )
-    parser.add_argument(
-        "--quiet", action="store_true", help="Show only warnings and errors in logs"
-    )
-
-    subparsers = parser.add_subparsers(
-        dest="command",
-        required=True,
-        title="Available commands",
-        metavar="{run,inspect}",
-        help="Available commands",
-    )
-
-    run_parser = subparsers.add_parser("run", help="Run a scenario")
-    run_parser.add_argument("scenario", type=Path, help="Path to scenario YAML")
-    run_parser.add_argument(
+    for name, help_text in {
+        "loads": "Keep aggregate directed loads",
+        "edge_flows": "Keep directed flows per row",
+        "residual": "Keep residual capacities",
+        "edge_reservations": "Keep reservations by edge",
+        "drops_by_edge": "Keep drops by edge",
+        "calls": "Keep native call readings",
+        "min_cut": "Keep minimum cuts",
+        "saturated_boundary_edges": "Keep saturated boundary edges",
+        "by_source": "Keep flows by source",
+        "by_tunnel": "Keep flows by tunnel",
+        "plan": "Keep tunnel plans",
+        "cost": "Keep aggregate path costs",
+        "cost_distribution": "Keep delivered units by path cost (capacity may report marginal costs)",
+        "delay_distribution": "Keep delivered units by one-way path delay on placement questions",
+        "forwarding": "Retain the installed forwarding during evaluation",
+    }.items():
+        run.add_argument(
+            "--" + name.replace("_", "-"), action="store_true", help=help_text
+        )
+    results = run.add_mutually_exclusive_group()
+    results.add_argument(
         "--results",
         "-r",
-        type=Path,
-        default=None,
-        help=(
-            "Export results to JSON file (default: <scenario_name>.results.json;"
-            " placed under --output when provided)"
-        ),
+        metavar="FILE",
+        help="Answers file (default: <model_stem>.answers.json); use - for stdout",
     )
-    run_parser.add_argument(
-        "--no-results",
-        action="store_true",
-        help="Disable results file generation",
+    results.add_argument(
+        "--no-results", action="store_true", help="Run without publishing answers"
     )
-    run_parser.add_argument(
-        "--stdout",
-        action="store_true",
-        help="Print results to stdout",
+    run.add_argument(
+        "--workers",
+        type=_positive_workers,
+        metavar="N",
+        help="Limit engine work to N threads",
     )
-    run_parser.add_argument(
-        "--keys",
-        "-k",
-        nargs="+",
-        help="Filter output to these workflow step names",
-    )
-    run_parser.add_argument(
+    run.add_argument(
         "--profile",
-        action="store_true",
-        help="Profile the run and print a per-step CPU report to stderr",
+        choices=("time", "memory"),
+        help="Profile executed questions on stderr, optionally tracing memory",
     )
-    run_parser.add_argument(
-        "--profile-memory",
-        action="store_true",
-        help="Also track peak memory per step (via tracemalloc)",
-    )
-
-    inspect_parser = subparsers.add_parser(
-        "inspect", help="Inspect and validate a scenario"
-    )
-    inspect_parser.add_argument("scenario", type=Path, help="Path to scenario YAML")
-    inspect_parser.add_argument(
+    inspect.add_argument(
         "--detail",
         "-d",
         action="store_true",
-        help="Show detailed information including complete node/link tables and step parameters",
-    )
-    run_parser.add_argument(
-        "--output",
-        "-o",
-        type=Path,
-        default=None,
-        help="Directory for the results file",
+        help="Show node and link tables and resolved demand leaves",
     )
 
-    effective_args = sys.argv[1:] if argv is None else argv
-    if not effective_args:
+    arguments = sys.argv[1:] if argv is None else argv
+    if not arguments:
         parser.print_help()
         raise SystemExit(0)
-
-    args = parser.parse_args(effective_args)
-    if args.command == "run" and args.profile_memory and not args.profile:
-        parser.error("--profile-memory requires --profile")
-
+    args = parser.parse_args(arguments)
     setup_root_logger()
-    if args.verbose:
-        set_global_log_level(logging.DEBUG)
-        logger.debug("Debug logging enabled")
-    elif args.quiet:
-        set_global_log_level(logging.WARNING)
-    else:
-        set_global_log_level(logging.INFO)
+    set_global_log_level(args.level)
+    from netlab_model import Refused
 
-    if args.command == "run":
-        _run_scenario(
-            path=args.scenario,
-            results_override=args.results,
-            no_results=args.no_results,
-            stdout=args.stdout,
-            keys=args.keys,
-            profile=args.profile,
-            profile_memory=args.profile_memory,
-            output_dir=args.output,
-        )
-    elif args.command == "inspect":
-        _inspect_scenario(args.scenario, args.detail)
+    try:
+        if args.command == "run":
+            _run(args)
+        else:
+            from ngraph.frontend._inspect import inspect as inspect_model
 
-
-if __name__ == "__main__":
-    main()
+            print(inspect_model(args.model, args.library, args.detail))
+    except KeyboardInterrupt:
+        print("Interrupted", file=sys.stderr)
+        raise SystemExit(130) from None
+    except (OSError, Refused) as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(1) from None
