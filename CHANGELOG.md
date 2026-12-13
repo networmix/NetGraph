@@ -5,7 +5,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.28.0] - 2026-12-13
 
-**BREAKING** NetGraph now reads NetLab-Model documents. Convert scenarios to models and workflow steps to named questions. Start with the [two-link example](README.md#how-much-can-two-links-carry).
+**BREAKING** NetGraph now reads NetLab-Model documents. Convert scenarios to models and workflow steps to named questions. Start with the [two-path example](README.md#run-the-two-path-model).
 
 ### Added
 

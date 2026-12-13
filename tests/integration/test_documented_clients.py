@@ -102,10 +102,32 @@ def test_documented_examples(page, tmp_path, monkeypatch):
     if page == "docs/reference/cli.md":
         _check_cli_reference(shell_outputs, tmp_path)
     elif page == "README.md":
-        (answer,) = read_answers(tmp_path / "quickstart.answers.json")["answers"]
-        assert answer["question"] == "flow"
-        (pair,) = answer["result"]["studies"][0]["cases"][0]["pairs"]
-        assert pair["result"]["delivered_units"] == 12
+        capacity, delivery = read_answers(tmp_path / "quickstart.answers.json")[
+            "answers"
+        ]
+        assert capacity["question"] == "capacity"
+        assert delivery["question"] == "delivery"
+        for answer in (capacity, delivery):
+            assert answer["q"] == 1
+            assert answer["rate_unit"] == "Gb/s"
+            (study,) = answer["result"]["studies"]
+            healthy, failed = study["cases"]
+            assert (healthy["index"], failed["index"]) == (0, 1)
+            assert healthy["down"]["links"] == []
+            assert failed["down"]["links"] == [{"link": "dc1-pop1"}]
+        for case, expected in zip(
+            capacity["result"]["studies"][0]["cases"], (200, 100), strict=True
+        ):
+            (pair,) = case["pairs"]
+            assert pair["result"]["delivered_units"] == expected
+        for case, expected in zip(
+            delivery["result"]["studies"][0]["cases"], ((40, 40), (0, 80)), strict=True
+        ):
+            (demand,) = case["demands"]
+            assert demand["offered_units"] == demand["delivered_units"] == 80
+            (row,) = case["rows"]
+            links = row["edge_flows"]["links"]
+            assert (links["dc1-pop1"]["DC1"], links["dc1-pop2"]["DC1"]) == expected
         assert any(
             output.startswith("Model quickstart.yaml\n") for output in shell_outputs
         )
