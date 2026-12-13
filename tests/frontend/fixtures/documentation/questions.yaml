@@ -1,0 +1,16 @@
+# questions.yaml
+network:
+  nodes: {a: {}, b: {}, c: {}, d: {}}
+  links:
+    ab: {ends: [a, b], capacity: 10}
+    bd: {ends: [b, d], capacity: 4}
+    ac: {ends: [a, c], capacity: 3}
+    cd: {ends: [c, d], capacity: 8}
+domains: {net: {nodes: "**", forwarding: {routing: shortest_paths}}}
+demands:
+  ad: {source: a, destination: d, rate: 2}
+questions:
+  flow: {type: max_flow, source: a, destination: d}
+  each: {type: max_flow, source: [a, b], destination: d, mode: pairwise}
+  most: {type: max_scale, resolution: 0.01, demands: ad}
+  scaled: {type: placement, demands: ad, scale: most}

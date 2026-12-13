@@ -1,0 +1,15 @@
+# cost.yaml
+components:
+  Chassis: {capex: 40000, power: 500, power_max: 650}
+  Optic100: {capex: 800, power: 4, power_max: 5}
+  Fibre: {capex_per_length: 1000, power: 0, power_max: 0}
+physical:
+  DC1: {}
+  DC2: {}
+  span: {ends: [DC1, DC2], length: 12, hardware: {component: Fibre}}
+network:
+  nodes:
+    site1: {location: DC1, nodes: {r: {hardware: {component: Chassis}}}}
+    site2: {location: DC2, nodes: {r: {hardware: {component: Chassis}}, spare: {}}}
+  links:
+    wan: {ends: [site1/r, site2/r], capacity: 100, via: span, hardware: {component: Optic100}}

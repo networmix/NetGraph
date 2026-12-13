@@ -1,0 +1,1738 @@
+
+# libraries), joined from the 19 parts the examples are cut from (ladder-3 with statement/ in place of its files);
+# its blueprints and components are in its library, statement/ladder-library.yaml.
+network:
+  nodes:
+    DC1:
+      location: DC1
+      nodes:
+        bldg:
+          count: 2
+          blueprint: building
+    DC2:
+      location: DC2
+      nodes:
+        plane:
+          count: 4
+          nodes:
+            dev:
+              count: 2
+        hall:
+          count: 2
+          blueprint: hall
+        hall[1]:
+          nodes:
+            rack:
+              count: 8
+        hall[2]:
+          nodes:
+            rack:
+              count: 4
+        agg:
+          count: 4
+      links:
+        spine-plane:
+          ends:
+          - hall/spine[$k]
+          - plane[$k]/dev
+          capacity: 100
+        rack-agg-1:
+          ends:
+          - hall[1]/rack[1..3]
+          - agg[1]
+          capacity: 10
+        rack-agg-2:
+          ends:
+          - hall[1]/rack[4..6]
+          - agg[2]
+          capacity: 10
+        rack-agg-3:
+          ends:
+          - - hall[1]/rack[7..8]
+            - hall[2]/rack[1]
+          - agg[3]
+          capacity: 10
+        rack-agg-4:
+          ends:
+          - hall[2]/rack[2..4]
+          - agg[4]
+          capacity: 10
+    DC3:
+      location: DC3
+    PoP1:
+      location: PoP1
+    PoP2:
+      location: PoP2
+  links:
+    dc1-dc2:
+      ends:
+      - DC1
+      - DC2
+      metric: 1
+      attrs:
+        layer: regional
+      links:
+        e11:
+          ends:
+          - DC1/bldg[1]/edge[1]
+          - DC2/plane[1]/dev[2]
+          capacity: 100
+        e12:
+          ends:
+          - DC1/bldg[1]/edge[2]
+          - DC2/plane[2]/dev[2]
+          capacity: 100
+        e21:
+          ends:
+          - DC1/bldg[2]/edge[1]
+          - DC2/plane[3]/dev[2]
+          capacity: 100
+        e22:
+          ends:
+          - DC1/bldg[2]/edge[2]
+          - DC2/plane[4]/dev[2]
+          capacity: 100
+    dc2-dc3:
+      ends:
+      - DC2
+      - DC3
+      metric: 2
+      attrs:
+        layer: regional
+      links:
+        planes:
+          ends:
+          - DC2/plane/dev[2]
+          - DC3
+          capacity: 75
+    dc1-pop1:
+      ends:
+      - DC1
+      - PoP1
+      metric: 5
+      links:
+        edge:
+          ends:
+          - DC1/bldg[1]/edge
+          - PoP1
+          capacity: 150
+    dc2-pop1:
+      ends:
+      - DC2
+      - PoP1
+      metric: 5
+      links:
+        plane:
+          ends:
+          - DC2/plane[1]/dev[2]
+          - PoP1
+          capacity: 300
+    dc2-pop2:
+      ends:
+      - DC2
+      - PoP2
+      metric: 5
+      links:
+        plane:
+          ends:
+          - DC2/plane[3]/dev[2]
+          - PoP2
+          capacity: 200
+    dc3-pop2:
+      capacity: 300
+
+      ends:
+      - DC3
+      - PoP2
+      metric: 5
+    pop1-pop2:
+      ends:
+      - PoP1
+      - PoP2
+      capacity: 600
+      metric: 10
+demands:
+  base:
+    demands:
+      dc1-dc3:
+        source: DC1/bldg/pod
+        destination: DC3
+        rate: 150
+        mode: pairwise
+      dc1-dc2:
+        source: DC1/bldg/pod
+        destination: DC2/hall/rack
+        rate: 100
+        mode: pairwise
+      dc2-dc3:
+        source: DC2/hall/rack
+        destination: DC3
+        rate: 100
+        mode: pairwise
+  pops:
+    demands:
+      pop1-pop2:
+        source: PoP1
+        destination: PoP2
+        rate: 500
+  gold:
+    demands:
+      dc1-dc3:
+        source: DC1/bldg/pod
+        destination: DC3
+        rate: 20
+        mode: pairwise
+      dc2-dc3:
+        source: DC2/hall/rack
+        destination: DC3
+        rate: 10
+        mode: pairwise
+  silver:
+    demands:
+      dc1-dc2:
+        source: DC1/bldg/pod
+        destination: DC2/hall/rack
+        rate: 60
+        mode: pairwise
+questions:
+  fit:
+    type: placement
+    demands: base
+  dc1-dc3-max:
+    type: max_flow
+    source: DC1/bldg/pod
+    target: DC3
+    mode: combine
+  configured:
+    type: placement
+    demands: base
+    outputs:
+      forwarding: true
+  bare:
+    type: placement
+    demands: base
+  blackout:
+    type: loss_over_time
+    demands: base
+    failures:
+    - dc2-dc3-cut
+  ports:
+    type: ports
+  cost:
+    type: CostPower
+  given-tables:
+    type: placement
+    demands: base
+    forwarding:
+      table: tables-b
+      domain:
+        DC1/bldg/pod: dc1
+        DC2/hall/rack: dc2
+  pops-fit:
+    type: placement
+    demands: pops
+    failures:
+    - dc2-pop2-cut
+  pops-fit-at-reach:
+    type: placement
+    demands: pops
+    failures:
+    - dc2-pop2-cut
+    capacities: reach
+  reach:
+    type: reach
+  power-space:
+    type: power_space
+  fit-classes:
+    type: placement
+    demands:
+    - gold
+    - silver
+    - base
+failures:
+  any-link:
+    links: '**'
+    any: 1
+  any-site:
+    nodes: '*'
+    any: 1
+  any-fiber-path:
+    physical: '**'
+    match:
+      attrs.kind: fiber_path
+    any: 1
+  any-duct:
+    domains: '**'
+    match:
+      attrs.kind: duct
+    any: 1
+  dc2-dc3-cut:
+    links: dc2-dc3
+  any-room:
+    physical: '**'
+    match:
+      attrs.kind: room
+    any: 1
+  any-dc2-dc3-path:
+    physical:
+    - dc2-dc3-path-a
+    - dc2-dc3-path-b
+    any: 1
+  any-shared:
+    domains: '**'
+    any: 1
+  dc2-pop2-cut:
+    links: dc2-pop2
+  any-two-fiber-paths:
+    physical: '**'
+    match:
+      attrs.kind: fiber_path
+    any: 2
+requirements:
+  no-loss:
+    question: fit
+    failures:
+    - any-link
+    - any-site
+    max_loss: 0
+  at-most-50:
+    question: fit
+    failures:
+    - any-link
+    - any-site
+    max_loss: 50
+  bare-no-loss:
+    question: bare
+    failures:
+    - any-link
+    - any-site
+    max_loss: 0
+  physical-cuts:
+    question: fit
+    failures:
+    - any-fiber-path
+    - any-duct
+    max_loss: 0
+  cut-no-loss:
+    question: configured
+    failures:
+    - dc2-dc3-cut
+    max_loss: 0
+  power-fits:
+    question: power-space
+    max_fill: 0.9
+  gold-two-paths:
+    question: fit-classes
+    demands: gold
+    failures:
+    - any-two-fiber-paths
+    max_loss: 0
+  silver-one-path:
+    question: fit-classes
+    demands: silver
+    failures:
+    - any-fiber-path
+    max_loss: 0
+  base-healthy:
+    question: fit-classes
+    demands: base
+    max_loss: 0
+  gold-fill:
+    question: fit-classes
+    demands: gold
+    max_fill: 0.8
+  all-fill:
+    question: fit-classes
+    max_fill: 0.95
+domains:
+  dc2:
+    transit: true
+    forwarding: {routing: shortest_paths}
+    nodes:
+    - DC2/hall
+    - DC2/agg
+  regional:
+    links:
+      match:
+        attrs.layer: regional
+    transit: true
+    forwarding: {routing: shortest_paths}
+  longhaul:
+    links:
+    - dc1-pop1
+    - dc2-pop1
+    - dc2-pop2
+    - dc3-pop2
+    - pop1-pop2
+    nodes:
+    - PoP1
+    - PoP2
+    transit: true
+    forwarding: {routing: shortest_paths}
+    attrs:
+      te:
+        placement: within_capacity
+  dc1:
+    nodes: DC1
+    transit: false
+    forwarding: {routing: shortest_paths}
+  dc3:
+    nodes: DC3
+    transit: false
+    forwarding: {routing: shortest_paths}
+  dc2-duct:
+    attrs.kind: duct
+    links:
+    - dc2-dc3
+    - dc2-pop2
+    failure: {}
+  feed:
+    count: 2
+    failure: {}
+  feed[1]:
+    nodes:
+    - DC2/hall/spine[1]
+    - DC2/hall/spine[3]
+  feed[2]:
+    nodes:
+    - DC2/hall/spine[2]
+    - DC2/hall/spine[4]
+  substation:
+    domains:
+    - feed
+    failure: {}
+  plane:
+    expand: {vars: [{k: [1, 2, 3, 4]}]}
+    nodes: DC2/plane[$k]/dev
+    transit: false
+    failure: {}
+    attrs:
+      te:
+        placement: within_capacity
+        computed_by: controller
+        reservable: 0.8
+        backup: disjoint
+rules:
+- links: '**'
+  match:
+    ends:
+    - DC1/bldg/edge[1]
+    - DC2
+  set:
+    via: dc1-dc2-path[1]
+- links: '**'
+  match:
+    ends:
+    - DC1/bldg/edge[2]
+    - DC2
+  set:
+    via: dc1-dc2-path[2]
+- nodes: DC2/plane[1..2]
+  set:
+    location: DC2/core-room[1]
+- nodes: DC2/plane[3..4]
+  set:
+    location: DC2/core-room[2]
+- nodes: DC2/hall[1]
+  set:
+    location: DC2/hall-room[1]
+- nodes: DC2/hall[2]
+  set:
+    location: DC2/hall-room[2]
+- nodes: DC2/agg[1..2]
+  set:
+    location: DC2/hall-room[1]
+- nodes: DC2/agg[3..4]
+  set:
+    location: DC2/hall-room[2]
+- links: dc2-dc3/planes
+  set:
+    via:
+      dc2-dc3-path-a: 2
+      dc2-dc3-path-b: 1
+- links: dc2-dc3/planes
+  set:
+    hardware:
+      component: Dwdm25
+      count: 3
+- links: pop1-pop2
+  set:
+    hardware:
+      component: Coherent800
+    via:
+      pop1-pop2-path: 1
+- nodes: DC2/plane/dev
+  set:
+    hardware:
+      component: CoreRouter
+      default_optic: Optic100
+- nodes:
+  - DC2/hall/spine
+  - DC2/hall/rack
+  - DC2/agg
+  set:
+    hardware:
+      component: Switch64
+      default_optic: Optic100
+- demands: gold
+  set:
+    priority: 0
+- demands: silver
+  set:
+    priority: 1
+- demands: base
+  set:
+    priority: 2
+physical:
+  DC1:
+    attrs.kind: site
+  DC2:
+    attrs.kind: site
+    physical:
+      core-room:
+        attrs.kind: room
+        count: 2
+        attrs.power_kw: 18
+      hall-room:
+        attrs.kind: room
+        count: 2
+        attrs.power_kw: 24
+    attrs.power_kw: 60
+  dc1-dc2-path:
+    attrs.kind: fiber_path
+    count: 2
+    ends:
+    - DC1
+    - DC2
+    hardware:
+      component: Fiber
+  dc1-dc2-path[1]:
+    length: 30
+  dc1-dc2-path[2]:
+    length: 42
+  dc2-dc3-path-a:
+    attrs.kind: fiber_path
+    ends:
+    - DC2
+    - DC3
+    length: 80
+  dc2-dc3-path-b:
+    attrs.kind: fiber_path
+    ends:
+    - DC2
+    - DC3
+    length: 110
+  PoP1:
+    attrs.kind: site
+  PoP2:
+    attrs.kind: site
+  DC3:
+    attrs.kind: site
+  pop1-pop2-path:
+    attrs.kind: fiber_path
+    ends:
+    - PoP1
+    - PoP2
+    length: 640
+results:
+  tables-b:
+    kind: forwarding
+    answers:
+      question: configured
+    model:
+      view: detailed
+      digest: sha256:4453d367ab7f54fa5cbfbce42f63019004c7c5489b0f38f09b71c5ac70d15785
+      producer: local fixture
+    fingerprint: sha256:d77de2dc6235925e8fcef4ac85f9f5d484051a42413a500a0c75c8b8c47397ef
+    case:
+      failed:
+      - dc2-dc3
+      forwarding_state: converged
+    coverage:
+      destinations:
+      - DC2/hall[1]/rack[1]
+      - DC2/hall[1]/rack[2]
+      - DC2/hall[1]/rack[3]
+      - DC2/hall[1]/rack[4]
+      - DC2/hall[1]/rack[5]
+      - DC2/hall[1]/rack[6]
+      - DC2/hall[1]/rack[7]
+      - DC2/hall[1]/rack[8]
+      - DC2/hall[2]/rack[1]
+      - DC2/hall[2]/rack[2]
+      - DC2/hall[2]/rack[3]
+      - DC2/hall[2]/rack[4]
+      - DC3
+      complete: false
+    forwarding:
+      pods:
+        node: DC1/bldg/pod
+        domain: dc1
+        destination: DC3
+        next_hops: DC1/bldg/pod-spine
+      spines-1:
+        node: DC1/bldg[1]/spine
+        domain: dc1
+        destination: DC3
+        next_hops: DC1/bldg[1]/spine-edge
+      spines-2:
+        node: DC1/bldg[2]/spine
+        domain: dc1
+        destination: DC3
+        next_hops:
+          links: DC1/bldg[2]/spine-edge
+          match:
+            ends:
+            - DC1/bldg[2]/spine
+            - DC1/bldg[2]/edge[1]
+      edges-1:
+        node: DC1/bldg[1]/edge
+        domain: dc1
+        destination: DC3
+        hand_to: longhaul
+      edge-2-1:
+        node: DC1/bldg[2]/edge[1]
+        domain: dc1
+        destination: DC3
+        hand_to: regional
+      longhaul-dc1:
+        node: DC1/bldg[1]/edge
+        domain: longhaul
+        destination: DC3
+        next_hops: dc1-pop1
+      regional-dc1:
+        node: DC1/bldg[2]/edge[1]
+        domain: regional
+        destination: DC3
+        next_hops: dc1-dc2
+      regional-dc2:
+        node: DC2/plane[3]/dev[2]
+        domain: regional
+        destination: DC3
+        hand_to: longhaul
+      longhaul-dc2:
+        node: DC2/plane[3]/dev[2]
+        domain: longhaul
+        destination: DC3
+        next_hops: dc2-pop2
+      longhaul-pop1:
+        node: PoP1
+        domain: longhaul
+        destination: DC3
+        next_hops: pop1-pop2
+      longhaul-pop2:
+        node: PoP2
+        domain: longhaul
+        destination: DC3
+        next_hops: dc3-pop2
+      longhaul-dc3:
+        node: DC3
+        domain: longhaul
+        destination: DC3
+        hand_to: dc3
+      dc3-local:
+        node: DC3
+        domain: dc3
+        destination: DC3
+        action: receive
+      x1:
+        node: DC1/bldg[1]/edge[1]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[7]
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[3]
+        hand_to: regional
+      x2:
+        node: DC1/bldg[1]/edge[1]
+        domain: regional
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[7]
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[3]
+        next_hops: dc1-dc2/e11
+      x3:
+        node: DC1/bldg[1]/edge[2]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[8]
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[4]
+        hand_to: regional
+      x4:
+        node: DC1/bldg[1]/edge[2]
+        domain: regional
+        destination:
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[8]
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[4]
+        next_hops: dc1-dc2/e12
+      x5:
+        node: DC1/bldg[1]/pod[1]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[7]
+        - DC2/hall[1]/rack[8]
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[3]
+        - DC2/hall[2]/rack[4]
+        next_hops: DC1/bldg[1]/pod-spine
+      x6:
+        node: DC1/bldg[1]/pod[2]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[7]
+        - DC2/hall[1]/rack[8]
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[3]
+        - DC2/hall[2]/rack[4]
+        next_hops: DC1/bldg[1]/pod-spine
+      x7:
+        node: DC1/bldg[1]/pod[3]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[7]
+        - DC2/hall[1]/rack[8]
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[3]
+        - DC2/hall[2]/rack[4]
+        next_hops: DC1/bldg[1]/pod-spine
+      x8:
+        node: DC1/bldg[1]/pod[4]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[7]
+        - DC2/hall[1]/rack[8]
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[3]
+        - DC2/hall[2]/rack[4]
+        next_hops: DC1/bldg[1]/pod-spine
+      x9:
+        node: DC1/bldg[1]/spine[1]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[7]
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[3]
+        next_hops:
+          links: DC1/bldg[1]/spine-edge
+          match:
+            ends:
+            - DC1/bldg[1]/spine[1]
+            - DC1/bldg[1]/edge[1]
+      x10:
+        node: DC1/bldg[1]/spine[1]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[8]
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[4]
+        next_hops:
+          links: DC1/bldg[1]/spine-edge
+          match:
+            ends:
+            - DC1/bldg[1]/spine[1]
+            - DC1/bldg[1]/edge[2]
+      x11:
+        node: DC1/bldg[1]/spine[2]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[7]
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[3]
+        next_hops:
+          links: DC1/bldg[1]/spine-edge
+          match:
+            ends:
+            - DC1/bldg[1]/spine[2]
+            - DC1/bldg[1]/edge[1]
+      x12:
+        node: DC1/bldg[1]/spine[2]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[8]
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[4]
+        next_hops:
+          links: DC1/bldg[1]/spine-edge
+          match:
+            ends:
+            - DC1/bldg[1]/spine[2]
+            - DC1/bldg[1]/edge[2]
+      x13:
+        node: DC1/bldg[1]/spine[3]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[7]
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[3]
+        next_hops:
+          links: DC1/bldg[1]/spine-edge
+          match:
+            ends:
+            - DC1/bldg[1]/spine[3]
+            - DC1/bldg[1]/edge[1]
+      x14:
+        node: DC1/bldg[1]/spine[3]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[8]
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[4]
+        next_hops:
+          links: DC1/bldg[1]/spine-edge
+          match:
+            ends:
+            - DC1/bldg[1]/spine[3]
+            - DC1/bldg[1]/edge[2]
+      x15:
+        node: DC1/bldg[1]/spine[4]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[7]
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[3]
+        next_hops:
+          links: DC1/bldg[1]/spine-edge
+          match:
+            ends:
+            - DC1/bldg[1]/spine[4]
+            - DC1/bldg[1]/edge[1]
+      x16:
+        node: DC1/bldg[1]/spine[4]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[8]
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[4]
+        next_hops:
+          links: DC1/bldg[1]/spine-edge
+          match:
+            ends:
+            - DC1/bldg[1]/spine[4]
+            - DC1/bldg[1]/edge[2]
+      x17:
+        node: DC1/bldg[2]/edge[1]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[7]
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[3]
+        hand_to: regional
+      x18:
+        node: DC1/bldg[2]/edge[1]
+        domain: regional
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[7]
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[3]
+        next_hops: dc1-dc2/e21
+      x19:
+        node: DC1/bldg[2]/edge[2]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[8]
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[4]
+        hand_to: regional
+      x20:
+        node: DC1/bldg[2]/edge[2]
+        domain: regional
+        destination:
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[8]
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[4]
+        next_hops: dc1-dc2/e22
+      x21:
+        node: DC1/bldg[2]/pod[1]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[7]
+        - DC2/hall[1]/rack[8]
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[3]
+        - DC2/hall[2]/rack[4]
+        next_hops: DC1/bldg[2]/pod-spine
+      x22:
+        node: DC1/bldg[2]/pod[2]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[7]
+        - DC2/hall[1]/rack[8]
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[3]
+        - DC2/hall[2]/rack[4]
+        next_hops: DC1/bldg[2]/pod-spine
+      x23:
+        node: DC1/bldg[2]/pod[3]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[7]
+        - DC2/hall[1]/rack[8]
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[3]
+        - DC2/hall[2]/rack[4]
+        next_hops: DC1/bldg[2]/pod-spine
+      x24:
+        node: DC1/bldg[2]/pod[4]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[7]
+        - DC2/hall[1]/rack[8]
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[3]
+        - DC2/hall[2]/rack[4]
+        next_hops: DC1/bldg[2]/pod-spine
+      x25:
+        node: DC1/bldg[2]/spine[1]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[7]
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[3]
+        next_hops:
+          links: DC1/bldg[2]/spine-edge
+          match:
+            ends:
+            - DC1/bldg[2]/spine[1]
+            - DC1/bldg[2]/edge[1]
+      x26:
+        node: DC1/bldg[2]/spine[1]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[8]
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[4]
+        next_hops:
+          links: DC1/bldg[2]/spine-edge
+          match:
+            ends:
+            - DC1/bldg[2]/spine[1]
+            - DC1/bldg[2]/edge[2]
+      x27:
+        node: DC1/bldg[2]/spine[2]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[7]
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[3]
+        next_hops:
+          links: DC1/bldg[2]/spine-edge
+          match:
+            ends:
+            - DC1/bldg[2]/spine[2]
+            - DC1/bldg[2]/edge[1]
+      x28:
+        node: DC1/bldg[2]/spine[2]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[8]
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[4]
+        next_hops:
+          links: DC1/bldg[2]/spine-edge
+          match:
+            ends:
+            - DC1/bldg[2]/spine[2]
+            - DC1/bldg[2]/edge[2]
+      x29:
+        node: DC1/bldg[2]/spine[3]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[7]
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[3]
+        next_hops:
+          links: DC1/bldg[2]/spine-edge
+          match:
+            ends:
+            - DC1/bldg[2]/spine[3]
+            - DC1/bldg[2]/edge[1]
+      x30:
+        node: DC1/bldg[2]/spine[3]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[8]
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[4]
+        next_hops:
+          links: DC1/bldg[2]/spine-edge
+          match:
+            ends:
+            - DC1/bldg[2]/spine[3]
+            - DC1/bldg[2]/edge[2]
+      x31:
+        node: DC1/bldg[2]/spine[4]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[7]
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[3]
+        next_hops:
+          links: DC1/bldg[2]/spine-edge
+          match:
+            ends:
+            - DC1/bldg[2]/spine[4]
+            - DC1/bldg[2]/edge[1]
+      x32:
+        node: DC1/bldg[2]/spine[4]
+        domain: dc1
+        destination:
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[8]
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[4]
+        next_hops:
+          links: DC1/bldg[2]/spine-edge
+          match:
+            ends:
+            - DC1/bldg[2]/spine[4]
+            - DC1/bldg[2]/edge[2]
+      x33:
+        node: DC2/agg[1]
+        domain: dc2
+        destination: DC3
+        next_hops:
+        - links: DC2/rack-agg-1
+          match:
+            ends:
+            - DC2/agg[1]
+            - DC2/hall[1]/rack[1]
+        - links: DC2/rack-agg-1
+          match:
+            ends:
+            - DC2/agg[1]
+            - DC2/hall[1]/rack[3]
+      x34:
+        node: DC2/agg[2]
+        domain: dc2
+        destination: DC3
+        next_hops:
+          links: DC2/rack-agg-2
+          match:
+            ends:
+            - DC2/agg[2]
+            - DC2/hall[1]/rack[5]
+      x35:
+        node: DC2/agg[3]
+        domain: dc2
+        destination: DC3
+        next_hops:
+        - links: DC2/rack-agg-3
+          match:
+            ends:
+            - DC2/agg[3]
+            - DC2/hall[1]/rack[7]
+        - links: DC2/rack-agg-3
+          match:
+            ends:
+            - DC2/agg[3]
+            - DC2/hall[2]/rack[1]
+      x36:
+        node: DC2/agg[4]
+        domain: dc2
+        destination: DC3
+        next_hops:
+          links: DC2/rack-agg-4
+          match:
+            ends:
+            - DC2/agg[4]
+            - DC2/hall[2]/rack[3]
+      x37:
+        node: DC2/hall[1]/rack[1]
+        domain: dc2
+        destination: DC2/hall[1]/rack[1]
+        action: receive
+      x38:
+        node: DC2/hall[1]/rack[1]
+        domain: dc2
+        destination: DC3
+        next_hops:
+          links: DC2/hall[1]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[1]/rack[1]
+            - DC2/hall[1]/spine[3]
+      x39:
+        node: DC2/hall[1]/rack[2]
+        domain: dc2
+        destination: DC2/hall[1]/rack[2]
+        action: receive
+      x40:
+        node: DC2/hall[1]/rack[2]
+        domain: dc2
+        destination: DC3
+        next_hops: DC2/rack-agg-1
+      x41:
+        node: DC2/hall[1]/rack[3]
+        domain: dc2
+        destination: DC2/hall[1]/rack[3]
+        action: receive
+      x42:
+        node: DC2/hall[1]/rack[3]
+        domain: dc2
+        destination: DC3
+        next_hops:
+          links: DC2/hall[1]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[1]/rack[3]
+            - DC2/hall[1]/spine[3]
+      x43:
+        node: DC2/hall[1]/rack[4]
+        domain: dc2
+        destination: DC2/hall[1]/rack[4]
+        action: receive
+      x44:
+        node: DC2/hall[1]/rack[4]
+        domain: dc2
+        destination: DC3
+        next_hops: DC2/rack-agg-2
+      x45:
+        node: DC2/hall[1]/rack[5]
+        domain: dc2
+        destination: DC2/hall[1]/rack[5]
+        action: receive
+      x46:
+        node: DC2/hall[1]/rack[5]
+        domain: dc2
+        destination: DC3
+        next_hops:
+          links: DC2/hall[1]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[1]/rack[5]
+            - DC2/hall[1]/spine[3]
+      x47:
+        node: DC2/hall[1]/rack[6]
+        domain: dc2
+        destination: DC2/hall[1]/rack[6]
+        action: receive
+      x48:
+        node: DC2/hall[1]/rack[6]
+        domain: dc2
+        destination: DC3
+        next_hops: DC2/rack-agg-2
+      x49:
+        node: DC2/hall[1]/rack[7]
+        domain: dc2
+        destination: DC2/hall[1]/rack[7]
+        action: receive
+      x50:
+        node: DC2/hall[1]/rack[7]
+        domain: dc2
+        destination: DC3
+        next_hops:
+          links: DC2/hall[1]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[1]/rack[7]
+            - DC2/hall[1]/spine[3]
+      x51:
+        node: DC2/hall[1]/rack[8]
+        domain: dc2
+        destination: DC2/hall[1]/rack[8]
+        action: receive
+      x52:
+        node: DC2/hall[1]/rack[8]
+        domain: dc2
+        destination: DC3
+        next_hops: DC2/rack-agg-3
+      x53:
+        node: DC2/hall[1]/spine[1]
+        domain: dc2
+        destination: DC2/hall[1]/rack[1]
+        next_hops:
+          links: DC2/hall[1]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[1]/spine[1]
+            - DC2/hall[1]/rack[1]
+      x54:
+        node: DC2/hall[1]/spine[1]
+        domain: dc2
+        destination: DC2/hall[1]/rack[3]
+        next_hops:
+          links: DC2/hall[1]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[1]/spine[1]
+            - DC2/hall[1]/rack[3]
+      x55:
+        node: DC2/hall[1]/spine[1]
+        domain: dc2
+        destination: DC2/hall[1]/rack[5]
+        next_hops:
+          links: DC2/hall[1]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[1]/spine[1]
+            - DC2/hall[1]/rack[5]
+      x56:
+        node: DC2/hall[1]/spine[1]
+        domain: dc2
+        destination: DC2/hall[1]/rack[7]
+        next_hops:
+          links: DC2/hall[1]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[1]/spine[1]
+            - DC2/hall[1]/rack[7]
+      x57:
+        node: DC2/hall[1]/spine[2]
+        domain: dc2
+        destination: DC2/hall[1]/rack[2]
+        next_hops:
+          links: DC2/hall[1]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[1]/spine[2]
+            - DC2/hall[1]/rack[2]
+      x58:
+        node: DC2/hall[1]/spine[2]
+        domain: dc2
+        destination: DC2/hall[1]/rack[4]
+        next_hops:
+          links: DC2/hall[1]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[1]/spine[2]
+            - DC2/hall[1]/rack[4]
+      x59:
+        node: DC2/hall[1]/spine[2]
+        domain: dc2
+        destination: DC2/hall[1]/rack[6]
+        next_hops:
+          links: DC2/hall[1]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[1]/spine[2]
+            - DC2/hall[1]/rack[6]
+      x60:
+        node: DC2/hall[1]/spine[2]
+        domain: dc2
+        destination: DC2/hall[1]/rack[8]
+        next_hops:
+          links: DC2/hall[1]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[1]/spine[2]
+            - DC2/hall[1]/rack[8]
+      x61:
+        node: DC2/hall[1]/spine[3]
+        domain: dc2
+        destination: DC2/hall[1]/rack[1]
+        next_hops:
+          links: DC2/hall[1]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[1]/spine[3]
+            - DC2/hall[1]/rack[1]
+      x62:
+        node: DC2/hall[1]/spine[3]
+        domain: dc2
+        destination: DC2/hall[1]/rack[3]
+        next_hops:
+          links: DC2/hall[1]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[1]/spine[3]
+            - DC2/hall[1]/rack[3]
+      x63:
+        node: DC2/hall[1]/spine[3]
+        domain: dc2
+        destination: DC2/hall[1]/rack[5]
+        next_hops:
+          links: DC2/hall[1]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[1]/spine[3]
+            - DC2/hall[1]/rack[5]
+      x64:
+        node: DC2/hall[1]/spine[3]
+        domain: dc2
+        destination: DC2/hall[1]/rack[7]
+        next_hops:
+          links: DC2/hall[1]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[1]/spine[3]
+            - DC2/hall[1]/rack[7]
+      x65:
+        node: DC2/hall[1]/spine[3]
+        domain: dc2
+        destination: DC3
+        next_hops:
+          links: DC2/spine-plane
+          match:
+            ends:
+            - DC2/hall[1]/spine[3]
+            - DC2/plane[3]/dev[2]
+      x66:
+        node: DC2/hall[1]/spine[4]
+        domain: dc2
+        destination: DC2/hall[1]/rack[2]
+        next_hops:
+          links: DC2/hall[1]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[1]/spine[4]
+            - DC2/hall[1]/rack[2]
+      x67:
+        node: DC2/hall[1]/spine[4]
+        domain: dc2
+        destination: DC2/hall[1]/rack[4]
+        next_hops:
+          links: DC2/hall[1]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[1]/spine[4]
+            - DC2/hall[1]/rack[4]
+      x68:
+        node: DC2/hall[1]/spine[4]
+        domain: dc2
+        destination: DC2/hall[1]/rack[6]
+        next_hops:
+          links: DC2/hall[1]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[1]/spine[4]
+            - DC2/hall[1]/rack[6]
+      x69:
+        node: DC2/hall[1]/spine[4]
+        domain: dc2
+        destination: DC2/hall[1]/rack[8]
+        next_hops:
+          links: DC2/hall[1]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[1]/spine[4]
+            - DC2/hall[1]/rack[8]
+      x70:
+        node: DC2/hall[2]/rack[1]
+        domain: dc2
+        destination: DC2/hall[2]/rack[1]
+        action: receive
+      x71:
+        node: DC2/hall[2]/rack[1]
+        domain: dc2
+        destination: DC3
+        next_hops:
+          links: DC2/hall[2]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[2]/rack[1]
+            - DC2/hall[2]/spine[3]
+      x72:
+        node: DC2/hall[2]/rack[2]
+        domain: dc2
+        destination: DC2/hall[2]/rack[2]
+        action: receive
+      x73:
+        node: DC2/hall[2]/rack[2]
+        domain: dc2
+        destination: DC3
+        next_hops: DC2/rack-agg-4
+      x74:
+        node: DC2/hall[2]/rack[3]
+        domain: dc2
+        destination: DC2/hall[2]/rack[3]
+        action: receive
+      x75:
+        node: DC2/hall[2]/rack[3]
+        domain: dc2
+        destination: DC3
+        next_hops:
+          links: DC2/hall[2]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[2]/rack[3]
+            - DC2/hall[2]/spine[3]
+      x76:
+        node: DC2/hall[2]/rack[4]
+        domain: dc2
+        destination: DC2/hall[2]/rack[4]
+        action: receive
+      x77:
+        node: DC2/hall[2]/rack[4]
+        domain: dc2
+        destination: DC3
+        next_hops: DC2/rack-agg-4
+      x78:
+        node: DC2/hall[2]/spine[1]
+        domain: dc2
+        destination: DC2/hall[2]/rack[1]
+        next_hops:
+          links: DC2/hall[2]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[2]/spine[1]
+            - DC2/hall[2]/rack[1]
+      x79:
+        node: DC2/hall[2]/spine[1]
+        domain: dc2
+        destination: DC2/hall[2]/rack[3]
+        next_hops:
+          links: DC2/hall[2]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[2]/spine[1]
+            - DC2/hall[2]/rack[3]
+      x80:
+        node: DC2/hall[2]/spine[2]
+        domain: dc2
+        destination: DC2/hall[2]/rack[2]
+        next_hops:
+          links: DC2/hall[2]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[2]/spine[2]
+            - DC2/hall[2]/rack[2]
+      x81:
+        node: DC2/hall[2]/spine[2]
+        domain: dc2
+        destination: DC2/hall[2]/rack[4]
+        next_hops:
+          links: DC2/hall[2]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[2]/spine[2]
+            - DC2/hall[2]/rack[4]
+      x82:
+        node: DC2/hall[2]/spine[3]
+        domain: dc2
+        destination: DC2/hall[2]/rack[1]
+        next_hops:
+          links: DC2/hall[2]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[2]/spine[3]
+            - DC2/hall[2]/rack[1]
+      x83:
+        node: DC2/hall[2]/spine[3]
+        domain: dc2
+        destination: DC2/hall[2]/rack[3]
+        next_hops:
+          links: DC2/hall[2]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[2]/spine[3]
+            - DC2/hall[2]/rack[3]
+      x84:
+        node: DC2/hall[2]/spine[3]
+        domain: dc2
+        destination: DC3
+        next_hops:
+          links: DC2/spine-plane
+          match:
+            ends:
+            - DC2/hall[2]/spine[3]
+            - DC2/plane[3]/dev[2]
+      x85:
+        node: DC2/hall[2]/spine[4]
+        domain: dc2
+        destination: DC2/hall[2]/rack[2]
+        next_hops:
+          links: DC2/hall[2]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[2]/spine[4]
+            - DC2/hall[2]/rack[2]
+      x86:
+        node: DC2/hall[2]/spine[4]
+        domain: dc2
+        destination: DC2/hall[2]/rack[4]
+        next_hops:
+          links: DC2/hall[2]/rack-spine-parity
+          match:
+            ends:
+            - DC2/hall[2]/spine[4]
+            - DC2/hall[2]/rack[4]
+      x87:
+        node: DC2/plane[1]/dev[2]
+        domain: plane[1]
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[7]
+        next_hops:
+          links: DC2/spine-plane
+          match:
+            ends:
+            - DC2/plane[1]/dev[2]
+            - DC2/hall[1]/spine[1]
+      x88:
+        node: DC2/plane[1]/dev[2]
+        domain: plane[1]
+        destination:
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[3]
+        next_hops:
+          links: DC2/spine-plane
+          match:
+            ends:
+            - DC2/plane[1]/dev[2]
+            - DC2/hall[2]/spine[1]
+      x89:
+        node: DC2/plane[1]/dev[2]
+        domain: regional
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[7]
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[3]
+        hand_to: plane[1]
+      x90:
+        node: DC2/plane[2]/dev[2]
+        domain: plane[2]
+        destination:
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[8]
+        next_hops:
+          links: DC2/spine-plane
+          match:
+            ends:
+            - DC2/plane[2]/dev[2]
+            - DC2/hall[1]/spine[2]
+      x91:
+        node: DC2/plane[2]/dev[2]
+        domain: plane[2]
+        destination:
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[4]
+        next_hops:
+          links: DC2/spine-plane
+          match:
+            ends:
+            - DC2/plane[2]/dev[2]
+            - DC2/hall[2]/spine[2]
+      x92:
+        node: DC2/plane[2]/dev[2]
+        domain: regional
+        destination:
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[8]
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[4]
+        hand_to: plane[2]
+      x93:
+        node: DC2/plane[3]/dev[2]
+        domain: plane[3]
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[7]
+        next_hops:
+          links: DC2/spine-plane
+          match:
+            ends:
+            - DC2/plane[3]/dev[2]
+            - DC2/hall[1]/spine[3]
+      x94:
+        node: DC2/plane[3]/dev[2]
+        domain: plane[3]
+        destination:
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[3]
+        next_hops:
+          links: DC2/spine-plane
+          match:
+            ends:
+            - DC2/plane[3]/dev[2]
+            - DC2/hall[2]/spine[3]
+      x95:
+        node: DC2/plane[3]/dev[2]
+        domain: plane[3]
+        destination: DC3
+        hand_to: longhaul
+      x96:
+        node: DC2/plane[3]/dev[2]
+        domain: regional
+        destination:
+        - DC2/hall[1]/rack[1]
+        - DC2/hall[1]/rack[3]
+        - DC2/hall[1]/rack[5]
+        - DC2/hall[1]/rack[7]
+        - DC2/hall[2]/rack[1]
+        - DC2/hall[2]/rack[3]
+        hand_to: plane[3]
+      x97:
+        node: DC2/plane[4]/dev[2]
+        domain: plane[4]
+        destination:
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[8]
+        next_hops:
+          links: DC2/spine-plane
+          match:
+            ends:
+            - DC2/plane[4]/dev[2]
+            - DC2/hall[1]/spine[4]
+      x98:
+        node: DC2/plane[4]/dev[2]
+        domain: plane[4]
+        destination:
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[4]
+        next_hops:
+          links: DC2/spine-plane
+          match:
+            ends:
+            - DC2/plane[4]/dev[2]
+            - DC2/hall[2]/spine[4]
+      x99:
+        node: DC2/plane[4]/dev[2]
+        domain: regional
+        destination:
+        - DC2/hall[1]/rack[2]
+        - DC2/hall[1]/rack[4]
+        - DC2/hall[1]/rack[6]
+        - DC2/hall[1]/rack[8]
+        - DC2/hall[2]/rack[2]
+        - DC2/hall[2]/rack[4]
+        hand_to: plane[4]
+  fit-parity-transit:
+    answers:
+      question: fit
+    model: sha256:...
+  fit-quarters-alone:
+    answers:
+      question: fit
+    model: sha256:...

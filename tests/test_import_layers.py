@@ -79,7 +79,7 @@ def _inner_imports():
 
 def test_no_function_level_import_breaks_an_import_cycle():
     inner = list(_inner_imports())
-    # Lazy loads remain (YAML parsing, routes, cost reports); they are not cycles.
+    # Lazy loads remain (routes, cost reports, controller tables); they are not cycles.
     assert any(target == "ngraph.analysis.programs" for _, _, target in inner)
     cycles = [
         f"{name}:{line} -> {target}"
@@ -90,6 +90,55 @@ def test_no_function_level_import_breaks_an_import_cycle():
 
 
 def test_the_cycle_check_sees_a_cycle_through_top_level_imports():
-    # Control: the exporter loads with the workflow base, which imports it.
-    assert _reaches("ngraph.workflow.base", "ngraph.export")
-    assert not _reaches("ngraph.export", "ngraph.workflow.base")
+    assert _reaches("ngraph.analysis.programs", "ngraph.analysis.topology")
+    assert not _reaches("ngraph.analysis.topology", "ngraph.analysis.programs")
+
+
+def _model_imports(path):
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.Import):
+            imports = ((alias.name, None) for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            imports = ((node.module, alias.name) for alias in node.names)
+        else:
+            continue
+        for module, name in imports:
+            if module.split(".")[0] == "netlab_model":
+                yield node.lineno, module, name
+
+
+def test_only_shared_answer_records_cross_the_model_frontend_boundary():
+    shared = {
+        "DeliveredByPathCost",
+        "ForwardingFailure",
+        "DeliveredByPathDelay",
+        "MarginalCostBin",
+        "MarginalCurve",
+        "PathCostBin",
+        "PathDelayBin",
+        "PlacementTotals",
+    }
+    frontend = PACKAGE / "frontend"
+    test_sources = ROOT / "tests"
+    sources = (
+        *MODULES.values(),
+        *test_sources.rglob("*.py"),
+        *(ROOT / "dev").rglob("*.py"),
+        *(ROOT / "docs").rglob("*.py"),
+    )
+    problems = []
+    for path in sources:
+        may_import = (
+            path.is_relative_to(frontend)
+            or path == PACKAGE / "cli.py"
+            or path.is_relative_to(test_sources)
+        )
+        for line, module, name in _model_imports(path):
+            public = (
+                module == "netlab_model"
+                and name not in {"*", "netgraph"}
+                and (name is None or not name.startswith("_"))
+            )
+            if not (public and (may_import or name in shared)):
+                problems.append(f"{path.relative_to(ROOT)}:{line}: {module} {name}")
+    assert problems == []

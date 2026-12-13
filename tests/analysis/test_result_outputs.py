@@ -1,60 +1,35 @@
 """Native result selection across analyses, independent of JSON detail selection."""
 
 import gc
-from dataclasses import replace
 from fractions import Fraction
 
 import netgraph_core as ngc
 import numpy as np
 import pytest
 
-from ngraph import (
-    CapacityQuery,
-    DemandSet,
-    DemandSpec,
-    Link,
-    MSDQuery,
-    Network,
-    Node,
-    PlacementQuery,
-    Scenario,
-    Selector,
-    SensitivityQuery,
-    TunnelCountQuery,
-    UnitsSettings,
-    capacity,
-    edge_sensitivity,
-    maximum_supported_demand,
-    place,
-    prepare,
-    tunnel_counts,
-)
-from tests.results.test_analysis_wire import project
+import ngraph as t3api
+from ngraph import Case, Flow, Outputs
+from ngraph.analysis.capacity import CapacityQuery
+from ngraph.analysis.placement import PlacementQuery
+from ngraph.analysis.units import UnitsSettings
+from ngraph.model._typed_network import Network
+from ngraph.model.demand import Demand
+from tests.forwarding_inputs import declared
+from tests.placement_fixture import network_of
+from tests.prepared import prepare
+
+PAIR = (Flow((0,), (1,)),)
 
 
 def prepared(model=None, *, volume=4, capacity_=10):
-    network = Network(nodes={n: Node(n) for n in ("s", "t")})
-    network.add_link(Link("s", "t", capacity_, 3))
-    return prepare(
-        Scenario(
-            network,
-            demand_sets={
-                "d": DemandSet(
-                    "d",
-                    (
-                        DemandSpec(
-                            Selector("^s$"),
-                            Selector("^t$"),
-                            volume,
-                            ngc.FlowPolicyConfig(routing=model or ngc.ShortestPaths()),
-                        ),
-                    ),
-                )
-            },
-            units=UnitsSettings(1),
-        ),
-        demand_sets=("d",),
+    net = Network(("s", "t"), (0,), (1,), (capacity_,), (3,))
+    spec = Demand(
+        "d",
+        volume,
+        Flow((0,), (1,)),
+        forwarding=declared(ngc.FlowPolicyConfig(routing=model or ngc.ShortestPaths())),
     )
+    return prepare(net, demands={"d": (spec,)}, units=UnitsSettings(1))
 
 
 def values(value):
@@ -74,126 +49,52 @@ def values(value):
 
 
 def run_query(kind, selected, details):
-    model = (
-        ngc.CentralizedTE(
-            source_allocation=ngc.SourceAllocation.OPTIMIZED,
-            tunnel_count=ngc.TunnelCount(1),
-        )
-        if kind == "counts"
-        else ngc.ShortestPaths()
-    )
+    model = ngc.ShortestPaths()
     prep = prepared(model)
-    demands = prep.demand_sets["d"]
     if kind == "capacity_pinned":
-        ledger = ngc.FlowLedger(prep.topology.graph)
-        owner = ngc.FlowPolicy(
-            ledger,
-            [prep.topology.node_id_by_name["s"]],
-            [prep.topology.node_id_by_name["t"]],
-            ngc.FlowPolicyConfig(routing=model),
+        import ngraph as ng
+
+        model = ng.ForwardingModel(
+            ng.PinnedRoutes(("route",)),
+            routes={"route": ng.RouteSpec(links=(0,), head=0)},
         )
-        owner.replace(4)
-        program = owner.program
-        assert program is not None
-        owner.remove()
-        model = ngc.Pinned(program)
-    if kind.startswith("placement"):
-        analysis = place(
+    if kind.startswith("capacity"):
+        analysis = CapacityQuery(
+            [*PAIR, *PAIR] if kind == "capacity_pairs" else PAIR,
+            model
+            if kind == "capacity_pinned"
+            else declared(ngc.FlowPolicyConfig(routing=model)),
+            offer=4,
+        ).run(
             prep,
-            PlacementQuery(
-                demands,
-                outputs=selected,
-                export_details=details,
-                workers=1,
-                interaction="simultaneous"
-                if kind.endswith("simultaneous")
-                else "ordered",
+            workers=1,
+            outputs=Outputs(
+                edge_flows=selected.edge_flows,
+                residual=selected.residual,
+                edge_reservations=selected.edge_reservations,
+                saturated_boundary_edges=selected.saturated_boundary_edges,
+                min_cut=selected.min_cut,
+                by_source=selected.by_source or details,
+                forwarding=selected.program,
+                by_tunnel=details,
+                plan=details,
+                calls=details,
+                drops_by_edge=details,
             ),
         )
-        results = [analysis.cases[0].states["converged"].rows[0].result]
-        expected = [4]
-    elif kind.startswith("capacity"):
-        analysis = capacity(
-            prep,
-            CapacityQuery(
-                Selector("^s$"),
-                Selector("^t$"),
-                ngc.FlowPolicyConfig(routing=model),
-                offer=4,
-                mode="pairwise" if kind == "capacity_pairs" else "combine",
-                outputs=selected,
-                export_details=details,
-                workers=1,
-            ),
+        assert analysis.delivered.tolist() == (
+            [[4, 4]] if kind == "capacity_pairs" else [[4]]
         )
-        results = [analysis.cases[0].states["converged"].rows[0].result]
-        expected = [4]
-    elif kind == "msd":
-        analysis = maximum_supported_demand(
-            prep,
-            MSDQuery(
-                demands,
-                alpha_max=4,
-                alpha_tolerance=0.01,
-                export_probe_rows=True,
-                outputs=selected,
-                export_details=details,
-            ),
-        )
-        assert analysis.best_rows is not None and analysis.probe_rows is not None
-        results = [analysis.best_rows[0].result] + [
-            row.result for rows in analysis.probe_rows.values() for row in rows
-        ]
-        assert analysis.best_rows[0].result.delivered == 10
-        expected = [10] + [
-            min(10, probe.totals.reference_request_units) for probe in analysis.history
-        ]
-    elif kind == "sensitivity":
-        analysis = edge_sensitivity(
-            prep,
-            SensitivityQuery(
-                Selector("^s$"),
-                Selector("^t$"),
-                ngc.FlowPolicyConfig(routing=model),
-                outputs=selected,
-                export_details=details,
-                workers=2,
-            ),
-        )
-        results = [analysis.result.baseline]
-        expected = [10]
-    else:
-        analysis = tunnel_counts(
-            prep,
-            TunnelCountQuery(
-                demands,
-                (1, 2),
-                design_demand=4,
-                offer=4,
-                up_to=2,
-                outputs=selected,
-                export_details=details,
-                workers=2,
-            ),
-        )
-        results = [r.result for r in analysis.rows]
-        expected = [4, 4, 4]
-        assert all(r.plan is not None and r.by_tunnel for r in results)
-    assert [r.delivered for r in results] == expected
-    return analysis, results
+        return analysis, None
+    raise AssertionError(kind)
 
 
 @pytest.mark.parametrize(
     "kind",
     [
-        "placement",
-        "placement_simultaneous",
         "capacity",
         "capacity_pairs",
         "capacity_pinned",
-        "msd",
-        "sensitivity",
-        "counts",
     ],
 )
 @pytest.mark.parametrize("details", [False, True])
@@ -228,20 +129,38 @@ def test_all_four_native_requests_and_details(kind, details, edge_flag):
             min_cut=edge_flag in ("min_cut", "all"),
         )
         analysis, results = run_query(kind, selected, details)
-        assert analysis.outputs.native is selected
-        wire = project(analysis)["analysis"]["outputs"]["native"]
-        assert wire == {
-            name: getattr(selected, name)
+        if results is None:
+            out = analysis.outputs
+            assert (out.forwarding is not None) is program
+            assert (out.by_source is not None) is (by_source or details)
+            if out.by_source is not None:
+                assert [
+                    (rows[0].admitted, rows[0].delivered) for rows in out.by_source[0]
+                ] == [(10, 10) if kind == "sensitivity" else (4, 4)] * len(
+                    analysis.rows
+                )
             for name in (
-                "program",
-                "by_source",
                 "edge_flows",
                 "residual",
                 "edge_reservations",
                 "saturated_boundary_edges",
                 "min_cut",
+            ):
+                assert (getattr(out, name) is not None) is getattr(selected, name)
+            summary = (
+                analysis.requested.tolist(),
+                analysis.delivered.tolist(),
+                analysis.source_drops.tolist(),
+                analysis.edge_drops.tolist(),
             )
-        }
+            if common is None:
+                common = summary
+            else:
+                assert summary == common
+            continue
+
+        assert analysis.outputs.native is selected
+        assert analysis.outputs.details is details
         snapshots = []
         for result in results:
             assert (result.program is not None) == program
@@ -260,6 +179,72 @@ def test_all_four_native_requests_and_details(kind, details, edge_flag):
             assert snapshots == common
     gc.collect()
     assert all(values(result) == snapshot for result, snapshot in held)
+
+
+@pytest.mark.parametrize("admission", ["controlled", "none"])
+@pytest.mark.parametrize("details", [False, True])
+@pytest.mark.parametrize(
+    "edge_flag",
+    [
+        None,
+        "edge_flows",
+        "residual",
+        "edge_reservations",
+        "saturated_boundary_edges",
+        "min_cut",
+        "all",
+    ],
+)
+def test_placement_readings_preserve_amounts_and_keep_only_requested_outputs(
+    admission, details, edge_flag
+):
+    config = ngc.FlowPolicyConfig(
+        routing=ngc.ShortestPaths(),
+        admission=ngc.Admission.LOSSLESS
+        if admission == "controlled"
+        else ngc.Admission.LOSSY,
+    )
+    net = Network(("s", "t"), (0,), (1,), (10,), (3,))
+    traffic = Demand("d", 4, Flow((0,), (1,)), forwarding=declared(config))
+    prep = prepare(net, demands={"d": (traffic,)}, units=UnitsSettings(1))
+    held = []
+    for program, by_source in (
+        (False, False),
+        (True, False),
+        (False, True),
+        (True, True),
+    ):
+        names = (
+            "edge_flows",
+            "residual",
+            "edge_reservations",
+            "saturated_boundary_edges",
+            "min_cut",
+        )
+        flags = Outputs(
+            forwarding=program,
+            by_source=by_source or details,
+            by_tunnel=details,
+            calls=details,
+            **{name: edge_flag in (name, "all") for name in names},
+        )
+        result = PlacementQuery("d").run(prep, workers=1, outputs=flags)
+        assert (
+            result.requested.tolist()
+            == result.admitted.tolist()
+            == result.delivered.tolist()
+            == [[4]]
+        )
+        assert result.edge_drops.tolist() == result.source_drops.tolist() == [[0]]
+        for name in (*names, "forwarding", "by_source", "by_tunnel", "calls"):
+            assert (getattr(result.outputs, name) is not None) is getattr(flags, name)
+        if by_source or details:
+            assert result.outputs.by_source[0, 0][0].delivered == 4
+        if program:
+            assert result.outputs.forwarding[0].programs[0].sources == (0,)
+        held.append(result)
+    gc.collect()
+    assert all(value.delivered.tolist() == [[4]] for value in held)
 
 
 @pytest.mark.parametrize(
@@ -283,108 +268,94 @@ def test_all_four_native_requests_and_details(kind, details, edge_flag):
         ),
     ],
 )
-def test_cost_reports_request_only_the_fields_they_read(model, program, source):
+def test_cost_reports_request_only_the_fields_they_read(
+    model, program, source, monkeypatch
+):
     prep = prepared(model)
-    config = prep.demand_sets["d"].demands[0].config
-    for function, query in (
-        (
-            place,
-            PlacementQuery(
-                prep.demand_sets["d"], workers=1, export_cost_distribution=True
-            ),
-        ),
-        (
-            capacity,
-            CapacityQuery(
-                Selector("^s$"),
-                Selector("^t$"),
-                config,
-                offer=4,
-                design_demand=4
-                if program
-                and not (
-                    isinstance(model, ngc.CentralizedTE) and model.tunnel_count is None
-                )
-                else None,
-                workers=1,
-                export_cost_distribution=True,
-            ),
-        ),
-    ):
-        analysis = function(prep, query)
-        row = analysis.cases[0].states["converged"].rows[0]
-        assert row.result.delivered == 4
-        assert row.cost_distribution is not None
-        assert not row.unavailable_outputs
-        assert (row.result.by_source is not None) == source
-        assert (row.result.program is not None) == (program and function is capacity)
-        assert (
-            not analysis.outputs.native.program
-            and not analysis.outputs.native.by_source
+    config = prep.rosters["d"]._demands[0].config
+    constructor = ngc.OutputOptions
+    calls = []
+
+    def spy(**kwargs):
+        calls.append(kwargs)
+        return constructor(**kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ngc, "OutputOptions", spy)
+        default = PlacementQuery("d").run(prep, workers=1)
+        (default_options,) = calls
+        assert not default_options["program"] and not default_options["by_source"]
+        calls.clear()
+        placed = PlacementQuery("d").run(
+            prep, workers=1, outputs=Outputs(cost_distribution=True)
         )
-        bins = row.cost_distribution.bins
-        assert (
-            sum(getattr(b, "delivered_units", getattr(b, "units", 0)) for b in bins)
-            == 4
+    assert default.delivered.tolist() == placed.delivered.tolist() == [[4]]
+    assert default.outputs.cost_distribution is None
+    assert placed.outputs.by_source is None and placed.outputs.forwarding is None
+    placement_program = program or isinstance(model, ngc.CentralizedTE)
+    assert [
+        (opts.get("program", False), opts.get("by_source", False)) for opts in calls
+    ] == [(placement_program, source)]
+    report = placed.outputs.cost_distribution[0, 0]
+    assert report.kind == "delivered_by_path_cost"
+    assert [(b.cost, b.delivered_units) for b in report.bins] == [(3, 4)]
+
+    observed = []
+    evaluate = ngc.evaluate_demand
+
+    def inspect(graph, sources, destinations, options):
+        observed.append((options.outputs.program, options.outputs.by_source))
+        return evaluate(graph, sources, destinations, options)
+
+    query = CapacityQuery(
+        PAIR,
+        declared(config),
+        offer=4,
+        design_demand=4 if isinstance(declared(config), t3api.Mesh) else None,
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(ngc, "evaluate_demand", inspect)
+        capacity_answer = query.run(
+            prep, workers=1, outputs=Outputs(cost_distribution=True)
         )
-        project(analysis)
-
-
-def test_msd_outputs_validation_and_python_workflow():
-    from ngraph.workflow.maximum_supported_demand_step import MaximumSupportedDemand
-
-    prep = prepared()
-    selected = ngc.OutputOptions(program=True, by_source=True)
-    step = MaximumSupportedDemand(name="msd", demand_set="d", outputs=selected)
-    assert step.query(prep.demand_sets["d"]).outputs is selected
-    for value in (None, {}, True):
-        with pytest.raises(
-            TypeError, match="msd.outputs: expected native OutputOptions"
-        ):
-            MSDQuery(prep.demand_sets["d"], outputs=value)
-    original = MSDQuery(prep.demand_sets["d"])
-    assert replace(original, outputs=selected).outputs is selected
-
-
-@pytest.mark.parametrize("interaction", ["ordered", "simultaneous"])
-@pytest.mark.parametrize(
-    "states", [("converged", "stale", "repair"), ("stale", "repair")]
-)
-@pytest.mark.parametrize(
-    "program,by_source", [(False, False), (True, False), (False, True), (True, True)]
-)
-def test_replay_baseline_uses_live_programs(interaction, states, program, by_source):
-    from tests.analysis.test_failure_states import (
-        BY,
-        demand,
-        links_failing,
+    assert observed == [(program, source)]
+    assert capacity_answer.delivered.tolist() == [[4]]
+    assert (
+        capacity_answer.outputs.forwarding is None
+        and capacity_answer.outputs.by_source is None
     )
-    from tests.analysis.test_failure_states import (
-        prepared as failure_prepared,
+    report = capacity_answer.outputs.cost_distribution[0, 0]
+    assert (
+        sum(getattr(b, "delivered_units", getattr(b, "units", 0)) for b in report.bins)
+        == 4
     )
 
-    prep = failure_prepared(BY, [demand("^S$", "^T$", 10)])
-    result = place(
-        prep,
-        PlacementQuery(
-            prep.demand_sets["d"],
-            workers=2,
-            interaction=interaction,
-            states=states,
-            failures=links_failing(r"^S\|T$"),
-            outputs=ngc.OutputOptions(program=program, by_source=by_source),
-        ),
+
+@pytest.mark.parametrize("by_source", [False, True])
+def test_replay_baseline_uses_live_programs(by_source):
+    net = Network(("S", "T", "U"), (0, 0, 2), (1, 2, 1), (10, 10, 10), (1, 2, 2))
+    traffic = Demand(
+        "d", 10, Flow((0,), (1,)), t3api.ForwardingModel(t3api.ShortestPaths())
     )
-    for case in result.cases:
-        for state, value in case.states.items():
-            native = value.rows[0].result
-            expected = 10 if case.case.kind == "baseline" or state == "converged" else 0
-            assert native.delivered == value.totals.delivered_units == expected
-            assert (native.program is not None) is program
-            assert (native.by_source is not None) is by_source
-            if by_source:
-                assert sum(s.delivered for s in native.by_source) == expected
-    project(result)
+    prep = prepare(net, demands={"d": (traffic,)}, units=UnitsSettings(1))
+    source = PlacementQuery("d").run(
+        prep, outputs=Outputs(forwarding=True, by_source=by_source)
+    )
+    installed = source.outputs.forwarding[0]
+    cases = (Case(), Case(links=(0,)))
+    computed = PlacementQuery("d").run(prep, cases=cases, workers=2)
+    replayed = installed._run(
+        cases=cases, workers=2, outputs=Outputs(by_source=by_source)
+    )
+    assert computed.delivered.tolist() == [[10], [10]]
+    assert replayed.delivered.tolist() == [[10], [0]]
+    assert replayed.requested.tolist() == [[10], [10]]
+    assert (replayed.outputs.by_source is not None) is by_source
+    if by_source:
+        assert [
+            sum(s.delivered for s in entries)
+            for entries in replayed.outputs.by_source[:, 0]
+        ] == [10, 0]
 
 
 def test_shortest_report_never_materializes_records(monkeypatch):
@@ -393,147 +364,144 @@ def test_shortest_report_never_materializes_records(monkeypatch):
 
     monkeypatch.setattr(ngc.FlowPolicy, "records", forbidden)
     prep = prepared()
-    result = place(
-        prep,
-        PlacementQuery(
-            prep.demand_sets["d"],
-            workers=1,
-            export_cost_distribution=True,
-        ),
+    result = PlacementQuery("d").run(
+        prep, workers=1, outputs=Outputs(cost_distribution=True)
     )
-    native = result.cases[0].states["converged"].rows[0]
-    assert [(b.cost, b.delivered_units) for b in native.cost_distribution.bins] == [
-        (3, 4)
-    ]
-    assert native.result.program is None
+    assert [
+        (b.cost, b.delivered_units) for b in result.outputs.cost_distribution[0, 0].bins
+    ] == [(3, 4)]
+    assert result.outputs.forwarding is None
 
 
-def test_baseline_capture_failure_releases_live_owners(monkeypatch):
-    from ngraph.analysis.states import Baseline
+@pytest.mark.parametrize("part", ["priority", "row"])
+def test_baseline_capture_failure_does_not_publish_partial_forwarding(
+    monkeypatch, part
+):
+    from ngraph.analysis import placement
 
     prep = prepared()
-    real_policy = ngc.FlowPolicy
-    owners = []
+    stopped = []
 
-    def policy(*args):
-        owner = real_policy(*args)
-        owners.append(owner)
-        return owner
+    def fail_priority(value, programs):
+        assert tuple(int(row.admitted) for row in value.rows.values()) == (4,)
+        assert all(program is not None for program in programs)
+        assert tuple(value.rows) == (0,)
+        stopped.append(value)
+        raise MemoryError("source capture")
 
-    def fail(cls, state, demands, policies):
-        assert all(p.program is not None for p in policies)
-        raise MemoryError("baseline capture")
+    def fail_row(admitted, termination, unassigned):
+        assert (admitted, termination, unassigned) == (4, t3api.Termination.COMPLETE, 0)
+        stopped.append(admitted)
+        raise MemoryError("source capture")
 
-    monkeypatch.setattr(ngc, "FlowPolicy", policy)
-    monkeypatch.setattr(Baseline, "of", classmethod(fail))
-    with pytest.raises(MemoryError, match="baseline capture"):
-        place(prep, PlacementQuery(prep.demand_sets["d"], states=("stale",)))
-    assert owners and all(p.program is None and p.records() == [] for p in owners)
-    monkeypatch.undo()
-    valid = place(prep, PlacementQuery(prep.demand_sets["d"], states=("stale",)))
-    assert valid.cases[0].states["stale"].rows[0].result.delivered == 4
+    with monkeypatch.context() as patch:
+        if part == "priority":
+            patch.setattr(placement, "_CapturedPriority", fail_priority)
+        else:
+            patch.setattr(placement, "_InstalledRow", fail_row)
+        with pytest.raises(MemoryError, match="source capture"):
+            PlacementQuery("d").run(prep, outputs=Outputs(forwarding=True))
+    assert len(stopped) == 1
+    valid = PlacementQuery("d").run(prep, outputs=Outputs(forwarding=True))
+    replayed = valid.outputs.forwarding[0]._run()
+    assert replayed.delivered.tolist() == replayed.admitted.tolist() == [[4]]
+    assert replayed.termination.tolist() == [[t3api.Termination.COMPLETE]]
 
 
 @pytest.mark.parametrize("kind", ["placement", "capacity"])
 def test_unequal_source_amounts_use_static_costs_not_hop_counts(kind):
-    network = Network(nodes={n: Node(n) for n in ("s0", "s1", "x", "t")})
-    for a, b, cost in (("s0", "t", 1), ("s1", "x", 1), ("x", "t", 2)):
-        network.add_link(Link(a, b, 30, cost))
+    net = network_of((("s0", "t", 30, 1), ("s1", "x", 30, 1), ("x", "t", 30, 2)))
     prep = prepare(
-        Scenario(
-            network,
-            units=UnitsSettings(1),
-            demand_sets={
-                "d": DemandSet(
-                    "d", (DemandSpec(Selector("^s[01]$"), Selector("^t$"), 21),)
-                )
-            },
-        ),
-        demand_sets=("d",),
+        net,
+        demands={
+            "d": (
+                Demand(
+                    "d",
+                    21,
+                    Flow((0, 1), (2,)),
+                    forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+                ),
+            )
+        },
+        units=UnitsSettings(1),
     )
     if kind == "placement":
-        result = place(
-            prep, PlacementQuery(prep.demand_sets["d"], export_cost_distribution=True)
+        result = PlacementQuery("d").run(
+            prep,
+            outputs=Outputs(cost_distribution=True, by_source=True, drops_by_edge=True),
         )
     else:
-        result = capacity(
-            prep,
-            CapacityQuery(
-                Selector("^s[01]$"),
-                Selector("^t$"),
-                ngc.FlowPolicyConfig(routing=ngc.ShortestPaths()),
-                offer=21,
-                export_cost_distribution=True,
-            ),
-        )
-    row = result.cases[0].states["converged"].rows[0]
-    assert [(b.cost, b.delivered_units) for b in row.cost_distribution.bins] == [
-        (1, 11),
-        (3, 10),
-    ]
-    assert row.result.program is None
-    assert [s.delivered for s in row.result.by_source] == [11, 10]
+        result = CapacityQuery(
+            (Flow((0, 1), (2,)),),
+            t3api.ForwardingModel(t3api.ShortestPaths()),
+            offer=21,
+        ).run(prep, outputs=Outputs(cost_distribution=True, by_source=True))
+    assert [
+        (b.cost, b.delivered_units) for b in result.outputs.cost_distribution[0, 0].bins
+    ] == [(1, 11), (3, 10)]
+    assert result.outputs.forwarding is None
+    assert [s.delivered for s in result.outputs.by_source[0, 0]] == [11, 10]
 
 
 @pytest.mark.parametrize(
     "selected", [ngc.OutputOptions(), ngc.OutputOptions(by_source=True, program=True)]
 )
 def test_wide_totals_keep_exact_requested_and_unadmitted_units(selected):
-    network = Network(nodes={n: Node(n) for n in ("s", "t")})
-    network.add_link(Link("s", "t", 2**60, 1))
-    prep = prepare(
-        Scenario(
-            network,
-            units=UnitsSettings(1),
-            demand_sets={
-                "d": DemandSet(
-                    "d",
-                    tuple(
-                        DemandSpec(Selector("^s$"), Selector("^t$"), 2**61, id=f"d{i}")
-                        for i in range(9)
-                    ),
-                )
-            },
-        ),
-        demand_sets=("d",),
+    net = Network(("s", "t"), (0,), (1,), (2**60,), (1,))
+    demands = tuple(
+        Demand(
+            f"d{i}",
+            2**61,
+            Flow((0,), (1,)),
+            forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+        )
+        for i in range(9)
     )
-    result = place(prep, PlacementQuery(prep.demand_sets["d"], outputs=selected))
-    state = result.cases[0].states["converged"]
-    assert state.totals.reference_request_units == 9 * 2**61
-    assert state.totals.delivered_units == 2**60
-    assert state.totals.unadmitted_units == 17 * 2**60
-    assert [r.result.delivered for r in state.rows] == [2**60] + [0] * 8
-    assert result.units_report.q == 1
-    project(result)
+    prep = prepare(net, demands={"d": demands}, units=UnitsSettings(1))
+    result = PlacementQuery("d").run(
+        prep, outputs=Outputs(by_source=selected.by_source, forwarding=selected.program)
+    )
+    reference = tuple(map(int, result.reference))
+    delivered = tuple(map(int, result.delivered[0]))
+    assert sum(reference) == 9 * 2**61
+    assert sum(delivered) == 2**60
+    assert (
+        sum(ask - units for ask, units in zip(reference, delivered, strict=True))
+        == 17 * 2**60
+    )
+    share, extra = divmod(2**60, 9)
+    assert delivered == tuple(share + (i < extra) for i in range(9))
+    assert result.q == 1
 
 
-def test_missing_source_rows_refuse_inconsistent_report_and_export_requests():
+def test_missing_source_rows_refuse_inconsistent_report_requests():
     from ngraph.analysis.costs import cost_distribution
 
     prep = prepared()
-    query = PlacementQuery(prep.demand_sets["d"], workers=1)
-    compact = place(prep, query)
-    native = compact.cases[0].states["converged"].rows[0].result
+    topology = prep._physical
+    config = prep.rosters["d"]._demands[0].config
+    native = ngc.evaluate_demand(
+        topology.graph,
+        PAIR[0].sources,
+        PAIR[0].destinations,
+        ngc.EvaluationOptions(config, offer=4),
+    )
     assert native.by_source is None
-    project(compact)
-    inconsistent = replace(compact, outputs=replace(compact.outputs, details=True))
-    with pytest.raises(ValueError, match="^details: source rows were not requested$"):
-        project(inconsistent)
     with pytest.raises(
         ValueError,
         match="^cost_distribution: shortest-path source rows were not requested$",
     ):
         cost_distribution(
-            prep.topology,
-            prep.demand_sets["d"].demands[0].config,
+            prep._topology,
+            prep.rosters["d"]._demands[0].config,
             native,
-            [prep.topology.node_id_by_name["t"]],
-            prep.topology.disabled,
+            [prep._topology.node_id_by_name["t"]],
+            prep._topology.disabled,
         )
-    valid = place(
-        prep, replace(query, export_details=True, export_cost_distribution=True)
+    valid = PlacementQuery("d").run(
+        prep, outputs=Outputs(by_source=True, cost_distribution=True)
     )
-    row = valid.cases[0].states["converged"].rows[0]
-    assert row.result.by_source[0].delivered == 4
-    assert [(b.cost, b.delivered_units) for b in row.cost_distribution.bins] == [(3, 4)]
-    project(valid)
+    assert valid.outputs.by_source[0, 0][0].delivered == 4
+    assert [
+        (b.cost, b.delivered_units) for b in valid.outputs.cost_distribution[0, 0].bins
+    ] == [(3, 4)]

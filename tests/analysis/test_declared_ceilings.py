@@ -1,57 +1,77 @@
 """A declared DistributedTE cost ceiling reaches the native model it builds."""
 
+from fractions import Fraction
+
+import netgraph_core as ngc
 import pytest
 
-from ngraph import Scenario, prepare, run
+from ngraph import Flow
+from ngraph.analysis.capacity import CapacityQuery
+from ngraph.analysis.placement import PlacementQuery
+from ngraph.analysis.units import UnitsSettings
+from ngraph.model._typed_network import Network
+from ngraph.model.demand import Demand
+from tests.forwarding_inputs import declared
+from tests.prepared import link_columns, prepare
 
-# The only positive-capacity route costs 2; the shortest one costs 1 and has
-# capacity 0. A ceiling of cost 1 (or stretch 1) leaves no usable tunnel; a
-# ceiling of 2 admits the cost-2 route, which carries the whole unit.
-NETWORK = """
-units: {resolution: 1}
-network:
-  nodes: {s: {}, t: {}}
-  links:
-    - {source: s, target: t, capacity: 0, cost: 1}
-    - {source: s, target: t, capacity: 4, cost: 2}
-"""
-MODEL = (
-    "{routing: {type: distributed_te, tunnel_count: {per_head: 1}, "
-    "cost_ceiling: CEILING}}"
-)
-QUESTIONS = {
-    "capacity": f"""
-workflow:
-  - {{type: MaxFlow, name: ask, source: "^s$", target: "^t$", offer: 1,
-     design_demand: 1, workers: 1, model: {MODEL}}}
-""",
-    "placement": f"""
-demands:
-  d: [{{source: "^s$", target: "^t$", volume: 1, model: {MODEL}}}]
-workflow:
-  - {{type: TrafficMatrixPlacement, name: ask, demand_set: d, workers: 1}}
-""",
-}
+KINDS = ("capacity", "placement")
 
 
-@pytest.mark.parametrize("question", sorted(QUESTIONS))
+def evaluate_delivery(physical, pair, ceiling, count, offer, question, admission):
+    config = declared(
+        ngc.FlowPolicyConfig(
+            routing=ngc.DistributedTE(ngc.TunnelCount(count), cost_ceiling=ceiling),
+            admission=admission,
+        )
+    )
+    if question == "capacity":
+        prepared = prepare(physical, units=UnitsSettings(1))
+        value = CapacityQuery((pair,), config, offer=offer, design_demand=offer).run(
+            prepared, workers=1
+        )
+    else:
+        prepared = prepare(
+            physical,
+            demands={
+                "d": (
+                    Demand(
+                        "d",
+                        offer,
+                        Flow(pair.sources, pair.destinations),
+                        forwarding=config,
+                    ),
+                )
+            },
+            units=UnitsSettings(1),
+        )
+        value = PlacementQuery("d").run(prepared, workers=1)
+    return int(value.delivered[0, 0])
+
+
+@pytest.mark.parametrize("question", KINDS)
 @pytest.mark.parametrize(
     "ceiling,delivered",
     [
-        ("{type: absolute, value: 1}", 0),
-        ("{type: absolute, value: 2}", 1),
-        ('{type: stretch, value: "1"}', 0),
-        ('{type: stretch, value: "2"}', 1),
+        (ngc.AbsoluteCost(1), 0),
+        (ngc.AbsoluteCost(2), 2),
+        (ngc.CostStretch(1), 0),
+        (ngc.CostStretch(2), 2),
     ],
     ids=["absolute-1", "absolute-2", "stretch-1", "stretch-2"],
 )
 def test_declared_cost_ceilings_admit_only_routes_within_them(
     question, ceiling, delivered
 ):
-    text = (NETWORK + QUESTIONS[question]).replace("CEILING", ceiling)
-    step = run(prepare(Scenario.from_yaml(text))).steps[0]
-    row = step.result.cases[0].states["converged"].rows[0]
-    assert row.result.delivered == delivered
+    physical = Network(("s", "t"), (0, 0), (1, 1), (1, 4), (1, 2))
+    # A two-unit design cannot fit on the cheap one-unit route. Capacity
+    # asks for that design, while controlled placement can admit one unit.
+    expected = 1 if delivered == 0 and question == "placement" else delivered
+    assert (
+        evaluate_delivery(
+            physical, Flow((0,), (1,)), ceiling, 1, 2, question, ngc.Admission.LOSSLESS
+        )
+        == expected
+    )
 
 
 # Two routes of capacity 1 each: (a) costs 2 and 3, (b) costs 25 and 29 (two links each).
@@ -59,26 +79,9 @@ ROUTES = {
     "a": ((1, 1), (1, 2)),
     "b": ((12, 13), (14, 15)),
 }
-TWO_TUNNELS = (
-    "{routing: {type: distributed_te, tunnel_count: {per_head: 2}, "
-    'cost_ceiling: {type: stretch, value: "STRETCH"}}, admission: lossy}'
-)
-ASK_TWO = {
-    "capacity": f"""
-workflow:
-  - {{type: MaxFlow, name: ask, source: "^s$", target: "^t$", offer: 2,
-     design_demand: 2, workers: 1, model: {TWO_TUNNELS}}}
-""",
-    "placement": f"""
-demands:
-  d: [{{source: "^s$", target: "^t$", volume: 2, model: {TWO_TUNNELS}}}]
-workflow:
-  - {{type: TrafficMatrixPlacement, name: ask, demand_set: d, workers: 1}}
-""",
-}
 
 
-@pytest.mark.parametrize("question", sorted(ASK_TWO))
+@pytest.mark.parametrize("question", KINDS)
 @pytest.mark.parametrize(
     "network,stretch,delivered",
     [
@@ -95,15 +98,37 @@ workflow:
 def test_a_decimal_stretch_is_exact_and_inclusive(
     question, network, stretch, delivered
 ):
-    links = "\n".join(
-        f"    - {{source: {u}, target: {v}, capacity: 1, cost: {cost}}}"
-        for (first, second), mid in zip(ROUTES[network], ("x", "y"), strict=True)
-        for u, v, cost in (("s", mid, first), (mid, "t", second))
+    links = [(0, i + 1, 1, a) for i, (a, b) in enumerate(ROUTES[network])]
+    links += [(i + 1, 3, 1, b) for i, (a, b) in enumerate(ROUTES[network])]
+    physical = Network(("s", "x", "y", "t"), *link_columns(links))
+    assert (
+        evaluate_delivery(
+            physical,
+            Flow((0,), (3,)),
+            ngc.CostStretch(Fraction(stretch)),
+            2,
+            2,
+            question,
+            ngc.Admission.LOSSY,
+        )
+        == delivered
     )
-    text = (
-        f"units: {{resolution: 1}}\nnetwork:\n  nodes: {{s: {{}}, x: {{}}, y: {{}}, t: {{}}}}\n"
-        f"  links:\n{links}\n" + ASK_TWO[question]
-    ).replace("STRETCH", stretch)
-    step = run(prepare(Scenario.from_yaml(text))).steps[0]
-    row = step.result.cases[0].states["converged"].rows[0]
-    assert row.result.delivered == delivered
+
+
+@pytest.mark.parametrize("question", KINDS)
+@pytest.mark.parametrize("factor,delivered", [(1.2, 1), (Fraction(6, 5), 2)])
+def test_model_stretch_requires_an_exact_ratio(question, factor, delivered):
+    # The binary64 float 1.2 is below exact 6/5, which includes the metric-12 wire.
+    network = Network(("s", "t"), (0, 0), (1, 1), (1, 1), (10, 12))
+    assert (
+        evaluate_delivery(
+            network,
+            Flow((0,), (1,)),
+            ngc.CostStretch(Fraction(factor)),
+            2,
+            2,
+            question,
+            ngc.Admission.LOSSY,
+        )
+        == delivered
+    )

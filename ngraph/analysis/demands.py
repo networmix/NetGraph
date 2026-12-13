@@ -2,31 +2,48 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections import Counter
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
-from itertools import product
+from threading import Lock
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import netgraph_core as ngc
 
-from ngraph.analysis.topology import NamedRoutes, PreparedTopology
-from ngraph.analysis.units import quantize, scaled_units, split_units
-from ngraph.analysis.validation import validate_model
-from ngraph.model.demand import (
-    PRESETS,
-    DemandSet,
-    DemandSpec,
-    FlowPolicyPreset,
-    PinnedRoutes,
-    _CentralizedTEInput,
-    _DistributedTEInput,
-    _ParsedModel,
-    _ShortestPathsInput,
+from ngraph._errors import InputError, InputPath, InputTypeError
+from ngraph.analysis.cases import _checked_elements, element_ids
+from ngraph.analysis.topology import (
+    NamedRoutes,
+    _case_topology,
+    _check_prepared,
+    _Ingress,
+    _ingress_capacities,
+    _outgoing,
+    _PoolKey,
+    _Topology,
+    case_capacity_units,
 )
-from ngraph.model.network import Network
-from ngraph.model.selectors import Selector, select_nodes
+from ngraph.analysis.units import required_units, split_units
+from ngraph.analysis.validation import validate_model
+from ngraph.model._typed_network import SyntheticIngress
+from ngraph.model.demand import (
+    CentralizedTE,
+    Demand,
+    DemandPolicy,
+    DistributedTE,
+    Flow,
+    ForwardingModel,
+    Mesh,
+    PinnedDAG,
+    PinnedRoutes,
+    ShortestPaths,
+    Split,
+    Unplaced,
+    WCMPController,
+    native_admission,
+)
 from ngraph.results import (
     DiscardedShare,
     Endpoints,
@@ -34,213 +51,191 @@ from ngraph.results import (
     ExpansionLeaf,
     ExpansionParent,
     ExpansionSplit,
+    Leaf,
     PoolHead,
     PoolMetadata,
     ResolvedDemand,
-    ResolvedDemandSet,
-    SyntheticIngress,
+    Roster,
 )
-from ngraph.utils.values import _located_error
+from ngraph.utils.values import Number, as_fraction, collection, text
 
 if TYPE_CHECKING:
-    from ngraph.analysis.preparation import PreparedScenario
+    from ngraph.analysis.preparation import Prepared
 
 
 @dataclass(frozen=True)
 class _Expansion:
-    """A physical declaration and its ordered tree, before graph-owned binding."""
-
-    spec: DemandSpec
+    spec: Demand
     base_id: str
     declaration_ordinal: int
-    expand_leaf_index: int | None
     root: ExpansionSplit | ExpansionLeaf
 
+    @property
+    def rate(self) -> Number:
+        return self.spec.rate
 
-def selected_groups(
-    network: Network, selector: Selector, label: str
-) -> dict[str, tuple[str, ...]]:
-    if not isinstance(selector, Selector):
-        raise TypeError(f"{label}: expected a Selector")
-    try:
-        groups = select_nodes(network, selector, default_active_only=True)
-    except (ValueError, TypeError) as exc:
-        raise ValueError(f"{label}: {exc}") from exc
-    return {
-        label: tuple(sorted({node.name for node in nodes}))
-        for label, nodes in sorted(groups.items())
-    }
+    @property
+    def forwarding(self) -> DemandPolicy:
+        return self.spec.forwarding
 
 
-def refuse_overlap(
-    sources: Sequence[str], destinations: Sequence[str], label: str
-) -> None:
-    common = set(sources).intersection(destinations)
-    if common and not (
-        len(sources) == len(destinations) == 1 and tuple(sources) == tuple(destinations)
-    ):
-        raise ValueError(
-            f"{label}: non-diagonal source/target overlap: {sorted(common)}"
-        )
+def own_pairs(pairs: Iterable[Flow]) -> tuple[Flow, ...]:
+    values = collection(pairs, ("pairs",))
+    for i, value in enumerate(values):
+        if not isinstance(value, Flow):
+            raise InputTypeError(("pairs", i), "expected Flow", value)
+    return values
 
 
-def selected_pairs(
-    network: Network,
-    source: Selector,
-    target: Selector,
-    mode: str,
-    label: str,
+def pair_endpoints(
+    pairs: Iterable[Flow], names: Sequence[str], path: InputPath
 ) -> tuple[Endpoints, ...]:
-    """One shared selection/overlap rule for capacity, paths and sensitivity."""
-    sources = selected_groups(network, source, label + ".source")
-    targets = selected_groups(network, target, label + ".target")
-    if not sources:
-        raise _located_error(
-            ValueError(f"{label}.source: empty selection"),
-            label + ".source",
-            source.path,
-        )
-    if not targets:
-        raise _located_error(
-            ValueError(f"{label}.target: empty selection"),
-            label + ".target",
-            target.path,
-        )
-    if mode == "combine":
-        pairs = [
-            Endpoints(
-                tuple(sorted({n for group in sources.values() for n in group})),
-                tuple(sorted({n for group in targets.values() for n in group})),
-            )
-        ]
-    elif mode == "pairwise":
-        pairs = [
-            Endpoints(sources[s], targets[t]) for s, t in product(sources, targets)
-        ]
-    else:
-        raise ValueError(f"{label}.mode: expected combine or pairwise")
-    for i, pair in enumerate(pairs):
-        try:
-            refuse_overlap(pair.sources, pair.destinations, f"{label}.pair[{i}]")
-        except ValueError as exc:
-            raise _located_error(
-                exc, label, {"source": source.path, "target": target.path}, field=""
-            ) from None
-    return tuple(pairs)
+    return tuple(
+        _endpoints(flow, names, (*path, "pairs", i)) for i, flow in enumerate(pairs)
+    )
 
 
-def expansion_plans(network: Network, specs: DemandSet) -> tuple[_Expansion, ...]:
-    """Resolve endpoints once; split only among eligible or genuinely empty branches."""
+def _endpoints(flow: Flow, names: Sequence[str], path: InputPath) -> Endpoints:
+    for end, indices in (
+        ("sources", flow.sources),
+        ("destinations", flow.destinations),
+    ):
+        for j, index in enumerate(indices):
+            if index >= len(names):
+                raise InputError(
+                    (*path, end, j), "node index outside the network", index
+                )
+    return Endpoints(
+        tuple(names[index] for index in flow.sources),
+        tuple(names[index] for index in flow.destinations),
+    )
+
+
+def typed_plans(
+    names: Sequence[str],
+    name: str,
+    demands: Sequence[Demand],
+    *,
+    deferred: list[InputError] | None = None,
+) -> tuple[_Expansion, ...]:
+    """Draft the expansion, optionally retaining binding faults for after ranges."""
+
+    def bind_failure(error: InputError) -> None:
+        if deferred is None:
+            raise error
+        deferred.append(error)
+
     plans = []
-    for index, spec in enumerate(specs.demands):
-        ordinal = (
-            index if spec.declaration_ordinal is None else spec.declaration_ordinal
-        )
-        expand_index = spec.expand_leaf_index
-        base_id = spec.id if spec.id is not None else f"{specs.name}|{ordinal}"
-        if expand_index is not None:
-            base_id += f"|{expand_index}"
-        label = f"demands.{specs.name}[{ordinal}]({base_id})"
-        sources = selected_groups(network, spec.source, label + ".source")
-        targets = selected_groups(network, spec.target, label + ".target")
-        order = 0
-        excluded = []
-
-        def exclude(reason, *, excluded=excluded):
-            excluded.append(reason)
-            return None
-
-        def split(branch, children):
-            eligible = tuple(child for child in children if child is not None)
-            return ExpansionSplit(branch, eligible) if eligible else None
-
-        def leaf(src=(), dst=(), reason=None, *, base_id=base_id, label=label):
-            nonlocal order
-            identity = f"{base_id}|{order}"
-            if reason is None:
-                if not src or not dst:
-                    reason = "empty_selection"
-                else:
-                    refuse_overlap(src, dst, label)
-                    if len(src) == len(dst) == 1 and src == dst:
-                        return exclude("self_pair")
-            item = ExpansionLeaf(
-                identity,
-                order,
-                Endpoints(tuple(src), tuple(dst)) if reason is None else None,
-                reason,
-            )
-            order += 1
-            return item
-
-        def expand_groups(src, dst, branch, *, spec=spec, label=label, leaf=leaf):
-            if not src or not dst:
-                return leaf(reason="empty_selection")
-            if spec.mode == "combine":
-                return leaf(
-                    tuple(sorted({n for group in src.values() for n in group})),
-                    tuple(sorted({n for group in dst.values() for n in group})),
+    seen = set()
+    meshes = {}
+    mesh_heads = {}
+    for ordinal, demand in enumerate(collection(demands, ("demands", name))):
+        if not isinstance(demand, Demand):
+            raise InputTypeError(("demands", name, ordinal), "expected Demand", demand)
+        if demand.id in seen:
+            bind_failure(
+                InputError(
+                    ("demands", name, ordinal, "id"), "duplicate demand id", demand.id
                 )
-            # Pairwise expansion permits singleton matrix diagonals, never overlapping groups.
-            for slabel, tlabel in product(src, dst):
-                refuse_overlap(src[slabel], dst[tlabel], f"{label}.{slabel}->{tlabel}")
-            src_names = sorted({n for group in src.values() for n in group})
-            dst_names = sorted({n for group in dst.values() for n in group})
-            return split(
-                branch,
-                tuple(leaf((s,), (t,)) for s, t in product(src_names, dst_names)),
             )
-
-        if spec.group_mode == "flatten":
-            root = expand_groups(sources, targets, label + ".pairs")
-        elif spec.group_mode == "per_group":
-            labels = (
-                list(sources)
-                if spec.mode == "combine"
-                else sorted(sources.keys() & targets.keys())
+            continue
+        seen.add(demand.id)
+        fwd = demand.forwarding
+        path = ("demands", name, ordinal)
+        if not isinstance(fwd, DemandPolicy):
+            raise InputTypeError(
+                (*path, "forwarding"), "write a ForwardingModel or a Mesh", fwd
             )
-            children = [
-                expand_groups(
-                    {name: sources[name]},
-                    targets if spec.mode == "combine" else {name: targets[name]},
-                    label + ".group." + name,
-                )
-                for name in labels
-            ]
-            root = (
-                split(label + ".groups", children)
-                if children
-                else leaf(reason="empty_selection")
-            )
-        else:
-            children = []
-            for slabel, tlabel in product(sources, targets):
-                children.append(
-                    exclude("filtered")
-                    if slabel == tlabel
-                    else expand_groups(
-                        {slabel: sources[slabel]},
-                        {tlabel: targets[tlabel]},
-                        label + f".groups.{slabel}->{tlabel}",
+        if isinstance(fwd, Mesh):
+            previous = meshes.setdefault(fwd.name, demand)
+            if previous.forwarding != fwd:
+                bind_failure(
+                    InputError(
+                        (*path, "forwarding"), f"two meshes named {fwd.name}", fwd
                     )
                 )
-            root = (
-                split(label + ".group_pairs", children)
-                if children
-                else leaf(reason="empty_selection")
+                continue
+            if previous.priority != demand.priority:
+                bind_failure(
+                    InputError(
+                        (*path, "priority"),
+                        f"mesh {fwd.name} carries priorities {previous.priority} and {demand.priority} ({previous.id} and {demand.id})",
+                        demand.priority,
+                    )
+                )
+                continue
+        order = 0
+        label = f"demands.{name}[{ordinal}]({demand.id})"
+
+        def resolve(
+            node: Flow | Split | Unplaced,
+            path: InputPath,
+            *,
+            label=label,
+            demand=demand,
+            forwarding_path=("demands", name, ordinal, "forwarding"),
+        ):
+            nonlocal order
+            if isinstance(node, Split):
+                return ExpansionSplit(
+                    label,
+                    tuple(
+                        resolve(child, (*path, "children", i))
+                        for i, child in enumerate(node.children)
+                    ),
+                )
+            leaf_id = f"{demand.id}|{order}"
+            index = order
+            order += 1
+            if isinstance(node, Unplaced):
+                return ExpansionLeaf(leaf_id, index, None, node.reason)
+            try:
+                if node.sources == node.destinations:
+                    raise InputError(
+                        path, "a demand leaf must have disjoint endpoints", node
+                    )
+                endpoints = _endpoints(node, names, path)
+                routing = demand.forwarding.routing
+                if (
+                    isinstance(demand.forwarding, Mesh)
+                    and isinstance(routing, CentralizedTE)
+                    and routing.source_allocation == "optimized"
+                ):
+                    source_set = frozenset(endpoints.sources)
+                    keys = tuple(
+                        (demand.forwarding.name, head, tail)
+                        for head in endpoints.sources
+                        for tail in endpoints.destinations
+                    )
+                    for mesh, head, tail in keys:
+                        prior, first = mesh_heads.get(
+                            (mesh, head, tail), (source_set, leaf_id)
+                        )
+                        if prior != source_set:
+                            raise InputError(
+                                forwarding_path,
+                                f"head {head} to {tail} belongs to two source sets of mesh {mesh}: {first} and {leaf_id}",
+                                demand.forwarding,
+                            )
+                    for key in keys:
+                        mesh_heads.setdefault(key, (source_set, leaf_id))
+            except InputError as error:
+                if deferred is None:
+                    raise
+                deferred.append(error)
+                # Retain this branch's nominal share, but it has no graph
+                # attachment. It cannot reach the solver with an error pending.
+                return ExpansionLeaf(leaf_id, index, None, "invalid endpoints")
+            return ExpansionLeaf(
+                leaf_id,
+                index,
+                endpoints,
+                None,
+                pooled(node.sources, demand.forwarding),
             )
-        # An excluded-only declaration owns its full volume. Use the first
-        # exclusion in canonical traversal as its reason, with one dense root ID.
-        if root is None:
-            root = ExpansionLeaf(f"{base_id}|0", 0, None, excluded[0])
-        plans.append(_Expansion(spec, base_id, ordinal, expand_index, root))
-    seen = {}
-    for plan in plans:
-        if plan.base_id in seen:
-            raise ValueError(
-                f"demands.{specs.name}: duplicate id {plan.base_id!r} at declarations {seen[plan.base_id]} and {plan.declaration_ordinal}"
-            )
-        seen[plan.base_id] = plan.declaration_ordinal
+
+        root = resolve(demand.flows, ("demands", name, ordinal, "flows"))
+        plans.append(_Expansion(demand, demand.id, ordinal, root))
     return tuple(plans)
 
 
@@ -250,143 +245,305 @@ def leaves(root: ExpansionSplit | ExpansionLeaf) -> tuple[ExpansionLeaf, ...]:
     return tuple(leaf for child in root.children for leaf in leaves(child))
 
 
-# Combined sources asked with these presets share one private head (a pool).
-POOLED_PRESETS = frozenset(
-    (FlowPolicyPreset.TE_ECMP_16_LSP, FlowPolicyPreset.TE_ECMP_UP_TO_256_LSP)
-)
-
-
-def pooled(mode: str, declaration: object) -> bool:
-    """Whether a question's combined sources are a pool."""
+def pooled(sources: Sequence[int], declaration: DemandPolicy) -> bool:
+    """Whether a counted, optimized policy shares its ingress head."""
     return (
-        mode == "combine"
-        and isinstance(declaration, FlowPolicyPreset)
-        and declaration in POOLED_PRESETS
+        len(sources) > 1
+        and isinstance(declaration, Mesh)
+        and isinstance(declaration.routing, CentralizedTE)
+        and declaration.routing.source_allocation == "optimized"
     )
 
 
-def pool_requirements(plans: Sequence[_Expansion]) -> dict[str, tuple[str, ...]]:
-    pools = {}
-    for plan in plans:
-        if pooled(plan.spec.mode, plan.spec.policy):
-            for leaf in leaves(plan.root):
-                if leaf.endpoints is not None:
-                    pools[leaf.id] = leaf.endpoints.sources
-    return pools
-
-
-def pool_budgets(scaled, q) -> dict[str, int]:
-    """Each pool leaf's largest request in units over the (plan, alpha) pairs.
-
-    The run's own expansion: the parent scaled and quantized once, then split.
-    """
-    budgets: dict[str, int] = {}
-    for plan, alpha in scaled:
-        if not pooled(plan.spec.mode, plan.spec.policy):
-            continue
-        total = scaled_units(
-            plan.spec.volume, alpha, q, f"demand.{plan.base_id}.volume"
+def mesh_pairs(
+    leaf: Leaf, topology: _Topology
+) -> tuple[tuple[tuple[str, tuple[int, ...], int], ...], ...]:
+    """Return a leaf's mesh pair keys, grouped by the heads that split its offer."""
+    mesh = leaf.forwarding
+    if not isinstance(mesh, Mesh):
+        return ()
+    sources = leaf.flow.sources
+    if pooled(sources, mesh):
+        # A pool key uses the canonical set of public indices, not head order.
+        heads = (tuple(sorted(sources)),)
+    else:
+        heads = tuple(
+            (head,) for head in sorted(sources, key=topology._native_nodes.__getitem__)
         )
-        for leaf, units in expand_units(plan.root, total):
+    return tuple(
+        tuple((mesh.name, group, tail) for tail in leaf.flow.destinations)
+        for group in heads
+    )
+
+
+def _branches(root, path=()):
+    if isinstance(root, ExpansionLeaf):
+        yield path, root
+    else:
+        for i, child in enumerate(root.children):
+            yield from _branches(child, (*path, i))
+
+
+def _roster_rows(plans):
+    """Resolved rows, in priority, declaration and tree order."""
+    for plan in sorted(plans, key=lambda value: value.spec.priority):
+        for branch, leaf in _branches(plan.root):
             if leaf.endpoints is not None:
-                budgets[leaf.id] = max(budgets.get(leaf.id, 0), units)
-    return budgets
+                yield plan, branch, leaf
 
 
-def offer_budgets(offers, q) -> dict[str, int]:
-    """Each pool leaf's largest fixed offer in units over (plans, offer, label)."""
-    budgets: dict[str, int] = {}
-    for plans, offer, label in offers:
-        units = quantize(offer, q, label)
-        for plan in plans:
-            if not pooled(plan.spec.mode, plan.spec.policy):
-                continue
-            for leaf in leaves(plan.root):
-                if leaf.endpoints is not None:
-                    budgets[leaf.id] = max(budgets.get(leaf.id, 0), units)
-    return budgets
+def _leaf_expansions(rows: Iterable[Leaf]) -> Iterator[int]:
+    """Number each demand's resolved leaves in tree order, skipping unplaced leaves."""
+    next_expansion: dict[str, int] = {}
+    for row in rows:
+        index = next_expansion.get(row.demand, 0)
+        next_expansion[row.demand] = index + 1
+        yield index
+
+
+def roster_ingresses(plans, nodes, q, *, scale: Number = 1, path=None):
+    if not any(pooled((0, 1), plan.forwarding) for plan in plans):
+        if path is not None:
+            for plan in plans:
+                required_units(plan.rate, q, path, scale=scale)
+        return ()
+    offers = {}
+    for plan in plans:
+        lossy = plan.forwarding.admission == "none"
+        if path is not None or (
+            lossy and any(leaf._pooled for leaf in leaves(plan.root))
+        ):
+            amount_path = path or ("demand", plan.base_id, "rate")
+            total = required_units(plan.rate, q, amount_path, scale=scale)
+            if lossy:
+                offers.update(
+                    (leaf.id, units)
+                    for leaf, units in expand_units(plan.root, total)
+                    if leaf._pooled
+                )
+    rows = tuple(_roster_rows(plans))
+    pairs: dict[tuple[str, tuple[int, ...], int], _Ingress] = {}
+    for row, (plan, _, leaf) in enumerate(rows):
+        if not leaf._pooled:
+            continue
+        assert leaf.endpoints is not None
+        sources = tuple(sorted(nodes[src] for src in leaf.endpoints.sources))
+        tails = sorted(nodes[tail] for tail in leaf.endpoints.destinations)
+        for tail in tails:
+            key = plan.forwarding.name, sources, tail
+            assert isinstance(key[0], str)
+            amount = offers.get(leaf.id)
+            if key in pairs:
+                pool = pairs[key]
+                if amount is not None:
+                    pairs[key] = replace(pool, offer=(pool.offer or 0) + amount)
+            else:
+                pairs[key] = _Ingress(row, sources, amount, key)
+    count = Counter(pool.owner for pool in pairs.values())
+    return tuple(
+        replace(pool, tail=key[2]) if count[pool.owner] > 1 else pool
+        for key, pool in pairs.items()
+    )
+
+
+def roster_topology(prepared, roster, scale) -> _Topology:
+    path = ("query", "scale")
+    assert roster._topology is not None
+    if not roster._topology._ingresses:
+        return roster._topology
+    ingresses = roster_ingresses(
+        roster._plans,
+        prepared._physical._public_id_by_name,
+        prepared._physical.q,
+        scale=scale,
+    )
+    if ingresses == roster._topology._ingresses:
+        return roster._topology
+    return prepared._graph_for(ingresses, path, scale)
+
+
+class _SearchRosters:
+    """Reuse graph and roster bindings while a scale search changes the offer."""
+
+    def __init__(self, prepared: Prepared, roster: Roster):
+        base = roster._topology
+        assert base is not None
+        self.prepared, self.roster, self.base = prepared, roster, base
+        self._lock = Lock()
+        self._outgoing = ()
+        self._pools = {}
+        self._cases = {}
+        self._rosters = {base.graph.uid(): roster}
+        if base._ingresses:
+            physical = prepared._physical
+            caps = physical.graph.edge_capacity_units()[physical.link_edges]
+            self._outgoing = tuple(_outgoing(prepared.network, caps))
+            self._pools[self._signature(base._ingresses)] = base
+
+    def _signature(self, ingresses):
+        # The physical arcs and costs are fixed for this search. Only the
+        # identities and effective capacities of the attached arcs can change.
+        return (
+            tuple((pool.key, pool.sources, pool.pair) for pool in ingresses),
+            tuple(_ingress_capacities(self._outgoing, ingresses)),
+        )
+
+    def at_scale(self, scale):
+        if not self.base._ingresses:
+            return self.roster
+        ingresses = roster_ingresses(
+            self.roster._plans,
+            self.prepared._physical._public_id_by_name,
+            self.prepared.q,
+            scale=scale,
+        )
+        key = self._signature(ingresses)
+        with self._lock:
+            chosen = self._pools.get(key)
+            if chosen is None:
+                chosen = self.prepared._graph_for(ingresses, ("query", "scale"), scale)
+                self._pools[key] = chosen
+        # A later case reduction can expose a smaller floor on an ingress.
+        # Keep the actual offer for that reduction, even on a reused graph.
+        if chosen._ingresses != ingresses:
+            chosen = replace(chosen, _ingresses=ingresses)
+        return self.bind(chosen)
+
+    def case(self, base, changes, metrics, *, egresses=()):
+        private = ()
+        if changes and base._ingresses:
+            capacities = case_capacity_units(base, changes)
+            private = tuple(int(capacities[i]) for i in base._private_edges)
+        key = (base.graph.uid(), changes, metrics, egresses, private)
+        with self._lock:
+            chosen = self._cases.get(key)
+            if chosen is None:
+                chosen = _case_topology(base, changes, metrics, egresses=egresses)
+                self._cases[key] = chosen
+        if chosen._ingresses != base._ingresses:
+            chosen = replace(chosen, _ingresses=base._ingresses)
+        return chosen
+
+    def bind(self, topology):
+        key = topology.graph.uid()
+        with self._lock:
+            roster = self._rosters.get(key)
+            if roster is None:
+                roster = rebind_roster(self.prepared, topology, self.roster)
+                self._rosters[key] = roster
+        return (
+            roster
+            if roster._topology is topology
+            else replace(roster, _topology=topology)
+        )
+
+
+_NO_ROUTES = NamedRoutes()
+
+
+def named_routes(topology, declaration, path):
+    """Compile names only when the declaration contains or uses them."""
+    model = declaration.routing
+    if (
+        declaration.supports
+        or isinstance(declaration, ForwardingModel)
+        and (declaration.routes or declaration.weights)
+        or isinstance(model, (PinnedRoutes, PinnedDAG))
+        or isinstance(model, ShortestPaths)
+        and model.edge_weights is not None
+        or isinstance(model, CentralizedTE)
+        and model.support is not None
+    ):
+        from ngraph.analysis.programs import compile_forwarding
+
+        return compile_forwarding(topology, declaration, path)
+    return _NO_ROUTES
+
+
+def materialization_failure(exc: InputError, path: InputPath) -> InputError:
+    from ngraph.analysis.programs import forwarding_failure
+
+    return forwarding_failure(exc, path)
 
 
 def materialize_config(
-    topology: PreparedTopology,
+    topology: _Topology,
     named: NamedRoutes,
     endpoints: Endpoints,
-    policy,
+    policy: DemandPolicy,
+    pool_id: _PoolKey | None = None,
 ) -> ngc.FlowPolicyConfig:
-    if isinstance(policy, FlowPolicyPreset):
-        return PRESETS[policy]
-    if isinstance(policy, ngc.FlowPolicyConfig):
-        return policy
-    if isinstance(policy, PinnedRoutes):
-        # Programs load only for scenarios that pin routes.
+    model = policy.routing
+    admission = native_admission(policy.admission)
+    if isinstance(model, (PinnedRoutes, PinnedDAG)):
         from ngraph.analysis.programs import pinned_config
 
-        return pinned_config(topology, endpoints, policy, named)
-    if not isinstance(policy, _ParsedModel):
-        raise TypeError("model: expected a declared model or native FlowPolicyConfig")
-    model = policy.routing
-    if isinstance(model, _ShortestPathsInput):
-        vector = None
-        if model.edge_weights is not None:
-            vector = named.vector(model.edge_weights)
-        routing = ngc.ShortestPaths(
-            allocation=model.allocation,
-            source_allocation=model.source_allocation,
-            weight_basis=model.weight_basis,
-            edge_weights=vector,
-            tie_break=model.tie_break,
-            multipath=model.multipath,
-            parallel_edges=model.parallel_edges,
+        return pinned_config(topology, endpoints, model, named, admission)
+    if isinstance(model, ShortestPaths):
+        routing = model._native(
+            None if model.edge_weights is None else named.vector(model.edge_weights)
         )
-    elif isinstance(model, _DistributedTEInput):
+    elif isinstance(model, DistributedTE):
+        assert isinstance(policy, Mesh)
+        ceiling = (
+            ngc.AbsoluteCost(model.max_metric)
+            if model.max_metric is not None
+            else ngc.CostStretch(model.max_stretch)
+            if model.max_stretch is not None
+            else None
+        )
         routing = ngc.DistributedTE(
-            model.tunnel_count,
-            cost_ceiling=model.cost_ceiling,
-            min_unreserved_bandwidth=quantize(
+            ngc.TunnelCount(policy.count),
+            cost_ceiling=ceiling,
+            min_unreserved_bandwidth=required_units(
                 model.min_unreserved_bandwidth,
                 topology.q,
-                "model.min_unreserved_bandwidth",
+                ("routing", "min_unreserved_bandwidth"),
             ),
-            tie_break=model.tie_break,
+            tie_break=ngc.RouteTieBreak.__members__[model.tie_break.upper()],
             parallel_edges=model.parallel_edges,
         )
-    elif isinstance(model, _CentralizedTEInput):
+    else:
+        assert isinstance(model, CentralizedTE)
+        support = None if model.support is None else named.supports[model.support]
+        if support is not None and pool_id is not None:
+            from ngraph.analysis.programs import dag_from_edges
+
+            support = dag_from_edges(
+                topology.graph,
+                (
+                    *map(int, support.via_edges()),
+                    *(
+                        i
+                        for i, ref in enumerate(topology.edge_refs)
+                        if isinstance(ref, SyntheticIngress)
+                        and (ref.owner, ref.tail) == pool_id
+                    ),
+                ),
+            )
+        weights = None
+        if model.source_weights is not None:
+            weights = [0] * topology.graph.num_nodes()
+            for node, value in model.source_weights.items():
+                if node >= len(topology.node_names):
+                    raise InputError(
+                        ("routing", "source_weights", node),
+                        "unknown physical node",
+                        node,
+                    )
+                weights[topology._native_nodes[node]] = value
         routing = ngc.CentralizedTE(
-            source_allocation=model.source_allocation,
-            tunnel_count=model.tunnel_count,
+            source_allocation=ngc.SourceAllocation.__members__[
+                model.source_allocation.upper()
+            ],
+            source_weights=weights,
+            support=support,
+            tunnel_count=ngc.TunnelCount(policy.count, up_to=policy.up_to)
+            if isinstance(policy, Mesh)
+            else None,
             prefer_headroom=model.prefer_headroom,
         )
-    else:
-        raise TypeError("model.routing: unknown declared routing")
-    return ngc.FlowPolicyConfig(routing=routing, admission=policy.admission)
-
-
-def declared_split(
-    named: NamedRoutes,
-    config: ngc.FlowPolicyConfig | None,
-    policy: object = None,
-) -> tuple[ngc.RouteAllocation | None, ngc.WeightBasis | None]:
-    """The route allocation and weight basis a declared model splits by.
-
-    Shortest paths report their native allocation and, when weighted, its
-    basis. A named pinned declaration reports them only when one of its
-    routes is a support DAG (any other allocation counts as equal). Other
-    models split by neither.
-    """
-    model = None if config is None else config.routing
-    if isinstance(model, ngc.ShortestPaths):
-        if model.allocation != ngc.RouteAllocation.WEIGHTED:
-            return model.allocation, None
-        return model.allocation, model.weight_basis or ngc.WeightBasis.CAPACITY
-    if isinstance(policy, PinnedRoutes) and any(
-        named.route_specs[name].support is not None for name in policy.routes
-    ):
-        if policy.allocation != ngc.RouteAllocation.WEIGHTED:
-            return ngc.RouteAllocation.EQUAL, None
-        return ngc.RouteAllocation.WEIGHTED, (
-            policy.weight_basis or ngc.WeightBasis.CAPACITY
-        )
-    return None, None
+    return ngc.FlowPolicyConfig(routing=routing, admission=admission)
 
 
 def expand_units(
@@ -403,22 +560,29 @@ def expand_units(
 
 
 def scaled_expansion(
-    demands: ResolvedDemandSet, alpha: float, q: float
+    demands: Roster, scale: Number, q: float
 ) -> tuple[Mapping[str, int], tuple[ExpansionAccounting, ...]]:
     """Rescale physical parents; retain exact discard accounting and zero leaves."""
     amounts, accounting = {}, []
-    for parent in demands.expansion_template:
-        declared = scaled_units(
-            parent.physical_volume, alpha, q, f"demand.{parent.base_id}.volume"
+    for parent in demands._expansion_template:
+        declared = required_units(
+            parent.physical_volume, q, ("demand", parent.base_id, "rate"), scale=scale
         )
         discards = []
+        branches = None
         resolved = 0
         for leaf, amount in expand_units(parent.root, declared):
             if leaf.discard_reason is None:
                 amounts[leaf.id] = amount
                 resolved += amount
             else:
-                discards.append(DiscardedShare(leaf.id, amount, leaf.discard_reason))
+                if branches is None:
+                    branches = {
+                        child.id: branch for branch, child in _branches(parent.root)
+                    }
+                discards.append(
+                    DiscardedShare(branches[leaf.id], amount, leaf.discard_reason)
+                )
         accounting.append(
             ExpansionAccounting(
                 parent.base_id, declared, resolved, declared - resolved, tuple(discards)
@@ -427,7 +591,7 @@ def scaled_expansion(
     return MappingProxyType(amounts), tuple(accounting)
 
 
-def leaf_amounts(root, volume: float) -> dict[str, Fraction]:
+def leaf_amounts(root, volume: Number) -> dict[str, Fraction]:
     """Each leaf's exact physical share of its declaration, before any rounding."""
     amounts: dict[str, Fraction] = {}
 
@@ -438,58 +602,130 @@ def leaf_amounts(root, volume: float) -> dict[str, Fraction]:
         for child in node.children:
             visit(child, amount / len(node.children))
 
-    visit(root, Fraction(volume))
+    visit(root, as_fraction(volume))
     return amounts
 
 
-def controlled(controller, policy) -> bool:
-    """Whether the WCMP controller programs a demand of this declared policy."""
-    return controller is not None and policy == FlowPolicyPreset.SHORTEST_PATHS_WCMP
-
-
 def _plan_label(plan, name):
-    if plan.spec.yaml_label is not None:
-        return plan.spec.yaml_label
     return f"demands.{name}[{plan.declaration_ordinal}]({plan.base_id})"
 
 
+def roster_reference(value: str, path: InputPath) -> str:
+    """Check that the query names a roster."""
+    if isinstance(value, Roster):
+        raise InputTypeError(path, "write the roster name, not a Roster", value.name)
+    return text(value, path)
+
+
+def query_roster(prepared: Prepared, name: str) -> Roster:
+    _check_prepared(prepared)
+    try:
+        return prepared.rosters[name]
+    except KeyError:
+        raise InputError(("query", "demands"), "unknown roster", name) from None
+
+
+def rebind_roster(prepared, topology, roster):
+    """Reuse physical expansion plans to bind a roster on a capacity variant."""
+    return bind_plans(topology, roster.name, roster._plans)
+
+
+def controller_refusal(roster: Roster, error: InputError) -> InputError:
+    """Locate a case-table refusal in the forwarding that declared its groups."""
+    owner = next(
+        plan
+        for plan in roster._plans
+        if isinstance(plan.forwarding.routing, WCMPController)
+    )
+    return materialization_failure(
+        error, ("demands", roster.name, owner.declaration_ordinal, "forwarding")
+    )
+
+
 def bind_plans(
-    topology: PreparedTopology,
-    named: NamedRoutes,
+    topology: _Topology,
     name: str,
     plans: Sequence[_Expansion],
-    controller=None,
-) -> ResolvedDemandSet:
-    """Bind a demand set's leaves; ``controller`` is the prepared controller setup.
+) -> Roster:
+    """Bind the physical leaves and compute shared controller tables."""
+    controller = None
+    declared_controller = None
+    controller_path = None
+    consumers = []
+    exclusions = []
+    for plan in plans:
+        routing = plan.forwarding.routing
+        path = ("demands", name, plan.declaration_ordinal, "exclude")
+        exclude = plan.spec.exclude
+        _checked_elements(exclude, path, subject="an exclusion")
+        excluded = element_ids(topology, exclude, path)
+        exclusions.append(excluded)
+        if not isinstance(routing, WCMPController):
+            continue
+        if any(excluded):
+            raise InputError(
+                path, "WCMPController does not support demand exclusions", exclude
+            )
+        path = ("demands", name, plan.declaration_ordinal, "forwarding")
+        if declared_controller is None:
+            from ngraph.analysis.controller import compile_setup
 
-    The controller's tables are built once per destination, from every
-    programmed leaf of the set, before any leaf's program.
-    """
+            declared_controller = routing
+            controller_path = path
+            try:
+                controller = compile_setup(topology, routing)
+            except InputError as error:
+                raise materialization_failure(error, path) from error
+        elif routing != declared_controller:
+            raise InputError(
+                (*path, "routing"),
+                "all WCMPController demands in one roster must use the same controller",
+                routing,
+            )
+        consumers.extend(
+            (plan, leaf) for leaf in leaves(plan.root) if leaf.endpoints is not None
+        )
     tables, reports = (), None
-    consumers = [
-        (plan, leaf)
-        for plan in plans
-        if controlled(controller, plan.spec.policy)
-        for leaf in leaves(plan.root)
-        if leaf.endpoints is not None
-    ]
     if consumers:
         assert controller is not None
         for plan, leaf in consumers:
-            controller.check_leaf(topology, leaf.endpoints, _plan_label(plan, name))
+            try:
+                controller.check_leaf(
+                    topology,
+                    leaf.endpoints,
+                    _plan_label(plan, name),
+                    plan.forwarding.name,
+                )
+            except InputError as exc:
+                path = ("demands", name, plan.declaration_ordinal, "forwarding")
+                raise materialization_failure(exc, path) from exc
         amounts = {
-            plan.base_id: leaf_amounts(plan.root, plan.spec.volume)
+            plan.base_id: leaf_amounts(plan.root, plan.rate)
             for plan in plans
-            if controlled(controller, plan.spec.policy)
+            if isinstance(plan.forwarding.routing, WCMPController)
         }
-        tables, reports = controller.tables(
-            topology,
-            name,
-            [
-                (leaf.endpoints, amounts[plan.base_id][leaf.id])
-                for plan, leaf in consumers
-            ],
-        )
+        assert controller_path is not None
+        try:
+            tables, reports = controller.tables(
+                topology,
+                name,
+                [
+                    (leaf.endpoints, amounts[plan.base_id][leaf.id])
+                    for plan, leaf in consumers
+                ],
+            )
+        except InputError as error:
+            raise materialization_failure(error, controller_path) from error
+    if controller is not None and controller.scope == "group":
+        assert controller_path is not None
+        used = {router for _, table in tables for router in table.programmed}
+        for router, (label, tree, _) in controller.trees.items():
+            if router not in used:
+                raise InputError(
+                    (*controller_path, "forwarding_groups", label),
+                    f"forwarding_groups.{label}: router {topology.node_names[router]} is programmed toward no destination, so the tree would be ignored",
+                    tree,
+                )
     by_name = dict(tables)
     parents, resolved = [], []
     # Retain references with identity keys: model subclasses need not be hashable,
@@ -497,24 +733,19 @@ def bind_plans(
     checked_models = {}
     checked_rosters = set()
 
-    def check(config, plan, leaf=None):
+    def check(config, plan, pair=None):
         key = id(config)
         model = config.routing
         pairs = ()
         roster = None
-        if (
-            leaf is not None
-            and isinstance(model, ngc.CentralizedTE)
+        if pair is not None and (
+            isinstance(model, ngc.CentralizedTE)
             and model.tunnel_count is not None
+            or isinstance(model, ngc.ShortestPaths)
+            and not model.multipath
+            and len(pair[0]) > 1
         ):
-            sources = (
-                [topology.pool_heads[leaf.id]]
-                if leaf.id in topology.pool_heads
-                else [topology.node_id_by_name[n] for n in leaf.endpoints.sources]
-            )
-            destinations = [
-                topology.node_id_by_name[n] for n in leaf.endpoints.destinations
-            ]
+            sources, destinations = pair
             # Native argument checks depend on roster arity; graph/options checks
             # are shared by the materialized model as for all other declarations.
             roster = (key, len(sources), len(destinations))
@@ -524,47 +755,115 @@ def bind_plans(
         ):
             try:
                 validate_model(topology, config, pairs=pairs)
-            except (ValueError, TypeError) as exc:
-                raise type(exc)(f"{_plan_label(plan, name)}: {exc}") from exc
+            except InputError as exc:
+                path = ("demands", name, plan.declaration_ordinal, "forwarding")
+                raise materialization_failure(exc, path) from exc
             checked_models[key] = config
             if roster is not None:
                 checked_rosters.add(roster)
 
-    for plan in plans:
-        error_label = plan.spec.yaml_label
-        first_config = None
-        programmed = controlled(controller, plan.spec.policy)
+    pool_for = {
+        pool.pair: pool.key for pool in topology._ingresses if pool.pair is not None
+    }
+    private = (
+        {leaf.id: i for i, (_, _, leaf) in enumerate(_roster_rows(plans))}
+        if topology._ingresses and not pool_for
+        else {}
+    )
+    compiled = {}
+    independent = {}
+    for plan, excluded in zip(plans, exclusions, strict=True):
+        declaration = plan.forwarding
+        path = ("demands", name, plan.declaration_ordinal, "forwarding")
+        excluded_nodes, _ = excluded
+        if id(declaration) not in compiled:
+            compiled[id(declaration)] = named_routes(topology, declaration, path)
+        own_named = compiled[id(declaration)]
+        first_config = independent.get(id(declaration))
+        programmed = isinstance(declaration.routing, WCMPController)
+        pinned = isinstance(declaration.routing, (PinnedRoutes, PinnedDAG))
+        own_support = (
+            isinstance(declaration.routing, CentralizedTE)
+            and declaration.routing.support is not None
+        )
         for leaf in leaves(plan.root):
             if leaf.endpoints is None:
                 continue
+            physical_sources = tuple(
+                topology.node_id_by_name[node] for node in leaf.endpoints.sources
+            )
+            targets = tuple(
+                topology.node_id_by_name[node] for node in leaf.endpoints.destinations
+            )
+            for i, node in enumerate(excluded_nodes):
+                if node in physical_sources or node in targets:
+                    raise InputError(
+                        (*path[:-1], "exclude", "nodes", i),
+                        f"demand {plan.base_id!r} excludes its own end {topology.node_names[node]!r}",
+                        plan.spec.exclude.nodes[i],
+                    )
+            barred = topology._barred_nodes(physical_sources, targets)
+            owner = None
+            if leaf._pooled:
+                assert isinstance(declaration, Mesh)
+                owner = (
+                    (private[leaf.id], None)
+                    if private
+                    else pool_for[
+                        declaration.name,
+                        tuple(
+                            sorted(topology._public_nodes[n] for n in physical_sources)
+                        ),
+                        min(topology._public_nodes[n] for n in targets),
+                    ]
+                )
             try:
+                if (barred or any(excluded)) and (pinned or own_support):
+                    from ngraph.analysis.programs import validate_written_restrictions
+
+                    validate_written_restrictions(
+                        topology,
+                        declaration,
+                        own_named,
+                        barred,
+                        excluded,
+                        whole_links=plan.spec.exclude.links,
+                    )
                 if programmed:
                     assert controller is not None
                     config = controller.leaf_config(
                         topology,
                         by_name[leaf.endpoints.destinations[0]],
                         leaf.endpoints,
+                        barred=barred,
                     )
-                elif first_config is not None and not isinstance(
-                    plan.spec.policy, PinnedRoutes
-                ):
+                elif first_config is not None and not pinned and not own_support:
                     config = first_config
                 else:
                     config = materialize_config(
-                        topology, named, leaf.endpoints, plan.spec.policy
+                        topology,
+                        own_named,
+                        leaf.endpoints,
+                        declaration,
+                        owner,
                     )
-            except (ValueError, TypeError) as exc:
-                if error_label is None:
-                    raise
-                raise type(exc)(f"{error_label}: {exc}") from exc
+            except InputError as exc:
+                raise materialization_failure(exc, path) from exc
             first_config = first_config or config
-            check(config, plan, leaf)
             pool = None
-            if leaf.id in topology.pool_heads:
+            if owner is not None:
                 pool = PoolMetadata(
-                    PoolHead(leaf.id, leaf.endpoints.sources),
-                    topology.pool_budgets.get(leaf.id, 0),
+                    PoolHead(owner[0]),
+                    leaf.endpoints.sources,
+                    owner[1],
                 )
+            pair = (
+                (topology.pool_heads[owner],)
+                if owner is not None
+                else physical_sources,
+                targets,
+            )
+            check(config, plan, pair)
             resolved.append(
                 ResolvedDemand(
                     leaf.id,
@@ -575,80 +874,80 @@ def bind_plans(
                     0,
                     config,
                     pool,
-                    error_label,
+                    pair,
+                    None,
+                    barred,
+                    excluded,
                 )
             )
-        try:
-            if first_config is None:
-                # Validate declaration types/options even if its selected share is intentionally discarded.
-                if isinstance(plan.spec.policy, PinnedRoutes):
-                    from ngraph.analysis.programs import validate_pinned
-
-                    validate_pinned(
-                        plan.spec.policy, named.route_specs, named.weight_specs
-                    )
-                else:
-                    first_config = materialize_config(
-                        topology, named, Endpoints((), ()), plan.spec.policy
-                    )
-        except (ValueError, TypeError) as exc:
-            if error_label is None:
-                raise
-            raise type(exc)(f"{error_label}: {exc}") from exc
+        if first_config is None and not (programmed or pinned):
+            try:
+                first_config = materialize_config(
+                    topology, own_named, Endpoints((), ()), declaration
+                )
+            except InputError as exc:
+                raise materialization_failure(exc, path) from exc
+        if first_config is not None and not (programmed or pinned or own_support):
+            independent[id(declaration)] = first_config
         if first_config is not None:
             check(first_config, plan)
         parents.append(
             ExpansionParent(
-                plan.spec.source,
-                plan.spec.target,
                 plan.spec.priority,
-                plan.spec.policy,
+                plan.forwarding,
                 first_config,
                 plan.base_id,
                 plan.declaration_ordinal,
-                plan.expand_leaf_index,
-                float(plan.spec.volume),
-                plan.spec.mode,
-                plan.spec.group_mode,
+                plan.rate,
                 plan.root,
             )
         )
-    provisional = ResolvedDemandSet(name, (), (), tuple(parents))
+    provisional = Roster(name, (), (), tuple(parents))
     amounts, accounting = scaled_expansion(provisional, 1.0, topology.q)
     demands = tuple(
         replace(d, nominal_units=amounts[d.id])
         for d in sorted(resolved, key=lambda d: (d.priority, d.order))
     )
-    return ResolvedDemandSet(name, demands, accounting, tuple(parents), tables, reports)
-
-
-def resolve_demands(prepared: PreparedScenario, specs: DemandSet) -> ResolvedDemandSet:
-    """Bind a demand set to a prepared scenario: expand it and resolve its models on the
-    prepared graph.
-    """
-    topology = prepared.topology
-    plans = expansion_plans(prepared.scenario.network, specs)
-    required = pool_requirements(plans)
-    missing = set(required) - topology.pool_heads.keys()
-    if missing:
-        raise ValueError(
-            f"demand set {specs.name}: pools {sorted(missing)} were not included in topology preparation"
-        )
-    # A pool is the prepared ingress of its sources; other sources need a new one.
-    prepared_sources = {}
-    for ref in topology.edge_refs:
-        if isinstance(ref, SyntheticIngress) and ref.pool_id in required:
-            prepared_sources.setdefault(ref.pool_id, set()).add(ref.source)
-    changed = sorted(
-        pool
-        for pool, sources in required.items()
-        if set(sources) != prepared_sources[pool]
+    return Roster(
+        name,
+        demands,
+        accounting,
+        tuple(parents),
+        tables,
+        reports,
+        topology.graph.uid(),
+        tuple(plans),
+        controller,
+        topology,
+        _public_leaves,
     )
-    if changed:
-        raise ValueError(
-            f"demand set {specs.name}: pools {changed} select other sources than "
-            "their prepared ingress; prepare again"
+
+
+def _public_leaves(roster: Roster) -> tuple[Leaf, ...]:
+    topology = roster._topology
+    if topology is None:
+        return ()
+    plans = roster._plans
+    exact = {plan.base_id: leaf_amounts(plan.root, plan.rate) for plan in plans}
+    units = {row.id: row.nominal_units for row in roster._demands}
+    return tuple(
+        Leaf(
+            plan.base_id,
+            branch,
+            Flow(
+                tuple(
+                    topology._public_id_by_name[node] for node in leaf.endpoints.sources
+                ),
+                tuple(
+                    topology._public_id_by_name[node]
+                    for node in leaf.endpoints.destinations
+                ),
+            ),
+            plan.spec.priority,
+            exact[plan.base_id][leaf.id],
+            units[leaf.id],
+            plan.forwarding,
         )
-    return bind_plans(
-        topology, prepared._named, specs.name, plans, prepared._controller
+        for plan, branch, leaf in _roster_rows(plans)
+        if leaf.endpoints is not None
     )

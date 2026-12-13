@@ -1,0 +1,161 @@
+"""Locate sub-quantum capacity refusals in the model that supplied them."""
+
+from collections.abc import Mapping, Sequence
+from decimal import Decimal, Inexact, localcontext
+from fractions import Fraction
+from typing import cast
+
+from netlab_model import (
+    BoundTable,
+    Place,
+    Refusal,
+    Refused,
+    Request,
+    ValueColumn,
+)
+
+from ngraph._errors import _SubQuantumCapacityError
+from ngraph.analysis.units import RESOLUTIONS
+from ngraph.utils.values import Number, as_fraction
+
+
+def _decimal(value: Number) -> str:
+    fraction = Fraction(value)
+    with localcontext() as context:
+        context.prec = (
+            fraction.numerator.bit_length() + fraction.denominator.bit_length()
+        )
+        context.traps[Inexact] = True
+        try:
+            return str(Decimal(fraction.numerator) / Decimal(fraction.denominator))
+        except Inexact:
+            return str(fraction)
+
+
+def _quantum_message(
+    request: Request, value: Number, q: Fraction, *, range_limited: bool
+) -> str:
+    units = request.network.units
+    if units.resolution == "auto":
+        if range_limited:
+            return (
+                f"below one unit of the quantum {q} (auto coarsened it to fit the 2^62-unit range); "
+                "a finer resolution would exceed the units range"
+            )
+        source = f"the quantum {q} that auto chose from precision {_decimal(units.precision)}"
+        alternative = ", or a smaller precision"
+    elif units.inherited_quantum_description is not None:
+        source = units.inherited_quantum_description
+        alternative = " for the scale search"
+    else:
+        source = f"the quantum {q} (units.resolution)"
+        alternative = ", or use auto"
+    finer = next(
+        (Fraction(candidate) for candidate in RESOLUTIONS if candidate <= value), None
+    )
+    if finer is None:
+        hint = "even the smallest supported resolution is too coarse"
+    else:
+        number = _decimal(finer)
+        spelling = number if finer.denominator == 1 else f"{number} ({finer})"
+        effective = _decimal((as_fraction(value) // finer) * finer)
+        hint = (
+            f"write resolution: {spelling} or finer{alternative}; "
+            f"at resolution {number} this capacity reads as {effective}"
+        )
+    return f"below one unit of {source}; {hint}"
+
+
+def _capacity_place(
+    request: Request, index: int, side: int
+) -> tuple[Place, str | None]:
+    model = request.model
+    row = int(request.network.link_rows[index])
+    ends = request.network.a if side == 0 else request.network.b
+    sender = int(ends[index])
+    written = model.links.column("capacity")
+    if isinstance(written, ValueColumn) and isinstance(written.value_at(row), Mapping):
+        return model.link_capacity_place(row, sender), model.nodes.addresses[sender]
+    return model.place(int(written.place[row])), None
+
+
+def _link(request: Request, index: int) -> tuple[str, str]:
+    links = request.model.links
+    row = int(request.network.link_rows[index])
+    identity, address = links.identity(row), links.addresses[row]
+    return identity, address if len(links.rows((address,))) == 1 else identity
+
+
+def _subject(link: str, sender: str | None) -> str:
+    return f"{link!r} from {sender!r}" if sender is not None else repr(link)
+
+
+def written_capacity_refusal(
+    request: Request, error: _SubQuantumCapacityError
+) -> Refused:
+    capacity = request.network.capacity
+    index, side, value = min(
+        (
+            (i, j, amount)
+            for i, directions in enumerate(
+                zip(capacity.from_a.values(), capacity.from_b.values(), strict=True)
+            )
+            for j, amount in enumerate(directions)
+            if amount is not None and amount > 0
+        ),
+        key=lambda item: item[2],
+    )
+    element, link = _link(request, index)
+    place, sender = _capacity_place(request, index, side)
+    message = (
+        f"capacity {_decimal(value)} on {_subject(link, sender)} is "
+        f"{_quantum_message(request, value, error.q, range_limited=error.range_limited)}"
+    )
+    return Refused((Refusal("engine-refused", message, (place,), (element,)),))
+
+
+def reduced_capacity_refusal(
+    request: Request,
+    error: _SubQuantumCapacityError,
+    index: int,
+    side: int,
+    circuits: Sequence[tuple[int, int, int]],
+    causes: Sequence[tuple[str, str]],
+    capture: BoundTable | None = None,
+    *,
+    range_limited: bool,
+) -> Refused:
+    model = request.model
+    row = int(request.network.link_rows[index])
+    element, link = _link(request, index)
+    place, sender = _capacity_place(request, index, side)
+    if capture is not None:
+        case = f"capture {capture.name!r} leaves"
+        places = (capture.circuit_place(),)
+    else:
+        names = tuple(
+            dict.fromkeys(name.partition("/modes/[")[0] for name, _ in causes)
+        )
+        marks = model.failures.column("address").place
+        places = (
+            tuple(model.place(int(marks[i])) for i in model.failures.rows(names))
+            if names
+            else (place,)
+        )
+        if len(names) == 1:
+            case = f"failure {names[0]!r} leaves"
+        elif names:
+            case = f"the case with failures {', '.join(map(repr, names))} leaves"
+        else:
+            case = "the circuit cut leaves"
+    count = sum(item.count for item in model.links.circuit_carriers(row))
+    live = count - sum(down for wire, _, down in circuits if wire == row)
+    capacity = request.network.capacity
+    authored = (capacity.from_a, capacity.from_b)[side].value_at(index)
+    value = cast(Number, error.value)
+    message = (
+        f"{case} {_decimal(value)} on {_subject(link, sender)} "
+        f"({live} of {count} circuits of {_decimal(authored)}), "
+        f"{_quantum_message(request, value, error.q, range_limited=range_limited)}"
+    )
+    return Refused((Refusal("engine-refused", message, places, (element,)),))

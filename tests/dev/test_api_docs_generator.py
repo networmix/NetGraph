@@ -66,7 +66,11 @@ def test_public_record_help_shows_plain_types():
 
 
 # Public modules used by the generator control.
-PUBLIC = ("ngraph", "ngraph.workflow", "ngraph.hardware", "ngraph.logging")
+PUBLIC = (
+    "ngraph",
+    "ngraph.frontend",
+    "ngraph.logging",
+)
 PAGE = Path(__file__).resolve().parents[2] / "docs/reference/api-full.md"
 
 
@@ -80,17 +84,18 @@ def _entry_text(page: str, path: str) -> str:
     return match[1]
 
 
-def test_multiline_alias_definition_is_valid_python():
-    import ast
-
-    definition, _ = _MODULE._defined_value("ngraph", "AnalysisResult")
-    ast.parse("AnalysisResult = " + definition)
-    page = _entry_text(PAGE.read_text(), "ngraph.AnalysisResult")
-    block = re.search(r"```python\n(.*?)\n```", page, re.S)
-    assert block is not None
-    ast.parse(block[1])
-    with pytest.raises(SyntaxError):
-        ast.parse("AnalysisResult = A\n    | B")
+def test_shared_types_and_read_only_properties_use_the_public_reference():
+    page = PAGE.read_text()
+    assert "netlab_model.Request" in _entry_text(page, "ngraph.frontend.run")
+    assert "netlab_model.Result" in _entry_text(page, "ngraph.frontend.run")
+    assert "netlab_model._" not in page
+    forwarding = _entry_text(page, "ngraph.Forwarding")
+    assert "`programs`" in forwarding and "`rows`" in forwarding
+    assert "bound_exceeded" in _entry_text(page, "ngraph.TunnelFlow")
+    assert "offer_range" in _entry_text(page, "ngraph.MaxScaleAnalysis")
+    assert "bound" in _entry_text(page, "ngraph.MaxScaleAnalysis")
+    for internal in ("Prepared", "Roster", "TableReport", "UnitsReport", "Network"):
+        assert not re.search(rf"^### ngraph\.{internal}$", page, re.MULTILINE)
 
 
 @pytest.mark.parametrize(
@@ -159,7 +164,7 @@ def test_the_generator_renders_a_bare_record(monkeypatch):
 
 GUIDE = PAGE.parent / "api.md"
 SPAN = re.compile(
-    r"(\[?)`((?:ngraph\.(?:workflow|hardware|logging)\.)?([A-Za-z_]\w*))(?:[.(][^`]*)?`(\]\(api-full\.md#([\w-]+)\))?"
+    r"(\[?)`((?:ngraph\.(?:frontend|model|profiling|logging)\.)?([A-Za-z_]\w*))(?:[.(][^`]*)?`(\]\(api-full\.md#([\w-]+)\))?"
 )
 
 
@@ -198,7 +203,15 @@ def test_the_guide_links_resolve_to_their_entries():
 def test_the_guide_link_check_fails_on_a_misdirected_name():
     anchors = _anchors()
     guide = GUIDE.read_text()
-    misdirected = guide.replace(
-        "(api-full.md#ngraphrunresult)", "(api-full.md#ngraphrun)"
+    configured = (
+        guide
+        + "\nThe [`DirectedLink`](api-full.md#"
+        + anchors["DirectedLink"]
+        + ") entry.\n"
     )
-    assert _guide_links(misdirected, anchors) == [("RunResult", "ngraphrun")]
+    assert _guide_links(configured, anchors) == []
+    before, after = configured.rsplit(
+        "(api-full.md#" + anchors["DirectedLink"] + ")", 1
+    )
+    misdirected = before + "(api-full.md#ngraphprepare)" + after
+    assert _guide_links(misdirected, anchors) == [("DirectedLink", "ngraphprepare")]

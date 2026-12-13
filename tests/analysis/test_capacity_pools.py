@@ -1,162 +1,111 @@
-"""Capacity questions pool combined sources under TE presets, as placement does."""
+"""Typed capacity questions and demand rosters can share prepared ingress."""
 
-import io
-import json
-
+import netgraph_core as ngc
 import pytest
 
-from ngraph import (
-    CapacityQuery,
-    DemandSet,
-    DemandSpec,
-    FlowPolicyPreset,
-    Link,
-    Network,
-    Node,
-    Scenario,
-    Selector,
-    UnitsSettings,
-    capacity,
-    prepare,
-    run,
-    write_json,
-)
-from ngraph.model.demand import PRESETS
-from ngraph.workflow.max_flow_step import MaxFlow
+import ngraph as t3api
+from ngraph import Flow, Outputs, SyntheticIngress
+from ngraph.analysis.capacity import CapacityQuery
+from ngraph.analysis.units import UnitsSettings
+from ngraph.model._typed_network import Network
+from ngraph.model.demand import Demand
+from tests.forwarding_inputs import declared
+from tests.prepared import prepare
 
-TE16 = FlowPolicyPreset.TE_ECMP_16_LSP
+OWNER = 0
 
 
-def network():
-    # a1 -> t (10) and a2 -> t (6): 16 equal tunnels from one private head.
-    value = Network(nodes={name: Node(name) for name in ("a1", "a2", "t")})
-    value.add_link(Link("a1", "t", 10, 1))
-    value.add_link(Link("a2", "t", 6, 1))
-    return value
+@pytest.fixture
+def counted_te():
+    return t3api.Mesh("te", 16, t3api.CentralizedTE("optimized", prefer_headroom=True))
 
 
-def ask(preset=TE16, **fields):
-    return MaxFlow(
-        name="m",
-        source=Selector("^a"),
-        target=Selector("^t$"),
-        preset=preset,
-        workers=1,
-        **fields,
-    )
+def network(first=10):
+    return Network(("a1", "a2", "t"), (0, 1), (2, 2), (first, 6), (1, 1))
 
 
-def test_a_te_preset_over_combined_sources_asks_its_private_pool():
-    prepared = prepare(Scenario(network(), (ask(),), units=UnitsSettings(1)))
-    row = run(prepared).steps[0].result.cases[0].states["converged"].rows[0]
-    # Ten tunnels of one unit through a1 and six through a2: 16 units; any
-    # other split of 16 equal tunnels carries less (e.g. 8 + 8 gives 12).
-    assert row.result.delivered == 16
-    assert row.pool.head.pool_id == "workflow.m.pair[0]"
-    assert row.pool.head.physical_sources == ("a1", "a2")
-    # Preparation observes one head (node 3, after a1, a2 and t) splitting
-    # the delivered 16 units over its 16 tunnels; no source split.
-    assert prepared.topology.pool_heads == {"workflow.m.pair[0]": 3}
+def ask(config, sources=(0, 1), **fields):
+    return CapacityQuery((Flow(sources, (2,)),), declared(config), **fields)
 
 
-def test_a_pooled_capacity_row_exports_its_pool_and_cost_domain():
-    step = ask(export_cost_distribution=True)
-    result = run(prepare(Scenario(network(), (step,), units=UnitsSettings(1))))
-    output = io.StringIO()
-    write_json(result, output)
-    row = json.loads(output.getvalue())["steps"][0]["result"]["cases"][0]["states"][
-        "converged"
-    ]["rows"][0]
-    assert row["pool"] == {
-        "head": {"pool_id": "workflow.m.pair[0]", "physical_sources": ["a1", "a2"]},
-        "offer_limit_units": 0,
-        "synthetic_ingress_cost": 1,
-    }
-    report = row["cost_distribution"]
-    assert report["cost_domain"] == "analysis_graph"
-    # Every unit pays the cost-1 ingress and one cost-1 link.
-    assert report["bins"] == [
-        {"cost": 2, "physical_path_cost": 1, "delivered_units": 16}
+def solve(prepared, question, *, costs=False):
+    return question.run(prepared, workers=1, outputs=Outputs(cost_distribution=costs))
+
+
+def test_counted_optimized_te_over_combined_sources_asks_its_private_pool(counted_te):
+    question = ask(counted_te)
+    prepared = prepare(network(), queries=(question,), units=UnitsSettings(1))
+    value = solve(prepared, question)
+    # Ten tunnels of one unit through a1 and six through a2.
+    assert value.delivered[0, 0] == 16
+    assert value.ingress == (SyntheticIngress(OWNER, 0), SyntheticIngress(OWNER, 1))
+    assert {(OWNER, None): 3} in [
+        graph.pool_heads for graph in prepared._graphs.values()
     ]
 
 
-def test_a_single_source_is_a_pool_too_and_other_presets_are_not():
-    single = network()
-    single.replace_link("a1|t|0", capacity=32)
-    prepared = prepare(
-        Scenario(
-            single,
-            (
-                MaxFlow(
-                    name="one",
-                    source=Selector("^a1$"),
-                    target=Selector("^t$"),
-                    preset=TE16,
-                    workers=1,
-                ),
-                ask(FlowPolicyPreset.TE_MAXFLOW_UNLIM),
-            ),
-            units=UnitsSettings(1),
+def test_a_pooled_capacity_row_reports_its_pool_and_cost_domain(counted_te):
+    question = ask(counted_te)
+    value = solve(
+        prepare(network(), queries=(question,), units=UnitsSettings(1)),
+        question,
+        costs=True,
+    )
+    assert value.ingress == (SyntheticIngress(OWNER, 0), SyntheticIngress(OWNER, 1))
+    report = value.outputs.cost_distribution[0, 0]
+    assert report.cost_domain == "analysis_graph"
+    assert [(b.cost, b.physical_path_cost, b.delivered_units) for b in report.bins] == [
+        (2, 1, 16)
+    ]
+
+
+def test_a_single_source_and_uncounted_te_do_not_get_a_pool(counted_te):
+    first = ask(counted_te, (0,))
+    second = ask(
+        ngc.FlowPolicyConfig(
+            routing=ngc.CentralizedTE(source_allocation=ngc.SourceAllocation.OPTIMIZED)
         )
     )
-    first, second = (
-        step.result.cases[0].states["converged"].rows[0] for step in run(prepared).steps
+    prepared = prepare(network(32), queries=(first, second), units=UnitsSettings(1))
+    assert not prepared._topology.pool_heads
+    first, second = solve(prepared, first), solve(prepared, second)
+    assert not first.ingress
+    assert first.delivered[0, 0] == 32
+    assert not second.ingress and second.delivered[0, 0] == 38
+
+
+def test_a_library_question_matches_its_planned_graph(counted_te):
+    load = Demand("d|0", 4, Flow((0, 1), (2,)), forwarding=declared(counted_te))
+    prepared = prepare(network(), demands={"d": (load,)}, units=UnitsSettings(1))
+    value = solve(prepared, ask(counted_te))
+    assert value.ingress == (SyntheticIngress(OWNER, 0), SyntheticIngress(OWNER, 1))
+    assert value.delivered[0, 0] == 16
+    planned = prepare(
+        network(),
+        queries=(ask(counted_te),),
+        demands={"d": (load,)},
+        units=UnitsSettings(1),
     )
-    # 16 tunnels of 2 units through a1; the maximum flow takes 32 + 6.
-    assert first.pool.head.pool_id == "workflow.one.pair[0]"
-    assert first.result.delivered == 32
-    assert second.pool is None and second.result.delivered == 38
+    assert solve(planned, ask(counted_te)).ingress == value.ingress
 
 
-def query(source="^a", **fields):
-    return CapacityQuery(
-        Selector(source),
-        Selector("^t$"),
-        PRESETS[TE16],
-        declaration=TE16,
-        workers=1,
-        **fields,
+def test_a_library_question_without_a_plan_builds_its_pool(counted_te):
+    prepared = prepare(network(), units=UnitsSettings(1))
+    assert solve(prepared, ask(counted_te)).delivered[0, 0] == 16
+    question = CapacityQuery((Flow((0,), (2,)), Flow((1,), (2,))), declared(counted_te))
+    pairwise = question.run(prepared, workers=1)
+    assert not pairwise.ingress
+
+
+def test_a_planned_query_has_its_own_sources(counted_te):
+    physical = Network(
+        ("a1", "a2", "t", "other"), (0, 1, 3), (2, 2, 2), (10, 6, 8), (1, 1, 1)
     )
-
-
-def test_a_library_question_uses_a_prepared_pool_of_its_sources():
-    load = DemandSet("d", (DemandSpec(Selector("^a"), Selector("^t$"), 4, TE16),))
+    load = Demand("d|0", 1, Flow((0, 3), (2,)), forwarding=declared(counted_te))
+    question = ask(counted_te)
     prepared = prepare(
-        Scenario(network(), demand_sets={"d": load}, units=UnitsSettings(1)),
-        demand_sets=("d",),
+        physical, queries=(question,), demands={"d": (load,)}, units=UnitsSettings(1)
     )
-    row = capacity(prepared, query()).cases[0].states["converged"].rows[0]
-    assert row.pool.head.pool_id == "d|0|0" and row.result.delivered == 16
-    # The step asking the same sources shares that pool instead of a new one.
-    with_step = prepare(
-        Scenario(network(), (ask(),), demand_sets={"d": load}, units=UnitsSettings(1)),
-        demand_sets=("d",),
-    )
-    assert set(with_step.topology.pool_heads) == {"d|0|0"}
-
-
-def test_a_library_question_without_a_prepared_pool_is_refused():
-    prepared = prepare(Scenario(network(), units=UnitsSettings(1)))
-    with pytest.raises(
-        ValueError,
-        match=r"^capacity\.pair\[0\]: TE_ECMP_16_LSP over combined sources needs a "
-        "pool prepared for them; ask it as a MaxFlow step and prepare again$",
-    ):
-        capacity(prepared, query())
-    # Pairwise questions and a supplied configuration name no pool.
-    pairwise = capacity(prepared, query("^(a[12])$", mode="pairwise")).cases[0]
-    assert [row.pool for row in pairwise.states["converged"].rows] == [None, None]
-
-
-def test_a_step_shares_a_pool_only_with_exactly_its_sources():
-    # A demand pool over {a1} overlaps the step's {a1, a2} but is not its
-    # ingress: the step gets its own pool and its 16 units (10 + 6 tunnels).
-    load = DemandSet("d", (DemandSpec(Selector("^a1$"), Selector("^t$"), 1, TE16),))
-    prepared = prepare(
-        Scenario(network(), (ask(),), demand_sets={"d": load}, units=UnitsSettings(1)),
-        demand_sets=("d",),
-    )
-    assert set(prepared.topology.pool_heads) == {"d|0|0", "workflow.m.pair[0]"}
-    row = run(prepared).steps[0].result.cases[0].states["converged"].rows[0]
-    assert row.pool.head.pool_id == "workflow.m.pair[0]"
-    assert row.result.delivered == 16
+    value = solve(prepared, question)
+    assert value.ingress == (SyntheticIngress(OWNER, 0), SyntheticIngress(OWNER, 1))
+    assert value.delivered[0, 0] == 16

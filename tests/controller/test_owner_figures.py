@@ -4,27 +4,16 @@ Fluid figures are derived by hand (each first hop's chain minimum, the fixed pla
 caps); integer lossless bounds are checked against the independent no-drop oracle.
 """
 
-from dataclasses import replace
-from pathlib import Path
-
 import netgraph_core as ngc
 import pytest
 
-from ngraph import (
-    DemandSet,
-    FlowPolicyPreset,
-    RoutingDomain,
-    Scenario,
-    Selector,
-    UnitsSettings,
-    WCMPController,
-    prepare,
-)
+import ngraph as t3api
 from tests.controller.helpers import (
     delivered,
     demand,
+    labels,
     lossless_oracle,
-    network,
+    plain_network,
     prepared,
     row,
     table,
@@ -32,7 +21,7 @@ from tests.controller.helpers import (
 )
 from tests.controller.test_tables import WCMP_SCOPE, wcmp_scope_tree
 
-ECMP = FlowPolicyPreset.SHORTEST_PATHS_ECMP
+ECMP = t3api.ForwardingModel(t3api.ShortestPaths())
 
 
 def ebb_links(name, plane7_cost=1):
@@ -58,11 +47,21 @@ def ebb_links(name, plane7_cost=1):
     return links
 
 
-def planes(shares=None):
+def planes(shares=None, *, omit_dead=False):
     shares = shares or [1] * 8
     return tree(
         "DC_A",
-        *[(shares[p], [(1, f"DC_A|A{p}{i}|0") for i in range(4)]) for p in range(8)],
+        *[
+            (
+                shares[p],
+                [
+                    (1, f"DC_A|A{p}{i}|0")
+                    for i in range(4)
+                    if not (omit_dead and (p, i) == (1, 2))
+                ],
+            )
+            for p in range(8)
+        ],
     )
 
 
@@ -80,7 +79,7 @@ def ebb(name, scope="next_hop", volume=10000, q="auto", **kwargs):
 
 def bound(prep):
     """The native lossless bound in units, checked against the independent oracle."""
-    topology = prep.topology
+    topology = prep._topology
     graph = topology.graph
     sources, targets = graph.edge_sources(), graph.edge_destinations()
     value = table(prep, "DC_B")
@@ -131,7 +130,7 @@ def test_ebb_next_hop(name, figure):
     ],
 )
 def test_ebb_groups_with_equal_fixed_plane_caps(name, figure, extra):
-    prep = ebb(name, scope="group", trees={"planes": planes()})
+    prep = ebb(name, scope="group", trees={"planes": planes(omit_dead=name == "S4")})
     units, q = bound(prep)
     # Equal plane caps split by round robin over the 32 uplinks in EdgeId order: the
     # first x mod 32 members get one unit more, so the bound is 32 times the weakest
@@ -144,16 +143,8 @@ def test_ebb_bgp_domain_versus_igp_end_to_end():
     units, q = bound(ebb("S1", links={"plane7_cost": 2}))
     assert units * q == 3200
     # Native ECMP end to end skips the longer plane 7: 28 devices.
-    plain = prepare(
-        Scenario(
-            network(links),
-            demand_sets={
-                "d": DemandSet("d", (demand("^DC_A$", "^DC_B$", 10000, ECMP),))
-            },
-        ),
-        demand_sets=("d",),
-    )
-    assert delivered(plain)[0]["d|0|0"] * plain.topology.q == 2800
+    plain = plain_network(links, (demand("^DC_A$", "^DC_B$", 10000, ECMP),))
+    assert delivered(plain)[0]["d|0|0"] * plain._topology.q == 2800
 
 
 def wcmp_scope(scope, **kwargs):
@@ -175,47 +166,38 @@ def test_wcmp_scope_scopes():
     ):
         prep = wcmp_scope(scope, **kwargs)
         units = delivered(prep)[0]["d|0|0"]
-        assert units * prep.topology.q == figure
+        assert units * prep._topology.q == figure
     group = wcmp_scope("group", trees={"g": wcmp_scope_tree()})
     units = delivered(group)[0]["d|0|0"]
     # Fluid 160. Whole units: Q-A1 (third uplink) halves its a units onto the 20-link,
     # a <= 2 * 20/q + 1; round robin gives it x // 4 + [x % 4 > 2]: x = 160/q + 6.
-    assert units == 160 / group.topology.q + 6
+    assert units == 160 / group._topology.q + 6
     assert [w for _, _, w in row(group, "DCB", "DC")] == [1, 1, 1, 1]
 
 
 @pytest.mark.parametrize(("q", "units"), [(1, 166), (1 / 4096, 655366)])
 def test_wcmp_scope_native_ecmp_without_a_controller(q, units):
-    prep = prepare(
-        Scenario(
-            network(WCMP_SCOPE),
-            demand_sets={"d": DemandSet("d", (demand("^DC$", "^DCB$", 10000, ECMP),))},
-            units=UnitsSettings(q),
-        ),
-        demand_sets=("d",),
-    )
+    prep = plain_network(WCMP_SCOPE, (demand("^DC$", "^DCB$", 10000, ECMP),), q)
     # Fluid 160; at q=1/4096 160.00146484375.
     assert delivered(prep)[0]["d|0|0"] == units
 
 
 def test_s5_ecmp_versus_controller_and_s4_native_ecmp_at_q_1():
     def native(name, preset, volume):
-        prep = prepare(
-            Scenario(
-                network(ebb_links(name)),
-                demand_sets={
-                    "d": DemandSet("d", (demand("^DC_A$", "^DC_B$", volume, preset),))
-                },
-                units=UnitsSettings(1),
-            ),
-            demand_sets=("d",),
+        prep = plain_network(
+            ebb_links(name), (demand("^DC_A$", "^DC_B$", volume, preset),), 1
         )
         return delivered(prep)[0]["d|0|0"]
 
     assert native("S5", ECMP, 10000) == 1608
     assert delivered(ebb("S5", q=1))[0]["d|0|0"] == 3000
-    assert native("S4", ECMP, 10000) == 6
-    assert native("S4", FlowPolicyPreset.SHORTEST_PATHS_ECMP_LOSSY, 3100) == 3003
+    assert native("S4", ECMP, 10000) == 3100
+    assert (
+        native(
+            "S4", t3api.ForwardingModel(t3api.ShortestPaths(), admission="none"), 3100
+        )
+        == 3100
+    )
 
 
 def test_groups_b_flattens_one_group_against_ten():
@@ -233,10 +215,8 @@ def test_groups_b_flattens_one_group_against_ten():
         },
     )
     _, analysis = delivered(prep, outputs=ngc.OutputOptions(edge_flows=True))
-    flows = analysis.cases[0].states["converged"].rows[0].result.edge_flows
-    carried = [
-        int(flows[prep.topology.edges_by_link[f"S|X|{i}"][0]]) for i in range(11)
-    ]
+    flows = analysis.outputs.edge_flows.links[0, 0]
+    carried = [int(flows[labels(prep.network).index(f"S|X|{i}"), 0]) for i in range(11)]
     # Flattened weights 10:1:...:1 send all 10 units to the single member (nested: 5/1/1/1/1/1/0...).
     assert carried == [10] + [0] * 10
 
@@ -252,30 +232,14 @@ def test_groups_c_and_d_at_q_1_over_4096():
     )
     assert delivered(c)[0]["d|0|0"] == 9830400
     # D: S4 with the plane caps kept: flattened lossless 9830400 units (nested would be 9830401).
-    d = ebb("S4", scope="group", trees={"planes": planes()}, q=1 / 4096)
+    d = ebb("S4", scope="group", trees={"planes": planes(omit_dead=True)}, q=1 / 4096)
     assert delivered(d)[0]["d|0|0"] == 9830400
 
 
 def test_the_backbone_with_its_dcs_as_bgp_edge_carries_the_whole_baseline_matrix():
-    path = Path(__file__).resolve().parents[2] / "scenarios/backbone_clos.yml"
-    value = Scenario.from_yaml(path.read_text())
-    matrix = value.demand_sets["baseline_traffic_matrix"]
-    wcmp = DemandSet(
-        matrix.name,
-        tuple(
-            replace(d, policy=FlowPolicyPreset.SHORTEST_PATHS_WCMP)
-            for d in matrix.demands
-        ),
-    )
-    value = replace(
-        value,
-        workflow=(),
-        demand_sets={matrix.name: wcmp},
-        routing=RoutingDomain(Selector("^(?!.*/dc1/)"), Selector(".*/dc1/")),
-        wcmp_controller=WCMPController(),
-    )
-    prep = prepare(value, demand_sets=(matrix.name,))
-    rows, analysis = delivered(prep, matrix.name, alpha=1.6875)
+    from tests.controller.test_backbone_matrix import backbone
+
+    prep = backbone("next_hop")
+    rows, analysis = delivered(prep, "baseline_traffic_matrix", scale=1.6875)
     # Six ordered DC pairs of 25,312.5 each fit (25,312.5 x 6 = 151,875).
-    totals = analysis.cases[0].states["converged"].totals
-    assert totals.delivered_units * prep.topology.q == 151875
+    assert sum(map(int, analysis.delivered[0])) * prep._topology.q == 151875

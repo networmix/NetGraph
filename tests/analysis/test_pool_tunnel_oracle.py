@@ -1,26 +1,30 @@
-"""Independent two-route integer-slot oracles for lossless TE pool presets."""
+"""Independent two-route integer-slot oracles for lossless TE pools."""
 
+from dataclasses import replace
 from fractions import Fraction
 
 import netgraph_core as ngc
 import pytest
 
-from ngraph.analysis.demands import resolve_demands
-from ngraph.analysis.msd import MSDQuery, maximum_supported_demand
+from ngraph import CentralizedTE, Flow, Mesh, Outputs
+from ngraph.analysis.cases import resolve_cases
+from ngraph.analysis.outputs import physical_result
 from ngraph.analysis.placement import (
     PlacementQuery,
-    place,
     policy_roster,
     remove_policies,
     replace_matrix,
 )
-from ngraph.analysis.topology import eligibility
+from ngraph.analysis.topology import _intersect_exclusions
 from ngraph.analysis.units import UnitsSettings
-from ngraph.model.demand import DemandSet, DemandSpec, FlowPolicyPreset
-from ngraph.model.network import Link, Network, Node
-from ngraph.model.selectors import Selector
-from ngraph.results import SyntheticIngress
-from ngraph.scenario import Scenario, prepare
+from ngraph.model._typed_network import Network, SyntheticIngress
+from ngraph.model.demand import Demand
+from tests.controller.helpers import physical_case
+from tests.forwarding_inputs import declared
+from tests.prepared import prepare
+
+FIXED = Mesh("fixed", 16, CentralizedTE("optimized", prefer_headroom=True))
+UP_TO = Mesh("up-to", 256, CentralizedTE("optimized", prefer_headroom=True), up_to=True)
 
 
 def count_vectors(count, cheap, wide, size):
@@ -82,24 +86,14 @@ def up_to_oracle(limit, cheap, wide, design):
     return best
 
 
-def prepared(preset, *, copies=1, design=32):
-    network = Network()
-    for name in ("s2", "t", "s1"):
-        network.add_node(Node(name))
-    network.add_link(Link("s1", "t", 16, 1))
-    network.add_link(Link("s2", "t", 32, 3))
-    specs = DemandSet(
-        "load",
-        tuple(
-            DemandSpec(Selector("^s"), Selector("^t$"), design, preset)
-            for _ in range(copies)
-        ),
+def prepared(forwarding, *, copies=1, design=32):
+    network = Network(("s1", "s2", "t"), (0, 1), (2, 2), (16, 32), (1, 3))
+    specs = tuple(
+        Demand(f"load|{i}", design, Flow((0, 1), (2,)), forwarding=declared(forwarding))
+        for i in range(copies)
     )
-    preparation = prepare(
-        Scenario(network, demand_sets={"load": specs}, units=UnitsSettings(1)),
-        demand_sets=("load",),
-    )
-    return preparation, preparation.demand_sets["load"]
+    preparation = prepare(network, demands={"load": specs}, units=UnitsSettings(1))
+    return preparation, preparation.rosters["load"]
 
 
 def verify(topology, demand, native, expected, count, design, cheap, wide):
@@ -111,8 +105,8 @@ def verify(topology, demand, native, expected, count, design, cheap, wide):
     assert plan.tunnels_per_head == count
     assert plan.total_reserved_bandwidth == 0
     assert plan.total_planned_bandwidth == count * working
-    assert plan.total_tunnel_cost == 2 * vector[0] + 4 * vector[1]
-    penalty = 2 * sum(
+    assert plan.total_tunnel_cost == vector[0] + 3 * vector[1]
+    penalty = sum(
         ((1 << 32) * (baseline - available + slot * working)) // baseline
         for baseline, available, copies in (
             (16, cheap, vector[0]),
@@ -127,10 +121,8 @@ def verify(topology, demand, native, expected, count, design, cheap, wide):
     assert head >= len(topology.node_names)
     assert plan.design_by_head == ((head, design),)
     assert plan.heads_with_capacity == ((head,) if cheap + wide else ())
-    assert demand.pool.head.physical_sources == ("s1", "s2")
-    assert (
-        demand.pool.offer_limit_units == 0 and demand.pool.synthetic_ingress_cost == 1
-    )
+    assert demand.pool.physical_sources == ("s1", "s2")
+    assert demand.pool.synthetic_ingress_cost == 1
     assert native.delivered == min(design, maximum_offer)
     assert native.unadmitted == design - native.delivered
     assert native.admitted == native.delivered
@@ -153,7 +145,7 @@ def verify(topology, demand, native, expected, count, design, cheap, wide):
         assert len(tunnel.edges) == 2
         ingress = topology.edge_refs[tunnel.edges[0]]
         assert isinstance(ingress, SyntheticIngress)
-        group = 0 if ingress.source == "s1" else 1
+        group = ingress.source
         actual_counts[group] += 1
         assert tunnel.path_cost == (2 if group == 0 else 4)
         actual_delivery[group] += by_entry[tunnel.entry_id].delivered
@@ -162,10 +154,14 @@ def verify(topology, demand, native, expected, count, design, cheap, wide):
     assert tuple(actual_counts) == vector
     flows = native.edge_flows
     named = {ref: int(flows[index]) for index, ref in enumerate(topology.edge_refs)}
-    for index, source in enumerate(("s1", "s2")):
-        ingress = SyntheticIngress(demand.pool.head.pool_id, source)
+    for index in range(2):
+        ingress = SyntheticIngress(
+            topology.pool_heads[demand.pool.head.owner, demand.pool._tail]
+            - len(topology.node_names),
+            index,
+        )
         assert named[ingress] == actual_delivery[index]
-        forward, reverse = topology.edges_by_link[f"{source}|t|0"]
+        forward, reverse = topology.link_edges[index]
         assert int(flows[forward]) == actual_delivery[index]
         assert int(flows[reverse]) == 0
     assert actual_delivery[0] <= cheap and actual_delivery[1] <= wide
@@ -173,9 +169,7 @@ def verify(topology, demand, native, expected, count, design, cheap, wide):
     assert not native.edge_reservations.any()
 
 
-@pytest.mark.parametrize(
-    "preset", [FlowPolicyPreset.TE_ECMP_16_LSP, FlowPolicyPreset.TE_ECMP_UP_TO_256_LSP]
-)
+@pytest.mark.parametrize("mesh", [FIXED, UP_TO])
 @pytest.mark.parametrize(
     "failed_node,failed_link,cheap,wide",
     [
@@ -186,30 +180,31 @@ def verify(topology, demand, native, expected, count, design, cheap, wide):
     ],
 )
 def test_pool_counts_fraction_floor_working_size_costs_and_failures(
-    preset, failed_node, failed_link, cheap, wide
+    mesh, failed_node, failed_link, cheap, wide
 ):
-    context, demands = prepared(preset)
-    topology = context.topology
-    mask = eligibility(
-        topology,
-        excluded_nodes=() if failed_node is None else (failed_node,),
-        excluded_links=() if failed_link is None else (failed_link,),
+    context, demands = prepared(mesh)
+    topology = context._topology
+    case = physical_case(
+        context,
+        nodes=() if failed_node is None else (failed_node,),
+        links=() if failed_link is None else (failed_link,),
     )
-    if preset == FlowPolicyPreset.TE_ECMP_16_LSP:
+    (job,) = resolve_cases(topology, (case,))
+    mask = _intersect_exclusions(topology, job.nodes, job.edges)
+    if mesh == FIXED:
         count, expected = 16, integer_oracle(16, cheap, wide, 32)
     else:
         count, expected = up_to_oracle(256, cheap, wide, 32)
-    ledger, owners = policy_roster(topology, demands.demands, mask)
+    ledger, owners = policy_roster(topology, demands._demands, mask)
     try:
-        (result,) = replace_matrix(
-            ledger,
-            owners,
-            [32],
-            ngc.OutputOptions(
-                program=True, edge_flows=True, edge_reservations=True, min_cut=True
-            ),
+        outputs = ngc.OutputOptions(
+            program=True, edge_flows=True, edge_reservations=True, min_cut=True
         )
-        verify(topology, demands.demands[0], result, expected, count, 32, cheap, wide)
+        (result,) = replace_matrix(ledger, owners, [32], outputs)
+        result = physical_result(
+            topology, result, mask, (0, 1), outputs, ledger, pooled=True
+        )
+        verify(topology, demands._demands[0], result, expected, count, 32, cheap, wide)
         if not failed_node and not failed_link and count == 16:
             assert expected[:3] == (Fraction(32, 11), 2, 2)
             assert expected[3] == (8, 8)
@@ -219,91 +214,77 @@ def test_pool_counts_fraction_floor_working_size_costs_and_failures(
 
 
 def test_up_to_finite_design_changes_working_route_and_keeps_its_maximum():
-    context, demands = prepared(FlowPolicyPreset.TE_ECMP_UP_TO_256_LSP, design=16)
-    result = place(
+    context, demands = prepared(UP_TO, design=16)
+    result = PlacementQuery(demands.name).run(
         context,
-        PlacementQuery(
-            demands,
-            workers=1,
-            outputs=ngc.OutputOptions(
-                program=True, edge_flows=True, edge_reservations=True
-            ),
-            export_cost_distribution=True,
+        workers=1,
+        outputs=Outputs(
+            forwarding=True,
+            edge_flows=True,
+            edge_reservations=True,
+            by_tunnel=True,
+            cost_distribution=True,
+            plan=True,
         ),
     )
-    (row,) = result.cases[0].states["converged"].rows
     count, expected = up_to_oracle(256, 16, 32, 16)
-    verify(
-        context.topology, demands.demands[0], row.result, expected, count, 16, 16, 32
+    plan = result.outputs.plan[0, 0]
+    assert (
+        (
+            plan.max_fractional_bandwidth_per_tunnel,
+            plan.max_bandwidth_per_tunnel,
+            plan.planned_bandwidth_per_tunnel,
+        )
+        == expected[:3]
+        == (Fraction(32), 32, 16)
     )
-    assert expected[:4] == (Fraction(32), 32, 16, (1, 0))
+    assert plan.tunnels_per_head == count == 1
+    assert plan.max_lossless_offer == expected[4]
+    assert plan.total_tunnel_cost == 1
+    assert plan.total_reserved_bandwidth == 0
+    assert result.delivered.tolist() == [[16]]
+    (flow,) = result.outputs.by_tunnel[0, 0]
+    assert (flow.assigned, flow.delivered, flow.total_edge_drops) == (16, 16, 0)
+    (tunnel,) = result.outputs.forwarding[0].programs[0].tunnels
+    assert isinstance(tunnel.hops[0], SyntheticIngress) and tunnel.hops[0].source == 0
+    assert result.outputs.edge_flows.links.tolist() == [[[[16, 0], [0, 0]]]]
+    assert result.outputs.edge_flows.ingress.tolist() == [[[16, 0]]]
+    assert not result.outputs.edge_reservations.links.any()
     assert [
         (bin.cost, bin.physical_path_cost, bin.delivered_units)
-        for bin in row.cost_distribution.bins
+        for bin in result.outputs.cost_distribution[0, 0].bins
     ] == [(2, 1, 16)]
 
 
 @pytest.mark.parametrize(
-    "preset,first,second",
+    "mesh,first,second",
     [
-        (FlowPolicyPreset.TE_ECMP_16_LSP, (16, 16), (0, 16)),
-        (FlowPolicyPreset.TE_ECMP_UP_TO_256_LSP, (0, 32), (16, 0)),
+        (FIXED, (16, 16), (0, 16)),
+        (UP_TO, (0, 32), (16, 0)),
     ],
 )
-def test_multiple_pools_compete_on_one_physical_ledger(preset, first, second):
-    context, demands = prepared(preset, copies=2)
-    analysis = place(
+def test_multiple_pools_compete_on_one_physical_ledger(mesh, first, second):
+    config = Network(("s1", "s2", "t"), (0, 1), (2, 2), (16, 32), (1, 3))
+    demands = (
+        Demand("a", 32, Flow((0, 1), (2,)), forwarding=mesh),
+        Demand(
+            "b",
+            32,
+            Flow((0, 1), (2,)),
+            forwarding=replace(mesh, name="later"),
+            priority=1,
+        ),
+    )
+    context = prepare(config, demands={"load": demands}, units=UnitsSettings(1))
+    value = PlacementQuery("load").run(
         context,
-        PlacementQuery(demands, workers=1, outputs=ngc.OutputOptions(edge_flows=True)),
+        workers=1,
+        outputs=Outputs(edge_flows=True, loads=True),
     )
-    rows = analysis.cases[0].states["converged"].rows
-    assert [row.result.delivered for row in rows] == [32, 16]
-    assert analysis.cases[0].states["converged"].totals.delivered_units == 48
-    for row, expected in zip(rows, (first, second), strict=True):
-        flows = row.result.edge_flows
-        actual = tuple(
-            int(flows[context.topology.edges_by_link[f"{source}|t|0"][0]])
-            for source in ("s1", "s2")
-        )
-        assert actual == expected
-        assert sum(actual) == row.result.delivered
-    assert rows[0].pool.head.pool_id != rows[1].pool.head.pool_id
-
-
-def test_a_pool_reused_with_other_sources_is_refused_and_the_same_sources_rebind():
-    network = Network(nodes={name: Node(name) for name in ("s1", "s2", "t")})
-    network.add_link(Link("s1", "t", 16))
-    network.add_link(Link("s2", "t", 0))
-
-    def demands(source):
-        spec = DemandSpec(
-            Selector(f"^{source}$"),
-            Selector("^t$"),
-            16,
-            FlowPolicyPreset.TE_ECMP_16_LSP,
-        )
-        return DemandSet("d", (spec,))
-
-    prepared = prepare(
-        Scenario(network, demand_sets={"d": demands("s1")}, units=UnitsSettings(1)),
-        demand_sets=("d",),
-    )
-    # The pool d|0|0 is s1's ingress; s2 would deliver 0 through its own.
-    with pytest.raises(
-        ValueError,
-        match=r"demand set d: pools \['d\|0\|0'\] select other sources than "
-        "their prepared ingress; prepare again",
-    ):
-        resolve_demands(prepared, demands("s2"))
-    again = resolve_demands(prepared, demands("s1"))
-    assert again == prepared.demand_sets["d"]
-    row = place(prepared, PlacementQuery(again, workers=1)).cases[0]
-    assert row.states["converged"].rows[0].result.delivered == 16
-    best = maximum_supported_demand(prepared, MSDQuery(again)).alpha_feasible
-    assert best is not None
-    assert (
-        best
-        == maximum_supported_demand(
-            prepared, MSDQuery(prepared.demand_sets["d"])
-        ).alpha_feasible
-    )
+    assert value.delivered.tolist() == [[32, 16]]
+    assert value.outputs.edge_flows.links[0, :, :, 0].tolist() == [
+        list(first),
+        list(second),
+    ]
+    assert value.outputs.loads[0, :, 0].tolist() == [16, 32]
+    assert [ref.owner for ref in value.ingress] == [0, 0, 1, 1]

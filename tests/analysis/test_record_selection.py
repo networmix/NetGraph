@@ -3,19 +3,13 @@
 import netgraph_core as ngc
 import pytest
 
-from ngraph import (
-    DemandSet,
-    DemandSpec,
-    Link,
-    Network,
-    Node,
-    PlacementQuery,
-    Scenario,
-    Selector,
-    UnitsSettings,
-    place,
-    prepare,
-)
+from ngraph import Flow, Outputs
+from ngraph.analysis.placement import PlacementQuery
+from ngraph.analysis.units import UnitsSettings
+from ngraph.model.demand import Demand
+from tests.forwarding_inputs import declared
+from tests.placement_fixture import network_of
+from tests.prepared import prepare
 
 
 @pytest.mark.parametrize("costs", [False, True])
@@ -62,29 +56,14 @@ def test_report_record_selection_has_numerical_and_getter_controls(
             if kind == "residual"
             else None,
         )
-    network = Network(nodes={name: Node(name) for name in ("s", "x", "t")})
-    network.add_link(Link("s", "x", 8, 1))
-    network.add_link(Link("x", "t", 8, 2))
-    prepared = prepare(
-        Scenario(
-            network,
-            demand_sets={
-                "load": DemandSet(
-                    "load",
-                    (
-                        DemandSpec(
-                            Selector("^s$"),
-                            Selector("^t$"),
-                            4,
-                            ngc.FlowPolicyConfig(routing=model),
-                        ),
-                    ),
-                )
-            },
-            units=UnitsSettings(1),
-        ),
-        demand_sets=("load",),
+    network = network_of((("s", "x", 8, 1), ("x", "t", 8, 2)))
+    spec = Demand(
+        "load",
+        4,
+        Flow((0,), (1,)),
+        forwarding=declared(ngc.FlowPolicyConfig(routing=model)),
     )
+    prepared = prepare(network, demands={"load": (spec,)}, units=UnitsSettings(1))
     original = ngc.FlowPolicy.records
     calls = []
 
@@ -93,94 +72,27 @@ def test_report_record_selection_has_numerical_and_getter_controls(
         return original(owner)
 
     monkeypatch.setattr(ngc.FlowPolicy, "records", records)
-    result = place(
+    result = PlacementQuery("load").run(
         prepared,
-        PlacementQuery(
-            prepared.demand_sets["load"], workers=2, export_cost_distribution=costs
-        ),
+        workers=2,
+        outputs=Outputs(cost_distribution=costs),
     )
-    (row,) = result.cases[0].states["converged"].rows
-    assert row.result.delivered == row.reference_request_units == 4
-    assert row.result.source_drops == 0 and not row.result.edge_drops
+    assert result.delivered.tolist() == [[4]]
+    assert result.reference.tolist() == [4]
+    assert result.source_drops.tolist() == result.edge_drops.tolist() == [[0]]
     assert calls == []
-    assert (row.result.by_source is not None) == (
-        costs and kind in ("split", "residual", "optimized_spf")
+    assert result.outputs.by_source is None
+    assert result.outputs.forwarding is None
+    report = (
+        None
+        if result.outputs.cost_distribution is None
+        else result.outputs.cost_distribution[0, 0]
     )
-    assert row.result.program is None
-    report = row.cost_distribution
     if not costs:
-        assert report is None and not row.unavailable_outputs
-    elif kind == "optimized":
-        assert report is not None and report.kind == "marginal_curve"
-        assert [(item.marginal_cost, item.units) for item in report.bins] == [(3, 4)]
+        assert report is None
     else:
         assert report is not None and report.kind == "delivered_by_path_cost"
         assert [
             (item.cost, item.physical_path_cost, item.delivered_units)
             for item in report.bins
         ] == [(3, 3, 4)]
-
-
-def test_later_residual_weights_use_capacity_left_by_earlier_demand():
-    network = Network(nodes={name: Node(name) for name in ("s", "a", "b", "t")})
-    for source, target, capacity in (
-        ("s", "a", 4),
-        ("a", "t", 4),
-        ("s", "b", 8),
-        ("b", "t", 8),
-    ):
-        network.add_link(Link(source, target, capacity, 1))
-    models = (
-        ngc.CentralizedTE(source_allocation=ngc.SourceAllocation.OPTIMIZED),
-        ngc.ShortestPaths(
-            allocation=ngc.RouteAllocation.WEIGHTED,
-            weight_basis=ngc.WeightBasis.RESIDUAL_SNAPSHOT,
-        ),
-    )
-    prepared = prepare(
-        Scenario(
-            network,
-            demand_sets={
-                "load": DemandSet(
-                    "load",
-                    tuple(
-                        DemandSpec(
-                            Selector("^s$"),
-                            Selector("^t$"),
-                            4,
-                            ngc.FlowPolicyConfig(routing=model),
-                        )
-                        for model in models
-                    ),
-                )
-            },
-            units=UnitsSettings(1, precision=0.2),
-        ),
-        demand_sets=("load",),
-    )
-    result = place(
-        prepared,
-        PlacementQuery(
-            prepared.demand_sets["load"], outputs=ngc.OutputOptions(edge_flows=True)
-        ),
-    )
-    first, second = result.cases[0].states["converged"].rows
-    assert first.result.delivered == second.result.delivered == 4
-    references = prepared.topology.edge_refs
-    first_flows = dict(zip(references, first.result.edge_flows, strict=True))
-    second_flows = dict(zip(references, second.result.edge_flows, strict=True))
-    for reference in references:
-        assert first_flows[reference] == (
-            4
-            if reference.direction == "forward" and reference.link in ("s|a|0", "a|t|0")
-            else 0
-        )
-        assert second_flows[reference] == (
-            4
-            if reference.direction == "forward" and reference.link in ("s|b|0", "b|t|0")
-            else 0
-        )
-    # The report is the preparation's input/count budget: L=12, Gamma=5,
-    # c_min=4 and q1 give 5/4, outside p=1/5 even with exact routing.
-    assert result.units_report.achieved_precision == 5 / 4
-    assert not result.units_report.target_met

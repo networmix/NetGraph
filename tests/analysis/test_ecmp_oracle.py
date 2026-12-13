@@ -19,9 +19,7 @@ def test_sources_pool_at_shared_router_and_masks_recompute_support():
     )
     assert equal_shortest_capacity(network, ("s1", "s2"), ("t",), 1) == 2
     assert (
-        equal_shortest_capacity(
-            network, ("s1", "s2"), ("t",), 1, excluded_links=("r|t|0",)
-        )
+        equal_shortest_capacity(network, ("s1", "s2"), ("t",), 1, excluded_links=(0,))
         == 1
     )
     network = network_of(

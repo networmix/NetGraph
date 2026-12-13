@@ -5,17 +5,17 @@ from fractions import Fraction
 import netgraph_core as ngc
 import pytest
 
-from ngraph.analysis.topology import compile_topology
-from ngraph.model.network import Link, Network, Node
+from ngraph.analysis.units import UnitsSettings
+from tests.placement_fixture import network_of
+from tests.prepared import prepare
 
 
 def network(heads, links):
-    model = Network()
-    for name in (*heads, "t"):
-        model.add_node(Node(name))
-    for source, capacity, cost in links:
-        model.add_link(Link(source, "t", capacity, cost))
-    return compile_topology(model, 1)
+    model = network_of(
+        tuple((source, "t", capacity, cost) for source, capacity, cost in links),
+        nodes=heads,
+    )
+    return prepare(model, units=UnitsSettings(1))._topology
 
 
 def evaluate(
@@ -39,10 +39,7 @@ def evaluate(
 
 
 def forward(topology, vector):
-    return tuple(
-        int(vector[topology.edges_by_link[link][0]])
-        for link in sorted(topology.edges_by_link)
-    )
+    return tuple(int(vector[forward_edge]) for forward_edge, _ in topology.link_edges)
 
 
 def test_t1_two_heads_get_n_each_in_round_order():

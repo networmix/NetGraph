@@ -1,15 +1,49 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
+This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [Unreleased]
+
+**BREAKING** NetGraph now reads NetLab-Model documents. Convert scenarios to models and workflow steps to named questions. Start with the [two-link example](README.md#how-much-can-two-links-carry).
+
+### Added
+
+- **Python**: Resolve a question with `netlab_model.ask`, run it with `ngraph.frontend.run` and read the studies with `netlab_model.attach`.
+- **CLI**: Select questions and their prerequisites with repeated `--question` options. Use `ngraph inspect --detail` to check resolved endpoints.
+- **Exclusions**: Keep individual demands off selected nodes, links or directions. A `max_flow` exclusion also applies to the healthy reference.
+- **Replay**: Test installed forwarding or a recorded table under failures and drains without computing new routes.
+- **Path costs**: Request delivered units by path cost with `--cost-distribution` or the minimum path cost for each placement leaf on the healthy network with `Outputs(reference_cost=True)`.
+- **Delay**: Check a one-way `max_delay` bound or request a histogram with `--delay-distribution` or `Outputs(delay_distribution=True)`.
+- **Bounds**: Read the verdict and all violations for each bounded placement in the [answers file](docs/reference/answers.md).
+
+### Changed
+
+- **Dependencies**: **BREAKING** NetGraph requires `netlab-model>=0.3.0.dev1,<0.4`.
+- **Results**: **BREAKING** Read `netlab-answers/2` with `netlab_model.read_answers`. The default filename is `<model_stem>.answers.json`. Use `-r -` for stdout.
+- **Placement**: **BREAKING** Controlled demands at the same priority take turns in whole units. Later priorities use the remaining service and reservable bandwidth.
+- **Rounding**: **BREAKING** Capacities round down after reductions. Offers, design amounts and minimum unreserved bandwidth round up. Choose a finer resolution for positive capacities below one unit.
+- **Scaling**: **BREAKING** Replace maximum-supported-demand searches with `max_scale`. Set the grid step in `resolution` and an optional limit in `up_to`. Dependent placements reuse the factor and quantum.
+- **Forwarding**: Mesh demands can share tunnels while keeping separate traffic claims. For `DistributedTE.max_stretch`, use an integer or `Fraction`.
+- **Native results**: **BREAKING** Read admission as `controlled` or `none`. Use `entry_id` for tunnel identity and `total_edge_drops` for tunnel losses.
+- **Ordering**: Ties in equal splits follow model address order. Counted indices sort numerically, so `hop[2]` precedes `hop[10]`.
+- **Profiling**: **BREAKING** Use `--profile time` or `--profile memory` for per-question reports.
+
+### Removed
+
+- **Scenarios**: **BREAKING** The scenario DSL, bundled scenarios, workflow API and legacy results schema are gone. Use model questions and `ngraph inspect` for network and equipment summaries.
+- **Python**: **BREAKING** The standalone analysis functions, `run(prepare(scenario))` and Python profiling reports are gone. See the [Python API](docs/reference/api.md).
+
+### Fixed
+
+- **Loss accounting**: Installed forwarding preserves the admission outcome and distinguishes missing paths from insufficient capacity.
+- **Diagnostics**: Errors identify the input path or model field. For a capacity below one unit, check the named link and suggested resolution. Missing delays identify the sending direction.
 
 ## [0.27.0] - 2026-11-04
 
 ### Changed
 
-- **Performance**: with netgraph-core 0.13, shortest-path `combine` demands (ECMP and WCMP presets) are computed once per demand instead of once per source, and completed failure cases keep neither forwarding programs nor masks. On the DC-BB workloads of `docs/design/perf-0.24-vs-0.26/`, prepare, run and export take about 3 s and 18 s instead of 36 s and 454 s with 0.26.0, and peak memory falls from about 22 GiB to about 0.5 GiB. Results are unchanged.
+- **Performance**: with netgraph-core 0.13, shortest-path `combine` demands (ECMP and WCMP presets) are computed once per demand instead of once per source, and completed failure cases keep neither forwarding programs nor masks. On the DC-BB workloads of [`docs/design/perf-0.24-vs-0.26/`](https://github.com/networmix/NetGraph/blob/v0.27.0/docs/design/perf-0.24-vs-0.26/README.md), prepare, run and export take about 3 s and 18 s instead of 36 s and 454 s with 0.26.0, and peak memory falls from about 22 GiB to about 0.5 GiB. Results are unchanged.
 - **Dependencies**: **BREAKING** requires `netgraph-core` 0.13 (`>=0.13.0,<0.14`).
 - **Results**: **BREAKING** completed native analysis results have `program=None` and `by_source=None` by default; request them through a query's `outputs=ngc.OutputOptions(program=True, by_source=True)`. JSON details and cost reports request what they read automatically, `MSDQuery` accepts native `outputs`, and the exported `outputs.native` gains `program` and `by_source`.
 - **Loading**: scenarios with many narrow link rules and repeated node-selector paths load faster; the loaded network is unchanged.

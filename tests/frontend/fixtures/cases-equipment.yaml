@@ -1,0 +1,726 @@
+cases:
+- id: B01-the-cost-example
+  use: ordinary
+  rules:
+  - s7-005
+  - s7-006
+  - s7-007
+  - s7-008
+  - s7-009
+  - s7-011
+  - s7-036
+  - s7-037
+  - s8-073
+  - s8-083
+  - s8-211
+  docs:
+  - |-
+    components:
+      Chassis:
+        attrs.kind: chassis
+        capex: 10000
+        power: 200
+        power_max: 300
+        components:
+          card: {attrs.kind: card, count: 2, capex: 1000, power: 50, power_max: 60}
+        attrs: {ports: 16, port_capacity: 100}
+      Box:
+        attrs.kind: chassis
+        capex: 4000
+        power: 80
+        power_max: 100
+        attrs: {ports: 8, port_capacity: 100}
+      O10:
+        attrs.kind: optic
+        capex: 100
+        power: 2
+        power_max: 3
+        attrs: {capacity: 100}
+      O40:
+        attrs.kind: optic
+        capex: 400
+        power: 5
+        power_max: 6
+        attrs: {capacity: 100}
+      O100:
+        attrs.kind: optic
+        capex: 900
+        power: 9
+        power_max: 12
+        attrs: {capacity: 100}
+      Fiber: {attrs.kind: fiber, capex_per_length: 20, power: 0, power_max: 0}
+    network:
+      nodes:
+        site:
+          nodes:
+            a:
+              hardware: {component: Chassis, count: 2, default_optic: O100}
+            b:
+              hardware: {component: Box, default_optic: O10}
+            c:
+              hardware: {component: Box, default_optic: O10}
+            d: {}
+          links:
+            ab: {ends: [a, b], capacity: 10, hardware: {component: O40, count: 2}}
+            ac: {ends: [a, c], capacity: 10, hardware: {a: {component: O100, count: 3}, c: {component: O10}}}
+            bc: {ends: [b, c], capacity: 10}
+            ad: {ends: [a, d], capacity: 10, hardware: {d: {component: O40}}}
+    physical:
+      path:
+        length: 10
+        hardware: {component: Fiber}
+  expect:
+  - cost:
+      rows:
+      - - 0
+        - ''
+        - 32000
+        - 760
+        - 1040
+        - 5500
+        - 62
+        - 81
+      - - 1
+        - site
+        - 32000
+        - 760
+        - 1040
+        - 5500
+        - 62
+        - 81
+      - - 2
+        - site/a
+        - 24000
+        - 600
+        - 840
+        - 4400
+        - 46
+        - 60
+      - - 2
+        - site/b
+        - 4000
+        - 80
+        - 100
+        - 900
+        - 12
+        - 15
+      - - 2
+        - site/c
+        - 4000
+        - 80
+        - 100
+        - 200
+        - 4
+        - 6
+      - - 2
+        - site/d
+        - 0
+        - 0
+        - 0
+        - 0
+        - 0
+        - 0
+      apart:
+      - - - site/ad
+          - site/a
+          - site/d
+        - site/d
+        - O40
+        - 1
+        - 400
+        - 5
+        - 6
+      physical:
+      - - path
+        - Fiber
+        - 10
+        - 200
+      capex: 37700
+      power: 822
+      power_max: 1121
+- id: B02-an-optic-where-its-node-has-hardware-is-counted
+  use: ordinary
+  rules:
+  - s7-008
+  - s7-036
+  docs:
+  - |-
+    components:
+      Chassis:
+        attrs.kind: chassis
+        capex: 10000
+        power: 200
+        power_max: 300
+        attrs: {ports: 16, port_capacity: 100}
+        components:
+          card: {attrs.kind: card, count: 2, capex: 1000, power: 50, power_max: 60}
+      Box:
+        attrs.kind: chassis
+        capex: 4000
+        power: 80
+        power_max: 100
+        attrs: {ports: 8, port_capacity: 100}
+      O10: {attrs.kind: optic, capex: 100, power: 2, power_max: 3, attrs.capacity: 100}
+      O40: {attrs.kind: optic, capex: 400, power: 5, power_max: 6, attrs.capacity: 100}
+      O100: {attrs.kind: optic, capex: 900, power: 9, power_max: 12, attrs.capacity: 100}
+      Fiber: {attrs.kind: fiber, capex_per_length: 20, power: 0, power_max: 0}
+    network:
+      nodes:
+        site:
+          nodes:
+            a:
+              hardware: {component: Chassis, count: 2, default_optic: O100}
+            b:
+              hardware: {component: Box, default_optic: O10}
+            c:
+              hardware: {component: Box, default_optic: O10}
+            d:
+              hardware: {component: Box}
+            e:
+              hardware: {component: Box, default_optic: O10}
+          links:
+            ab: {ends: [a, b], capacity: 10, hardware: {component: O40, count: 2}}
+            ac: {ends: [a, c], capacity: 10, hardware: {a: {component: O100, count: 3}, c: {component: O10}}}
+            bc: {ends: [b, c], capacity: 10}
+            ad: {ends: [a, d], capacity: 10, hardware: {d: {component: O40}}}
+            ae: {ends: [a, e], capacity: 10, hardware: {component: O10}}
+    physical:
+      path:
+        length: 10
+        hardware: {component: Fiber}
+  expect:
+  - cost:
+      rows:
+      - - 0
+        - ''
+        - 40000
+        - 920
+        - 1240
+        - 6100
+        - 71
+        - 93
+      - - 1
+        - site
+        - 40000
+        - 920
+        - 1240
+        - 6100
+        - 71
+        - 93
+      - - 2
+        - site/a
+        - 24000
+        - 600
+        - 840
+        - 4500
+        - 48
+        - 63
+      - - 2
+        - site/b
+        - 4000
+        - 80
+        - 100
+        - 900
+        - 12
+        - 15
+      - - 2
+        - site/c
+        - 4000
+        - 80
+        - 100
+        - 200
+        - 4
+        - 6
+      - - 2
+        - site/d
+        - 4000
+        - 80
+        - 100
+        - 400
+        - 5
+        - 6
+      - - 2
+        - site/e
+        - 4000
+        - 80
+        - 100
+        - 100
+        - 2
+        - 3
+      apart: []
+      physical:
+      - - path
+        - Fiber
+        - 10
+        - 200
+      capex: 46300
+      power: 991
+      power_max: 1333
+- id: B03-what-each-end-carries
+  use: ordinary
+  rules:
+  - s7-016
+  - s7-025
+  - s7-026
+  - s7-027
+  - s7-028
+  - s7-030
+  - s9-016
+  docs:
+  - |-
+    components:
+      Box: {capex: 1000, power: 100, power_max: 150}
+      O25: {capex: 100, power: 6, power_max: 8}
+      O100: {capex: 300, power: 4, power_max: 5}
+    network:
+      nodes:
+        A:
+          hardware: {component: Box, default_optic: O100}
+        B:
+          hardware: {component: Box, default_optic: O100}
+        C:
+          hardware: {component: Box, default_optic: O100}
+      links:
+        same: {ends: [A, B], hardware: {component: O25, count: 3}, capacity: 10}
+        two: {ends: [A, C], hardware: {A: {component: O25, count: 2}, C: {component: O100, count: 0.5, exclusive: true}}, capacity: 10}
+        half: {ends: [B, C], hardware: {B: {component: O25}}, capacity: 10}
+        none: {ends: [A, C], capacity: 10}
+  expect:
+  - cost:
+      installed:
+      - - A
+        - null
+        - Box
+        - 1
+        - 1
+        - hardware
+      - - B
+        - null
+        - Box
+        - 1
+        - 1
+        - hardware
+      - - C
+        - null
+        - Box
+        - 1
+        - 1
+        - hardware
+      - - B
+        - - half
+          - B
+          - C
+        - O25
+        - 1
+        - 1
+        - hardware
+      - - C
+        - - half
+          - B
+          - C
+        - O100
+        - 1
+        - 1
+        - default_optic
+      - - A
+        - - none
+          - A
+          - C
+        - O100
+        - 1
+        - 1
+        - default_optic
+      - - C
+        - - none
+          - A
+          - C
+        - O100
+        - 1
+        - 1
+        - default_optic
+      - - A
+        - - same
+          - A
+          - B
+        - O25
+        - 3
+        - 3
+        - hardware
+      - - B
+        - - same
+          - A
+          - B
+        - O25
+        - 3
+        - 3
+        - hardware
+      - - A
+        - - two
+          - A
+          - C
+        - O25
+        - 2
+        - 2
+        - hardware
+      - - C
+        - - two
+          - A
+          - C
+        - O100
+        - '0.5'
+        - 1
+        - hardware
+      rows:
+      - - 0
+        - ''
+        - 3000
+        - 300
+        - 450
+        - 1950
+        - 68
+        - '89.5'
+      - - 1
+        - A
+        - 1000
+        - 100
+        - 150
+        - 800
+        - 34
+        - 45
+      - - 1
+        - B
+        - 1000
+        - 100
+        - 150
+        - 400
+        - 24
+        - 32
+      - - 1
+        - C
+        - 1000
+        - 100
+        - 150
+        - 750
+        - 10
+        - '12.5'
+      apart: []
+      capex: 4950
+      power: 368
+      power_max: '539.5'
+- id: B04-one-default-optic-whatever-the-capacity
+  use: ordinary
+  rules:
+  - s9-016
+  - s7-025
+  docs:
+  - |-
+    components:
+      Box:
+        capex: 1000
+        power: 10
+        power_max: 10
+        attrs: {ports: 2, port_capacity: 100}
+      O: {capex: 8, power: 1, power_max: 1}
+    network: {nodes: {A: {hardware: {component: Box, default_optic: O}}, B: {hardware: {component: Box, default_optic: O}}}, links: {ab: {ends: [A, B], capacity: 200}}}
+  expect:
+  - cost:
+      installed:
+      - - A
+        - null
+        - Box
+        - 1
+        - 1
+        - hardware
+      - - B
+        - null
+        - Box
+        - 1
+        - 1
+        - hardware
+      - - A
+        - - ab
+          - A
+          - B
+        - O
+        - 1
+        - 1
+        - default_optic
+      - - B
+        - - ab
+          - A
+          - B
+        - O
+        - 1
+        - 1
+        - default_optic
+      rows:
+      - - 0
+        - ''
+        - 2000
+        - 20
+        - 20
+        - 16
+        - 2
+        - 2
+      - - 1
+        - A
+        - 1000
+        - 10
+        - 10
+        - 8
+        - 1
+        - 1
+      - - 1
+        - B
+        - 1000
+        - 10
+        - 10
+        - 8
+        - 1
+        - 1
+      capex: 2016
+- id: B05-a-component-holds-components
+  use: ordinary
+  rules:
+  - s7-016
+  - s7-017
+  - s7-030
+  docs:
+  - |-
+    components:
+      Chassis48:
+        attrs.kind: chassis
+        capex: 40000
+        power: 300
+        power_max: 400
+        components:
+          optic: {attrs.kind: optic, count: 48, capex: 800, power: 4, power_max: 5}
+      Optic100: {attrs.kind: optic, capex: 800, power: 4, power_max: 5}
+    network:
+      nodes:
+        A:
+          hardware: {component: Chassis48, count: 2}
+        B:
+          hardware: {component: Chassis48}
+      links:
+        ab: {ends: [A, B], hardware: {A: {component: Optic100}, B: {component: Optic100, count: 2}}, capacity: 10}
+  expect:
+  - cost:
+      installed:
+      - - A
+        - null
+        - Chassis48
+        - 2
+        - 2
+        - hardware
+      - - B
+        - null
+        - Chassis48
+        - 1
+        - 1
+        - hardware
+      - - A
+        - - ab
+          - A
+          - B
+        - Optic100
+        - 1
+        - 1
+        - hardware
+      - - B
+        - - ab
+          - A
+          - B
+        - Optic100
+        - 2
+        - 2
+        - hardware
+      rows:
+      - - 0
+        - ''
+        - 235200
+        - 1476
+        - 1920
+        - 2400
+        - 12
+        - 15
+      - - 1
+        - A
+        - 156800
+        - 984
+        - 1280
+        - 800
+        - 4
+        - 5
+      - - 1
+        - B
+        - 78400
+        - 492
+        - 640
+        - 1600
+        - 8
+        - 10
+      capex: 237600
+      power: 1488
+      power_max: 1935
+- id: B06-physical-elements-priced-by-their-length-once
+  use: ordinary
+  rules:
+  - s7-009
+  - s7-032
+  - s7-033
+  - s7-034
+  - s8-082
+  - s1-073
+  docs:
+  - |-
+    components:
+      Fiber: {attrs.kind: fiber, capex_per_length: 20, power: 0, power_max: 0}
+    physical:
+      A: {}
+      B: {}
+      J: {}
+      seg: {ends: [A, J], length: 10, hardware: {component: Fiber}}
+      other: {ends: [J, B], length: 10, hardware: {component: Fiber}}
+      r1: {ends: [A, B], segments: [seg, other]}
+      r2: {ends: [A, B], segments: [seg, other]}
+      pair: {count: 2, ends: [A, B], length: 5, hardware: {component: Fiber}}
+      loose: {ends: [A, B], hardware: {component: Fiber}}
+  expect:
+  - cost: {missing: [[loose, length]]}
+- id: B06-twin-a-length-in-metres
+  use: ordinary
+  rules:
+  - s7-032
+  docs:
+  - |-
+    units: {length: m}
+    components:
+      Fiber: {capex_per_length: 0.02, power: 0, power_max: 0}
+    physical:
+      A: {}
+      B: {}
+      seg: {ends: [A, B], length: 2500, hardware: {component: Fiber}}
+  expect:
+  - cost: {physical: [[seg, Fiber, 2500, 50]], capex: 50}
+- id: B07-a-price-by-length-with-an-unknown-length
+  use: ordinary
+  rules:
+  - s1-073
+  - s7-034
+  docs:
+  - |-
+    components:
+      Fiber: {capex_per_length: 2, power: 0, power_max: 0}
+    physical:
+      seg:
+        count: 3
+        hardware: {component: Fiber}
+      seg[1]: {length: 3}
+      seg[2]: {length: 5}
+  expect:
+  - cost: {missing: [['seg[3]', length]]}
+- id: B08-a-component-with-no-price-keeps-its-count
+  use: ordinary
+  rules:
+  - s7-010
+  - s7-204
+  - s8-211
+  docs:
+  - |-
+    components:
+      Box: {capex: 1000, power: 10, power_max: 12}
+      P: {power: 5, power_max: 6}
+    network: {nodes: {a: {hardware: {component: Box}}, b: {hardware: {component: P, count: 2}}, c: {}}}
+  expect:
+  - cost: {missing: [[P, capex]]}
+- id: B08-twin-a-bare-leaf-costs-nothing
+  use: ordinary
+  rules:
+  - s8-211
+  docs:
+  - |-
+    components:
+      Box: {capex: 1000, power: 10, power_max: 12}
+      P: {power: 5, power_max: 6}
+    network: {nodes: {a: {hardware: {component: Box}}, b: {hardware: {component: P, count: 2}}}}
+  expect:
+  - cost: {missing: [[P, capex]]}
+- id: B09-power-stated-by-none
+  use: ordinary
+  rules:
+  - s7-011
+  - s1-073
+  docs:
+  - |-
+    components:
+      Box: {capex: 1000}
+    network: {nodes: {a: {hardware: {component: Box}}}}
+  expect:
+  - cost: {missing: [[Box, power], [Box, power_max]]}
+- id: B15-an-optic-apart-states-no-price
+  use: ordinary
+  rules:
+  - s1-146
+  - s7-036
+  - s7-037
+  docs:
+  - |-
+    components:
+      Box: {capex: 1000, power: 10, power_max: 12}
+      O1: {power: 2, power_max: 3}
+      O2: {capex: 50}
+    network:
+      nodes:
+        a:
+          hardware: {component: Box}
+        d: {}
+      links:
+        ad: {ends: [a, d], capacity: 10, hardware: {d: {component: O1}}}
+        ad2: {ends: [a, d], capacity: 10, hardware: {d: {component: O2}}}
+  expect:
+  - cost: {missing: [[O1, capex], [O2, power], [O2, power_max]]}
+- id: B16-a-held-member-with-no-price-keeps-its-holders-count
+  use: ordinary
+  rules:
+  - s7-010
+  - s7-204
+  docs:
+  - |-
+    components:
+      Chassis:
+        capex: 100
+        power: 1
+        power_max: 1
+        components:
+          part: {count: 2, power: 1, power_max: 1}
+    network: {nodes: {n: {hardware: {component: Chassis, count: 3}}}}
+  expect:
+  - cost: {missing: [['Chassis/part[1]', capex], ['Chassis/part[2]', capex]]}
+- id: B12-twin-a-physical-kit-rolls-up-held-rates
+  use: ordinary
+  rules:
+  - s7-005
+  - s7-031
+  docs:
+  - |-
+    units: {length: km}
+    components:
+      Cable:
+        capex_per_length: 0
+        power: 0
+        power_max: 0
+        components:
+          tube:
+            count: 3
+            capex_per_length: 0
+            power: 0
+            power_max: 0
+            components:
+              strand: {count: 2, capex_per_length: 2, power: 0, power_max: 0}
+    physical:
+      A: {}
+      B: {}
+      span: {ends: [A, B], length: 3, hardware: {component: Cable}}
+  expect:
+  - cost: {physical: [[span, Cable, 3, 36]], capex: 36, power: 0, power_max: 0}

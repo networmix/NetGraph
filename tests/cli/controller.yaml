@@ -1,0 +1,25 @@
+network:
+  nodes: {edge: {count: 2}, igp: {count: 2}}
+  links:
+    sa: {ends: ['edge[1]', 'igp[1]'], capacity: 10}
+    sb: {ends: ['edge[1]', 'igp[2]'], capacity: 10}
+    at: {ends: ['igp[1]', 'edge[2]'], capacity: 10}
+    bt: {ends: ['igp[2]', 'edge[2]'], capacity: 10}
+domains:
+  border:
+    nodes: ['edge[1]', 'edge[2]']
+    forwarding:
+      routing: wcmp_controller
+      scope: SCOPE
+      igp_domain: igp
+      bgp_edge: edge
+      forwarding_groups:
+        hop:
+          router: 'edge[1]'
+          groups: [{link: sa}, {link: sb}]
+demands:
+  d: {source: 'edge[1]', destination: 'edge[2]', rate: 4}
+failures:
+  cut: {links: sa}
+questions:
+  fit: {type: placement, demands: d, failures: cut}

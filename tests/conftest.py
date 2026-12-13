@@ -1,92 +1,64 @@
-"""Global pytest configuration and shared fixtures."""
+"""Physical network fixtures with caller-defined indices."""
 
-from __future__ import annotations
+from dataclasses import replace
 
 import pytest
 
-from ngraph import Link, Network, Node
+from ngraph.analysis import preparation
+from ngraph.model._typed_network import Network
 
 
 @pytest.fixture
 def diamond_network() -> Network:
-    """Symmetric diamond network: A -> B,C -> D with equal capacity paths.
-
-    Topology:
-        A -> B (cap 60, cost 1) -> D
-        A -> C (cap 60, cost 1) -> D
-
-    Both paths have cost 2, total capacity 120.
-    Used for demand placement and basic flow tests.
-    """
-    network = Network()
-    for node in ["A", "B", "C", "D"]:
-        network.add_node(Node(node))
-
-    network.add_link(Link("A", "B", capacity=60.0, cost=1.0))
-    network.add_link(Link("A", "C", capacity=60.0, cost=1.0))
-    network.add_link(Link("B", "D", capacity=60.0, cost=1.0))
-    network.add_link(Link("C", "D", capacity=60.0, cost=1.0))
-
-    return network
+    return Network(
+        ("A", "B", "C", "D"),
+        (0, 0, 1, 2),
+        (1, 2, 3, 3),
+        (60, 60, 60, 60),
+        (1, 1, 1, 1),
+    )
 
 
-def make_asymmetric_diamond(
-    *,
-    disable_node_b: bool = False,
-    disable_link_a_b: bool = False,
-) -> Network:
-    """Factory for asymmetric diamond network with optional disabled elements.
-
-    Topology:
-        A -> B (cap 5, cost 1) -> D (cap 5, cost 1)  [tier 1: cost 2, cap 5]
-        A -> C (cap 3, cost 2) -> D (cap 3, cost 2)  [tier 2: cost 4, cap 3]
-
-    With both paths enabled: max flow = 8 (5 via B + 3 via C)
-    With B disabled: max flow = 3 (only via C)
-    With A->B link disabled: max flow = 3 (only via C)
-
-    Args:
-        disable_node_b: If True, disable node B.
-        disable_link_a_b: If True, disable the A->B link.
-
-    Returns:
-        Network with configured topology.
-    """
-    net = Network()
-    net.add_node(Node("A"))
-    net.add_node(Node("B", disabled=disable_node_b))
-    net.add_node(Node("C"))
-    net.add_node(Node("D"))
-
-    net.add_link(Link("A", "B", capacity=5.0, cost=1.0, disabled=disable_link_a_b))
-    net.add_link(Link("B", "D", capacity=5.0, cost=1.0))
-    net.add_link(Link("A", "C", capacity=3.0, cost=2.0))
-    net.add_link(Link("C", "D", capacity=3.0, cost=2.0))
-
-    return net
+def make_asymmetric_diamond() -> Network:
+    return Network(
+        ("A", "B", "C", "D"),
+        (0, 1, 0, 2),
+        (1, 3, 2, 3),
+        (5, 5, 3, 3),
+        (1, 1, 2, 2),
+    )
 
 
 @pytest.fixture
 def multi_tier_network() -> Network:
-    """Multi-tier cost network with high capacity.
+    return Network(
+        ("A", "B", "C", "D"),
+        (0, 1, 0, 2),
+        (1, 3, 2, 3),
+        (30, 30, 30, 30),
+        (1, 1, 2, 2),
+    )
 
-    Topology:
-        A -> B (cap 30, cost 1) -> D (cap 30, cost 1)  [tier 1: cost 2]
-        A -> C (cap 30, cost 2) -> D (cap 30, cost 2)  [tier 2: cost 4]
 
-    Both tiers have equal capacity (30), but different costs.
-    Used for demand placement cost distribution tests.
+@pytest.fixture
+def eligible_zero_service(monkeypatch):
+    """Supply an internal zero-service graph to routing and controller tests.
+
+    The authored network admits no positive sub-quantum capacity, and an
+    authored zero disables its direction. These tests exercise the lower-level
+    distinction between service availability and routing eligibility.
     """
-    network = Network()
-    for node in ["A", "B", "C", "D"]:
-        network.add_node(Node(node))
+    compile_columns = preparation._compile_columns
 
-    # Tier 1: cost 2, capacity 30
-    network.add_link(Link("A", "B", capacity=30.0, cost=1.0))
-    network.add_link(Link("B", "D", capacity=30.0, cost=1.0))
+    def compile_eligible(columns, q, *args, **kwargs):
+        topology = compile_columns(columns, q, *args, **kwargs)
+        assert any(value == 0 for value in columns.network.link_capacity.ravel())
+        allowed = topology.graph.eligibility(
+            excluded_nodes=tuple(
+                topology._native_nodes[n] for n in columns.excluded_nodes
+            ),
+            excluded_edges=topology.link_edges[list(columns.excluded_links)].ravel(),
+        )
+        return replace(topology, disabled=allowed)
 
-    # Tier 2: cost 4, capacity 30
-    network.add_link(Link("A", "C", capacity=30.0, cost=2.0))
-    network.add_link(Link("C", "D", capacity=30.0, cost=2.0))
-
-    return network
+    monkeypatch.setattr(preparation, "_compile_columns", compile_eligible)

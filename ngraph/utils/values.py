@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import math
-import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Set
 from fractions import Fraction
-from numbers import Integral, Real
-from typing import Any, NoReturn, TypeAlias, cast
+from numbers import Integral
+from typing import Any, NoReturn, TypeAlias, TypeVar, cast
 
 import numpy as np
+
+from ngraph._errors import InputError, InputPath, InputTypeError
+
+Number: TypeAlias = int | Fraction | float
+"""An amount, ratio or factor. A float denotes the exact binary64 value it holds."""
 
 JSONValue: TypeAlias = (
     None | bool | int | float | str | list["JSONValue"] | dict[str, "JSONValue"]
@@ -18,10 +22,7 @@ JSONValue: TypeAlias = (
 of these.
 """
 
-_READ_ONLY = (
-    "read-only: records are immutable; edit through Network methods or "
-    "dataclasses.replace, then prepare again"
-)
+_READ_ONLY = "read-only: records are immutable. Edit the model to change this value"
 
 
 def _refuse(*args: object, **kwargs: object) -> NoReturn:
@@ -66,26 +67,11 @@ class _FrozenList(list):
         return _frozen_list, (list(self),)
 
 
-def shared_copy(self, memo=None):
-    """Copies of an immutable record share it, with the native values it holds."""
-    return self
-
-
 def frozen_dict(items: Mapping[Any, Any] = {}) -> dict:
     """Return a read-only dict holding the given references."""
     result = dict.__new__(_FrozenDict)
     dict.update(result, items)
     return result
-
-
-def owned_dict(items: Mapping[Any, Any], label: str) -> dict:
-    """Return a read-only dict of the given references under plain built-in keys."""
-    return frozen_dict(
-        {
-            key if type(key) is str else _plain(key, label): value
-            for key, value in items.items()
-        }
-    )
 
 
 def _frozen_list(items: list) -> list:
@@ -94,162 +80,137 @@ def _frozen_list(items: list) -> list:
     return result
 
 
-# One rule per kind of input field, shared by every constructor and the YAML loader:
+# One rule per kind of input field, shared by the typed constructors:
 # a field accepts its built-in type or the NumPy scalar of the same kind, stored as
 # the built-in value; integers also accept exactly integral floats; booleans are
 # never numbers. Each refusal names the field and the value.
-
-
-def _bounded(text: str, limit: int = 220) -> str:
-    plain = str.__str__(text)
-    return plain if len(plain) <= limit else plain[: limit - 3] + "..."
-
-
-def _shown(value: object) -> str:
-    """Render an input, shortening its representation to sixty characters."""
-    rendered = repr(value)
-    return rendered if len(rendered) <= 60 else rendered[:57] + "..."
 
 
 def _is_flag(value: object) -> bool:
     return isinstance(value, (bool, np.bool_))
 
 
-def _located_error(error, label, value, *, field=None, reason=None):
-    """Carry diagnostic field/value context without reading the rendered message."""
-    error.__dict__["_input_label"] = label
-    error.__dict__["_input_value"] = value
-    message = str(error)
-    error.__dict__["_input_reason"] = (
-        reason
-        if reason is not None
-        else message[len(label) + 2 :]
-        if message.startswith(label + ": ")
-        else message
-    )
-    if field is not None:
-        error.__dict__["_workflow_field"] = field
-    return error
-
-
-def _input_error(label: str, detail: str, *, value=None) -> ValueError:
-    """A refusal with a field-relative path, independent of its readable label."""
-    error = _located_error(ValueError(f"{label}: {detail}"), label, value)
-    error.__dict__["_input_path"] = ()
-    error.__dict__["_input_detail"] = detail
-    return error
-
-
-def text(value: object, label: str, *, empty: bool = False) -> str:
-    """A text field: a str (a subclass such as numpy.str_ is stored as str).
-
-    A name is nonempty; whitespace is part of a name, as in every other text.
-    """
+def text(value: object, path: InputPath, *, empty: bool = False) -> str:
+    """Read plain text, nonempty by default."""
     if not isinstance(value, str):
-        raise _input_error(label, f"expected text, got {_shown(value)}", value=value)
+        raise InputTypeError(path, "expected text", value)
     plain = str.__str__(value)
     if not plain and not empty:
-        raise _input_error(label, "expected a nonempty name, got ''", value=value)
+        raise InputError(path, "expected a nonempty name", value)
     return plain
 
 
-def optional_text(value: object, label: str, *, empty: bool = False) -> str | None:
-    """A text field that may be None."""
-    return None if value is None else text(value, label, empty=empty)
+def optional_text(value: object, path: InputPath, *, empty: bool = False) -> str | None:
+    return None if value is None else text(value, path, empty=empty)
 
 
-def pattern(value: object, label: str, *, empty: bool = False) -> str:
-    """A regular-expression field: text that compiles."""
-    plain = text(value, label, empty=empty)
-    try:
-        re.compile(plain)
-    except re.error as exc:
-        raise _located_error(
-            ValueError(f"{label}: invalid pattern {_shown(plain)}: {exc}"), label, value
-        ) from exc
-    return plain
-
-
-def optional_pattern(value: object, label: str, *, empty: bool = False) -> str | None:
-    """A regular-expression field that may be None."""
-    return None if value is None else pattern(value, label, empty=empty)
-
-
-def flag(value: object, label: str) -> bool:
-    """A boolean field: a bool or a NumPy boolean, stored as bool."""
+def flag(value: object, path: InputPath) -> bool:
+    """Read a Python or NumPy boolean as a plain bool."""
     if not _is_flag(value):
-        raise _input_error(label, f"expected bool, got {_shown(value)}", value=value)
+        raise InputTypeError(path, "expected bool", value)
     return bool(value)
 
 
-def optional_flag(value: object, label: str) -> bool | None:
-    """A boolean field that may be None."""
-    return None if value is None else flag(value, label)
+def optional_flag(value: object, path: InputPath) -> bool | None:
+    return None if value is None else flag(value, path)
 
 
-def physical(value: object, label: str, *, positive: bool = False) -> float:
-    """Promote a finite nonnegative real input (an amount or a ratio) to binary64."""
-    if _is_flag(value) or not isinstance(value, Real):
-        raise _located_error(
-            ValueError(f"{label}: expected a finite real number, got {_shown(value)}"),
-            label,
-            value,
-        )
-    try:
-        number = float(value)
-    except (OverflowError, ValueError) as exc:
-        raise _located_error(
-            ValueError(
-                f"{label}: physical value is outside binary64 range, got {_shown(value)}"
-            ),
-            label,
-            value,
-        ) from exc
-    if not math.isfinite(number) or number < 0 or (positive and number == 0):
-        raise _located_error(
-            ValueError(
-                f"{label}: expected a finite {'positive' if positive else 'nonnegative'} "
-                f"amount, got {_shown(value)}"
-            ),
-            label,
-            value,
-        )
+_T = TypeVar("_T", bound=str)
+
+
+def choice(value: object, path: InputPath, values: tuple[_T, ...]) -> _T:
+    """Check a closed set of strings without accepting enum objects by identity."""
+    plain = text(value, path, empty=True)
+    if plain not in values:
+        raise InputError(path, f"expected one of {', '.join(values)}", value)
+    return cast(_T, plain)
+
+
+def is_number(value: object) -> bool:
+    """Whether a value has a type accepted by the exact amount reader."""
+    return not isinstance(value, (bool, np.bool_, np.timedelta64)) and isinstance(
+        value, (Integral, Fraction, float, np.floating)
+    )
+
+
+def as_fraction(value: Number | np.floating | np.integer) -> Fraction:
+    """Convert a checked number without narrowing a NumPy scalar."""
+    if type(value) is Fraction:
+        return value
+    if isinstance(value, (int, np.integer)):
+        return Fraction(int(value))
+    return Fraction(*value.as_integer_ratio())
+
+
+def physical_amount(
+    value: object, path: InputPath, *, positive: bool = False
+) -> Number:
+    """Read a finite exact amount without narrowing wide NumPy floats."""
+    if type(value) is float:
+        number = value
+        if not math.isfinite(number):
+            raise _amount_range(path, value, positive)
+    elif type(value) is int:
+        number = value
+    elif isinstance(value, Fraction):
+        number = value
+    elif isinstance(value, Integral) and not isinstance(
+        value, (bool, np.bool_, np.timedelta64)
+    ):
+        number = int(value)
+    elif isinstance(value, (float, np.floating)):
+        if isinstance(value, np.floating) and value.dtype.itemsize > 8:
+            if not np.isfinite(value):
+                raise _amount_range(path, value, positive)
+            number = as_fraction(value)
+        else:
+            number = float(value)
+            if not math.isfinite(number):
+                raise _amount_range(path, value, positive)
+    else:
+        raise InputTypeError(path, "expected a finite real number", value)
+    if number < 0 or (positive and number == 0):
+        raise _amount_range(path, value, positive)
     return number
 
 
-def integer(
-    value: object, label: str, *, minimum: int | None = 0, maximum: int | None = None
-) -> int:
-    """An integer field: an int, a NumPy integer or an exactly integral float.
+def _amount_range(path: InputPath, value: object, positive: bool) -> InputError:
+    sign = "positive" if positive else "nonnegative"
+    return InputError(path, f"expected a finite {sign} amount", value)
 
-    Booleans and fractions are refused; the value is stored as int.
-    """
-    if _is_flag(value):
-        raise _input_error(
-            label, f"expected an integer, got {_shown(value)}", value=value
-        )
-    if isinstance(value, Integral):
+
+def integer(
+    value: object,
+    path: InputPath,
+    *,
+    minimum: int | None = 0,
+    maximum: int | None = None,
+) -> int:
+    """Read an integer or exactly integral float, excluding booleans and fractions."""
+    if type(value) is int:
+        number = value
+    elif isinstance(value, Integral) and not isinstance(
+        value, (bool, np.bool_, np.timedelta64)
+    ):
         number = int(value)
-    elif isinstance(value, (float, np.floating)) and float(value).is_integer():
-        number = int(float(value))
+    elif isinstance(value, float) and value.is_integer():
+        number = int(value)
+    elif isinstance(value, np.floating) and np.isfinite(value):
+        number, denominator = value.as_integer_ratio()
+        if denominator != 1:
+            raise InputTypeError(path, "expected an integer", value)
     else:
-        raise _input_error(
-            label, f"expected an integer, got {_shown(value)}", value=value
-        )
+        raise InputTypeError(path, "expected an integer", value)
     if (minimum is not None and number < minimum) or (
         maximum is not None and number >= maximum
     ):
-        raise _input_error(
-            label,
-            f"integer outside [{_bound(minimum)}, {_bound(maximum)}), "
-            f"got {_shown(value)}",
-            value=value,
+        raise InputError(
+            path, f"integer outside [{_bound(minimum)}, {_bound(maximum)})", value
         )
     return number
 
 
 def _bound(n: int | None) -> str:
-    """A range bound as written in the docs: large powers of two as 2^k, none as inf."""
     if n is None:
         return "inf"
     if n >= 1 << 20 and n & (n - 1) == 0:
@@ -258,30 +219,33 @@ def _bound(n: int | None) -> str:
 
 
 def optional_integer(
-    value: object, label: str, *, minimum: int | None = 0, maximum: int | None = None
+    value: object,
+    path: InputPath,
+    *,
+    minimum: int | None = 0,
+    maximum: int | None = None,
 ) -> int | None:
-    """An integer field that may be None."""
     if value is None:
         return None
-    return integer(value, label, minimum=minimum, maximum=maximum)
+    return integer(value, path, minimum=minimum, maximum=maximum)
 
 
-def collection(value, label: str) -> tuple:
-    """Own an iterable collection, refusing scalars with its field and raw value."""
-    if isinstance(value, (str, bytes, Mapping)):
-        raise _located_error(
-            TypeError(f"{label}: expected a collection, got {_shown(value)}"),
-            label,
-            value,
+def collection(value: object, path: InputPath) -> tuple:
+    """Own an ordered iterable, preserving the caller's order."""
+    kind = type(value)
+    # Python's iteration protocol also accepts the sequence fallback.
+    if isinstance(value, np.ndarray) and not value.ndim:
+        raise InputTypeError(path, "expected a collection", value)
+    if isinstance(value, Set):
+        raise InputTypeError(
+            path, "expected an ordered collection (received a set-like value)", value
         )
-    try:
-        return tuple(value)
-    except TypeError as exc:
-        raise _located_error(
-            TypeError(f"{label}: expected a collection, got {_shown(value)}"),
-            label,
-            value,
-        ) from exc
+    if isinstance(value, (str, bytes, Mapping)) or (
+        getattr(kind, "__iter__", None) is None
+        and getattr(kind, "__getitem__", None) is None
+    ):
+        raise InputTypeError(path, "expected a collection", value)
+    return tuple(cast(Iterable, value))
 
 
 def own(record: object, **values: object) -> None:
@@ -289,34 +253,6 @@ def own(record: object, **values: object) -> None:
     for name, value in values.items():
         if getattr(record, name) is not value:
             object.__setattr__(record, name, value)
-
-
-def exact_fraction(value: object, label: str) -> Fraction:
-    """An exact ratio from an integer, a ``p/q`` or decimal string, or a Fraction.
-
-    Floats and booleans are refused: a binary64 value is not the exact ratio
-    the declaration means. NumPy integers and strings count as their kind.
-    """
-    if _is_flag(value) or not isinstance(value, (Integral, str, Fraction)):
-        raise _located_error(
-            ValueError(
-                f"{label}: expected exact integer or fraction string, got {_shown(value)}"
-            ),
-            label,
-            value,
-        )
-    try:
-        return Fraction(value if isinstance(value, Fraction) else _exact(value))
-    except (ValueError, ZeroDivisionError) as exc:
-        raise _located_error(
-            ValueError(f"{label}: invalid exact fraction, got {_shown(value)}"),
-            label,
-            value,
-        ) from exc
-
-
-def _exact(value: Integral | str) -> int | str:
-    return str.__str__(value) if isinstance(value, str) else int(value)
 
 
 def _type_name(value: object) -> str:
@@ -328,56 +264,42 @@ def _type_name(value: object) -> str:
     )
 
 
-def _plain(value, label):
-    """Normalize accepted scalars to their plain built-in values."""
+def _plain(value):
+    """Normalize accepted JSON scalars to their plain built-in values."""
     if isinstance(value, (bool, np.bool_)):
         return bool(value)
-    if isinstance(value, (np.integer, np.floating)):
-        try:
-            return int(value) if isinstance(value, np.integer) else float(value)
-        except (TypeError, ValueError, OverflowError) as exc:
-            cause = _input_error(
-                label, f"cannot normalize scalar {_type_name(value)}", value=value
-            )
-            cause.__cause__ = exc
-            raise _input_error(
-                label,
-                f"expected finite JSON data, got {_type_name(value)}",
-                value=value,
-            ) from cause
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    if isinstance(value, (float, np.floating)):
+        return float(value)
     if isinstance(value, str):
         return str.__str__(value)
-    if isinstance(value, int):
-        return int(value)
-    if isinstance(value, float):
-        return float(value)
     return value
 
 
 def frozen_json(
-    value: object, label: str = "attrs", *, strict_objects: bool = False
+    value: object, path: InputPath = ("attrs",), *, strict_objects: bool = False
 ) -> JSONValue:
-    """Validate finite JSON data and return it in read-only form.
-
-    Accepted scalar subclasses become their plain built-in values and mapping
-    keys become plain strings. Mappings (only dicts with ``strict_objects``)
-    become read-only dicts and lists become read-only lists. A read-only
-    container is checked like any other, since record collections share its
-    type, and is shared when its contents are already in that form.
-    """
+    """Validate finite JSON data and return an immutable copy."""
     if value is None:
-        return value
-    if isinstance(value, (bool, str, int)) and type(value) in (bool, str, int):
-        return value
-    if type(value) is float and math.isfinite(value):
-        return value
+        return None
+    if type(value) in (bool, str, int, float):
+        if not isinstance(value, float) or math.isfinite(value):
+            return cast(JSONValue, value)
+    if isinstance(value, np.timedelta64):
+        amount = value.item()
+        if isinstance(amount, int):
+            return amount
+        raise InputTypeError(
+            path, "expected finite JSON data (numpy.timedelta64)", value
+        )
     if isinstance(value, (bool, str, int, float, np.bool_, np.integer, np.floating)):
-        plain = _plain(value, label)
+        plain = _plain(value)
         if not isinstance(plain, float) or math.isfinite(plain):
             return plain
     elif isinstance(value, list):
         items = [
-            _json_child(item, f"{label}[{i}]", i, strict_objects)
+            frozen_json(item, (*path, i), strict_objects=strict_objects)
             for i, item in enumerate(value)
         ]
         if type(value) is _FrozenList and all(
@@ -387,79 +309,64 @@ def frozen_json(
         return _frozen_list(items)
     elif isinstance(value, Mapping):
         if strict_objects and not isinstance(value, dict):
-            raise _input_error(
-                label,
-                f"JSON objects must be dict values, got {_shown(value)}",
-                value=value,
-            )
+            raise InputTypeError(path, "JSON objects must be dict values", value)
         result, same = {}, type(value) is _FrozenDict
         for key, item in value.items():
             if not isinstance(key, str):
-                raise _input_error(
-                    label,
-                    f"JSON object keys must be strings, got {_shown(key)}",
-                    value=value,
-                )
-            plain = _plain(key, label)
-            result[plain] = _json_child(item, f"{label}.{plain}", plain, strict_objects)
+                raise InputTypeError(path, "JSON object keys must be strings", key)
+            plain = str.__str__(key)
+            result[plain] = frozen_json(
+                item, (*path, plain), strict_objects=strict_objects
+            )
             same = same and plain is key and result[plain] is item
         return cast(dict, value) if same else frozen_dict(result)
-    raise _input_error(
-        label,
-        f"expected finite JSON data, got {_type_name(value)} = {_shown(value)}",
-        value=value,
-    )
+    error = InputError if isinstance(value, (float, np.floating)) else InputTypeError
+    raise error(path, f"expected finite JSON data ({_type_name(value)})", value)
 
 
-def _json_child(value, label, part, strict_objects):
-    """Keep a JSON key or sequence position intact when a child is refused."""
-    try:
-        return frozen_json(value, label, strict_objects=strict_objects)
-    except ValueError as exc:
-        exc.__dict__["_input_path"] = (part, *getattr(exc, "_input_path", ()))
-        raise
-
-
-def frozen_attrs(value: object, label: str = "attrs") -> dict[str, JSONValue]:
-    """Validate an attribute mapping once and return its read-only JSON form."""
+def frozen_attrs(value: object, path: InputPath = ("attrs",)) -> dict[str, JSONValue]:
+    """Validate an attribute mapping and return its read-only JSON form."""
     if not isinstance(value, Mapping):
-        raise _input_error(
-            label, f"expected a mapping, got {_shown(value)}", value=value
-        )
-    result = frozen_json(value, label)
+        raise InputTypeError(path, "expected a mapping", value)
+    result = frozen_json(value, path)
     assert isinstance(result, dict)
     return result
 
 
 def json_copy(
-    value: object, label: str = "attrs", *, strict_objects: bool = False
+    value: object, path: InputPath = ("attrs",), *, strict_objects: bool = False
 ) -> JSONValue:
     """Validate finite JSON data and return an editable plain copy."""
-    if value is None:
-        return None
-    if isinstance(value, (bool, str, int, float, np.bool_, np.integer, np.floating)):
-        return frozen_json(value, label)
     if isinstance(value, list):
         return [
-            json_copy(item, f"{label}[{i}]", strict_objects=strict_objects)
+            json_copy(item, (*path, i), strict_objects=strict_objects)
             for i, item in enumerate(value)
         ]
     if isinstance(value, Mapping):
         if strict_objects and not isinstance(value, dict):
-            raise ValueError(
-                f"{label}: JSON objects must be dict values, got {_shown(value)}"
-            )
+            raise InputTypeError(path, "JSON objects must be dict values", value)
         result = {}
         for key, item in value.items():
             if not isinstance(key, str):
-                raise ValueError(
-                    f"{label}: JSON object keys must be strings, got {_shown(key)}"
-                )
-            key = _plain(key, label)
-            result[key] = json_copy(
-                item, f"{label}.{key}", strict_objects=strict_objects
+                raise InputTypeError(path, "JSON object keys must be strings", key)
+            plain = str.__str__(key)
+            result[plain] = json_copy(
+                item, (*path, plain), strict_objects=strict_objects
             )
         return result
-    raise ValueError(
-        f"{label}: expected finite JSON data, got {_type_name(value)} = {_shown(value)}"
-    )
+    return frozen_json(value, path, strict_objects=strict_objects)
+
+
+def address_order(value):
+    """Compare address steps, using numeric order for counted children."""
+
+    def part(index):
+        return (0, int(index)) if index.isascii() and index.isdecimal() else (1, index)
+
+    result = []
+    for step in value.split("/"):
+        name, _, indices = step.partition("[")
+        result.append(
+            (name, tuple(map(part, indices[:-1].split("]["))) if indices else ())
+        )
+    return tuple(result)

@@ -1,0 +1,24 @@
+# physical.yaml
+physical:
+  DC1: {attrs.kind: site}
+  DC2: {attrs.kind: site}
+  path-a:
+    ends: [DC1, DC2]
+    length: 40
+    physical:
+      rail: {count: 2}
+  path-b: {ends: [DC1, DC2], length: 55}
+network:
+  nodes:
+    r1: {location: DC1}
+    r2: {location: DC2}
+  links:
+    main: {ends: [r1, r2], capacity: 100, via: 'path-a/rail[1]'}
+    spare: {ends: [r1, r2], capacity: 75, via: {'path-a/rail[2]': 2, path-b: 1}}
+failures:
+  cut-a: {physical: path-a}
+domains: {net: {nodes: "**", forwarding: {routing: shortest_paths}}}
+demands:
+  d: {source: r1, destination: r2, rate: 150}
+questions:
+  fit: {type: placement, demands: d, failures: [cut-a]}

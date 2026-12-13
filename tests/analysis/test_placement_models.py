@@ -3,27 +3,29 @@
 from dataclasses import replace
 from fractions import Fraction
 
-import netgraph_core as ngc
 import pytest
 
-from ngraph.analysis.msd import MSDQuery, maximum_supported_demand
-from ngraph.analysis.placement import PlacementQuery, place
+import ngraph as t3api
+from ngraph import Flow, ForwardingModel, PinnedRoutes, RouteSpec
+from ngraph.analysis.max_scale import MaxScaleQuery
+from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
-from ngraph.model.demand import (
-    DemandSet,
-    DemandSpec,
-    FlowPolicyPreset,
-    PinnedRoutes,
-    RouteSpec,
+from ngraph.model.demand import Demand, Split
+from tests.controller.helpers import labels
+from tests.forwarding_inputs import declared
+from tests.placement_fixture import (
+    demand,
+    matrix,
+    named_flows,
+    network_of,
+    placement_readings,
 )
-from ngraph.model.selectors import Selector
-from ngraph.scenario import Scenario, prepare
-from tests.placement_fixture import demand, matrix, named_flows, network_of
+from tests.prepared import direction_name, prepare, run_scale
 
-ECMP = FlowPolicyPreset.SHORTEST_PATHS_ECMP
-WCMP = FlowPolicyPreset.SHORTEST_PATHS_WCMP
-LOSSY = FlowPolicyPreset.SHORTEST_PATHS_ECMP_LOSSY
-TE = FlowPolicyPreset.TE_MAXFLOW_UNLIM
+ECMP = t3api.ForwardingModel(t3api.ShortestPaths())
+WCMP = t3api.ForwardingModel(t3api.ShortestPaths(allocation="weighted"))
+LOSSY = t3api.ForwardingModel(t3api.ShortestPaths(), admission="none")
+TE = t3api.ForwardingModel(t3api.CentralizedTE("optimized"))
 
 
 @pytest.fixture
@@ -47,7 +49,7 @@ class TestCombineModeOrigination:
         self, unequal_sources, preset, expected
     ):
         _, state = matrix(
-            unequal_sources, (demand("^S", "^T$", 110, preset),), by_source=True
+            unequal_sources, (demand(("S1", "S2"), "T", 110, preset),), by_source=True
         )
         (row,) = state.rows
         # Integer RR21 is11/10. RR22 would put11 on the ten-unit source.
@@ -58,7 +60,7 @@ class TestCombineModeOrigination:
         )
 
     def test_hop_by_hop_uses_every_source_not_only_the_nearest(self, far_source):
-        _, state = matrix(far_source, (demand("^S", "^T$", 150),), details=True)
+        _, state = matrix(far_source, (demand(("S1", "S2"), "T", 150),), details=True)
         (row,) = state.rows
         assert row.result.delivered == 150
         assert [
@@ -71,7 +73,7 @@ class TestCombineModeOrigination:
             (far_source, 150, [100, 50]),
         ):
             _, state = matrix(
-                network, (demand("^S", "^T$", volume, TE),), by_source=True
+                network, (demand(("S1", "S2"), "T", volume, TE),), by_source=True
             )
             assert state.totals.delivered_units == volume
             assert [
@@ -80,7 +82,7 @@ class TestCombineModeOrigination:
 
     def test_used_edges_are_the_union_over_sources(self, unequal_sources):
         prepared, state = matrix(
-            unequal_sources, (demand("^S", "^T$", 110),), details=True
+            unequal_sources, (demand(("S1", "S2"), "T", 110),), details=True
         )
         assert named_flows(prepared, state.rows[0]) == {
             ("S1|T|0", "forward"): 11,
@@ -88,9 +90,19 @@ class TestCombineModeOrigination:
         }
 
     def test_lossless_combine_throttles_the_whole_demand(self, unequal_sources):
-        _, combined = matrix(unequal_sources, (demand("^S", "^T$", 110),), details=True)
+        _, combined = matrix(
+            unequal_sources, (demand(("S1", "S2"), "T", 110),), details=True
+        )
         _, pairwise = matrix(
-            unequal_sources, (demand("^S", "^T$", 110, mode="pairwise"),)
+            unequal_sources,
+            (
+                Demand(
+                    "load|0",
+                    110,
+                    Split((Flow((0,), (2,)), Flow((1,), (2,)))),
+                    forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+                ),
+            ),
         )
         assert combined.totals.delivered_units == 21
         assert combined.rows[0].cost_distribution.bins[0].delivered_units == 21
@@ -101,7 +113,9 @@ class TestCombineModeOrigination:
         network = network_of(
             (("S1", "M", 100, 1), ("S2", "M", 20, 1), ("M", "T", 60, 1))
         )
-        prepared, lossless = matrix(network, (demand("^S", "^T$", 100),), details=True)
+        prepared, lossless = matrix(
+            network, (demand(("S1", "S2"), "T", 100),), details=True
+        )
         # RR41 supplies21/20;42 supplies21/21 and cannot fit S2-M.
         assert lossless.totals.delivered_units == 41
         assert named_flows(prepared, lossless.rows[0]) == {
@@ -110,13 +124,13 @@ class TestCombineModeOrigination:
             ("M|T|0", "forward"): 41,
         }
         prepared, lossy = matrix(
-            network, (demand("^S", "^T$", 100, LOSSY),), details=True
+            network, (demand(("S1", "S2"), "T", 100, LOSSY),), details=True
         )
         assert lossy.totals.delivered_units == 60
         drops = {
             (
-                prepared.topology.edge_refs[edge].link,
-                prepared.topology.edge_refs[edge].direction,
+                labels(network)[prepared._topology.edge_refs[edge].link],
+                direction_name(prepared.network, prepared._topology.edge_refs[edge]),
             ): units
             for edge, units in lossy.rows[0].result.edge_drops
         }
@@ -128,7 +142,7 @@ class TestCombineModeOrigination:
         for preset in (ECMP, WCMP, LOSSY):
             _, state = matrix(
                 unequal_sources,
-                (demand("^S", "^T$", 110, preset),),
+                (demand(("S1", "S2"), "T", 110, preset),),
                 excluded_links=("S2|T|0",),
                 details=True,
                 by_source=True,
@@ -146,7 +160,7 @@ class TestCombineModeOrigination:
         for preset in (ECMP, WCMP, LOSSY):
             _, state = matrix(
                 unequal_sources,
-                (demand("^S", "^T$", 110, preset),),
+                (demand(("S1", "S2"), "T", 110, preset),),
                 excluded_links=("S1|T|0", "S2|T|0"),
                 by_source=True,
             )
@@ -157,38 +171,33 @@ class TestCombineModeOrigination:
             ]
 
     def test_fixed_matrix_view_is_per_group(self, unequal_sources):
-        spec = DemandSpec(
-            Selector("^S", group_by="name"),
-            Selector("^T$"),
+        spec = Demand(
+            "load|0",
             110,
-            ECMP,
-            group_mode="per_group",
+            Split((Flow((0,), (2,)), Flow((1,), (2,)))),
+            forwarding=declared(ECMP),
         )
         _, state = matrix(unequal_sources, (spec,), excluded_links=("S2|T|0",))
         assert [row.reference_request_units for row in state.rows] == [55, 55]
         assert [row.result.delivered for row in state.rows] == [55, 0]
         assert state.totals.delivered_units == 55 and not state.totals.feasible
 
-    def test_msd_uses_one_prepared_source_roster(self, unequal_sources):
+    def test_max_scale_uses_one_prepared_source_roster(self, unequal_sources):
         prepared, _ = matrix(
-            unequal_sources, (demand("^S", "^T$", 110),), by_source=True
+            unequal_sources, (demand(("S1", "S2"), "T", 110),), by_source=True
         )
-        value = maximum_supported_demand(
+        (value,) = run_scale(
+            MaxScaleQuery("load"),
             prepared,
-            MSDQuery(
-                prepared.demand_sets["load"],
-                alpha_min=0.1,
-                growth_factor=10,
-                max_bracket_iters=2,
-                max_bisect_iters=1,
-                outputs=ngc.OutputOptions(by_source=True),
-            ),
+            resolution=Fraction(1, 10),
+            outputs=t3api.Outputs(by_source=True),
         )
-        assert [probe.alpha.value for probe in value.history[:2]] == [1, 0.1]
-        assert [probe.totals.delivered_units for probe in value.history[:2]] == [21, 11]
-        assert value.alpha_feasible.value == 0.1
-        assert value.best_rows[0].endpoints.sources == ("S1", "S2")
-        assert [source.delivered for source in value.best_rows[0].result.by_source] == [
+        assert value.scale == Fraction(1, 10)
+        probes = {probe.scale: probe for probe in value.history}
+        assert probes[Fraction(1, 10)].totals.delivered_units == 11
+        assert probes[Fraction(1, 5)].totals.delivered_units == 21
+        assert not probes[Fraction(1, 5)].totals.feasible
+        assert [source.delivered for source in value.best.outputs.by_source[0, 0]] == [
             6,
             5,
         ]
@@ -196,15 +205,15 @@ class TestCombineModeOrigination:
     def test_share_goes_to_nearest_target(self):
         prepared, state = matrix(
             network_of((("S", "T1", 100, 1), ("S", "T2", 100, 5))),
-            (demand("^S$", "^T", 50),),
+            (demand("S", ("T1", "T2"), 50),),
             details=True,
         )
         assert state.totals.delivered_units == 50
         assert named_flows(prepared, state.rows[0]) == {("S|T1|0", "forward"): 50}
 
     def test_resolved_inputs_carry_members(self, unequal_sources):
-        prepared, state = matrix(unequal_sources, (demand("^S", "^T$", 110),))
-        (row,) = prepared.demand_sets["load"].demands
+        prepared, state = matrix(unequal_sources, (demand(("S1", "S2"), "T", 110),))
+        (row,) = prepared.rosters["load"]._demands
         assert row.endpoints.sources == ("S1", "S2")
         assert state.rows[0].endpoints == row.endpoints
         assert state.rows[0].result.delivered == 21
@@ -212,20 +221,18 @@ class TestCombineModeOrigination:
 
 class TestEcmpAcrossDemands:
     def test_single_demand_admits_to_the_weakest_member(self, parallel_pair):
-        _, state = matrix(parallel_pair, (demand("^S$", "^T$", 100),))
+        _, state = matrix(parallel_pair, (demand("S", "T", 100),))
         assert state.rows[0].result.delivered == 20
         assert state.rows[0].result.unadmitted == 80
 
     def test_saturated_member_blocks_later_lossless_demand(self, parallel_pair):
         _, state = matrix(
-            parallel_pair, (demand("^S$", "^T$", 100), demand("^S$", "^T$", 100))
+            parallel_pair, (demand("S", "T", 100), demand("S", "T", 100, priority=1))
         )
         assert [row.result.delivered for row in state.rows] == [20, 0]
 
     def test_lossy_delivers_what_survives_and_reports_drops(self, parallel_pair):
-        _, state = matrix(
-            parallel_pair, (demand("^S$", "^T$", 100, LOSSY),), details=True
-        )
+        _, state = matrix(parallel_pair, (demand("S", "T", 100, LOSSY),), details=True)
         (row,) = state.rows
         assert row.result.delivered == 60
         assert sum(units for _, units in row.result.edge_drops) == 40
@@ -234,7 +241,7 @@ class TestEcmpAcrossDemands:
     def test_lossy_later_demand_still_loses_its_hashed_share(self, parallel_pair):
         _, state = matrix(
             parallel_pair,
-            (demand("^S$", "^T$", 100, LOSSY), demand("^S$", "^T$", 100, LOSSY)),
+            (demand("S", "T", 100, LOSSY), demand("S", "T", 100, LOSSY, priority=1)),
             details=True,
         )
         assert [row.result.delivered for row in state.rows] == [60, 50]
@@ -245,7 +252,7 @@ class TestEcmpAcrossDemands:
     def test_lossy_used_edges_include_links_that_carried_then_dropped(self):
         prepared, state = matrix(
             network_of((("S", "M", 100, 1), ("M", "T", 30, 1))),
-            (demand("^S$", "^T$", 100, LOSSY),),
+            (demand("S", "T", 100, LOSSY),),
             details=True,
         )
         assert named_flows(prepared, state.rows[0]) == {
@@ -258,7 +265,7 @@ class TestEcmpAcrossDemands:
     def test_drop_locations_are_native_even_without_optional_arrays(
         self, parallel_pair
     ):
-        _, state = matrix(parallel_pair, (demand("^S$", "^T$", 100, LOSSY),))
+        _, state = matrix(parallel_pair, (demand("S", "T", 100, LOSSY),))
         assert state.rows[0].result.delivered == 60
         assert state.rows[0].result.edge_flows is None
         assert sum(units for _, units in state.rows[0].result.edge_drops) == 40
@@ -274,12 +281,10 @@ class TestUnrestrictedController:
                 (f"M{index:03d}", "T", 1, 1),
             )
         )
-        _, state = matrix(
-            network_of(edges), (demand("^S$", "^T$", 150, TE),), details=True
-        )
+        _, state = matrix(network_of(edges), (demand("S", "T", 150, TE),), details=True)
         assert state.rows[0].result.delivered == 150
         assert [
-            (bin.marginal_cost, bin.units)
+            (bin.cost, bin.delivered_units)
             for bin in state.rows[0].cost_distribution.bins
         ] == [(cost, 1) for cost in range(2, 152)]
 
@@ -293,19 +298,31 @@ class TestExactFeasibility:
         )
         prepared, state = matrix(
             network_of(edges),
-            (demand("^S$", "^T$", 0.05, FlowPolicyPreset.TE_ECMP_UP_TO_256_LSP),),
+            (
+                demand(
+                    "S",
+                    "T",
+                    0.05,
+                    t3api.Mesh(
+                        "te-up-to-256",
+                        256,
+                        t3api.CentralizedTE("optimized", prefer_headroom=True),
+                        up_to=True,
+                    ),
+                ),
+            ),
             q=1 / 4096,
         )
         assert (
             state.totals.reference_request_units == state.totals.delivered_units == 205
         )
         assert state.totals.feasible and state.totals.delivery_ratio == Fraction(1)
-        assert prepared.topology.q == 1 / 4096
+        assert prepared._topology.q == 1 / 4096
 
     def test_each_demand_retains_its_exact_shortfall(self):
         _, state = matrix(
             network_of((("A", "B", 10, 1),)),
-            (demand("^A$", "^B$", 8), demand("^A$", "^B$", 8, priority=1)),
+            (demand("A", "B", 8), demand("A", "B", 8, priority=1)),
         )
         assert [row.result.unadmitted for row in state.rows] == [0, 6]
         assert state.totals.reference_shortfall_units == 6 and not state.totals.feasible
@@ -318,14 +335,12 @@ class TestRouteChoicesUnderContention:
 
     @pytest.mark.parametrize("preset", [ECMP, WCMP, LOSSY])
     def test_shortest_policy_does_not_use_longer_detour(self, detour, preset):
-        prepared, state = matrix(
-            detour, (demand("^A$", "^B$", 50, preset),), details=True
-        )
+        prepared, state = matrix(detour, (demand("A", "B", 50, preset),), details=True)
         assert state.rows[0].result.delivered == 10
         assert named_flows(prepared, state.rows[0]) == {("A|B|0", "forward"): 10}
 
     def test_controller_uses_longer_detour(self, detour):
-        prepared, state = matrix(detour, (demand("^A$", "^B$", 50, TE),), details=True)
+        prepared, state = matrix(detour, (demand("A", "B", 50, TE),), details=True)
         assert state.rows[0].result.delivered == 50
         assert named_flows(prepared, state.rows[0]) == {
             ("A|B|0", "forward"): 10,
@@ -335,7 +350,7 @@ class TestRouteChoicesUnderContention:
 
     def test_failure_rebuilds_native_shortest_support(self, detour):
         prepared, state = matrix(
-            detour, (demand("^A$", "^B$", 50),), excluded_links=("A|B|0",), details=True
+            detour, (demand("A", "B", 50),), excluded_links=("A|B|0",), details=True
         )
         assert state.rows[0].result.delivered == 50
         assert named_flows(prepared, state.rows[0]) == {
@@ -345,20 +360,19 @@ class TestRouteChoicesUnderContention:
 
 
 class TestUnservedDemands:
-    def test_positive_quantized_request_that_places_nothing_is_infeasible(self):
+    def test_unreachable_positive_offer_stays_infeasible_at_coarse_quantum(self):
         network = network_of((("A", "B", 10, 1),), nodes=("C",))
-        specs = (demand("^A$", "^B$", 1e-6), demand("^A$", "^C$", 1e-6))
+        specs = (demand("A", "B", 1e-6), demand("A", "C", 1e-6))
         _, state = matrix(network, specs, q=2**-32)
         assert [row.reference_request_units for row in state.rows] == [4295, 4295]
         assert [row.result.delivered for row in state.rows] == [4295, 0]
         assert not state.totals.feasible and state.totals.delivery_ratio == Fraction(
             1, 2
         )
-        _, rounded_zero = matrix(network, specs, q=1)
-        assert (
-            rounded_zero.totals.reference_request_units == 0
-            and rounded_zero.totals.feasible
-        )
+        _, coarse = matrix(network, specs, q=1)
+        assert [row.reference_request_units for row in coarse.rows] == [1, 1]
+        assert [row.result.delivered for row in coarse.rows] == [1, 0]
+        assert not coarse.totals.feasible
 
 
 class TestLossyExplicitRoutes:
@@ -367,63 +381,39 @@ class TestLossyExplicitRoutes:
             (("A", "B", 10, 1), ("A", "C", 100, 1), ("C", "B", 100, 1))
         )
         routes = {
-            "direct": RouteSpec("A", nodes=("A", "B")),
-            "detour": RouteSpec("A", nodes=("A", "C", "B")),
+            "direct": RouteSpec(nodes=(0, 1)),
+            "detour": RouteSpec(nodes=(0, 2, 1)),
         }
-        spec = demand(
-            "^A$",
-            "^B$",
+        spec = Demand(
+            "load|0",
             50,
-            PinnedRoutes(("direct", "detour"), admission=ngc.Admission.LOSSY),
-        )
-        prepared = prepare(
-            Scenario(
-                network,
-                demand_sets={"load": DemandSet("load", (spec,))},
+            Flow((0,), (1,)),
+            forwarding=ForwardingModel(
+                PinnedRoutes(tuple(routes)),
+                admission="none",
                 routes=routes,
-                units=UnitsSettings(1),
             ),
-            demand_sets=("load",),
         )
-        (row,) = (
-            place(
-                prepared,
-                PlacementQuery(
-                    prepared.demand_sets["load"],
-                    workers=1,
-                    export_cost_distribution=True,
-                ),
-            )
-            .cases[0]
-            .states["converged"]
-            .rows
+        prepared = prepare(network, demands={"load": (spec,)}, units=UnitsSettings(1))
+        result = PlacementQuery("load").run(
+            prepared,
+            workers=1,
+            outputs=t3api.Outputs(cost_distribution=True, drops_by_edge=True),
         )
+        (row,) = placement_readings(prepared, "load", result).rows
         assert row.result.delivered == 35
         assert sum(units for _, units in row.result.edge_drops) == 15
         assert [
             (bin.cost, bin.delivered_units) for bin in row.cost_distribution.bins
         ] == [(1, 10), (2, 25)]
-        lossless_spec = replace(spec, policy=PinnedRoutes(("direct", "detour")))
+        lossless_spec = replace(
+            spec, forwarding=ForwardingModel(PinnedRoutes(tuple(routes)), routes=routes)
+        )
         lossless_prepared = prepare(
-            Scenario(
-                network,
-                demand_sets={"load": DemandSet("load", (lossless_spec,))},
-                routes=routes,
-                units=UnitsSettings(1),
-            ),
-            demand_sets=("load",),
+            network, demands={"load": (lossless_spec,)}, units=UnitsSettings(1)
         )
-        assert (
-            place(
-                lossless_prepared,
-                PlacementQuery(lossless_prepared.demand_sets["load"], workers=1),
-            )
-            .cases[0]
-            .states["converged"]
-            .rows[0]
-            .result.delivered
-            == 20
-        )
+        placed = PlacementQuery("load").run(lossless_prepared, workers=1)
+        assert placed.delivered.tolist() == [[20]]
 
 
 def test_pooled_sources_split_together_at_a_shared_router():
@@ -434,7 +424,7 @@ def test_pooled_sources_split_together_at_a_shared_router():
     network = network_of(
         (("U", "M", 5, 1), ("V", "M", 5, 1), ("M", "T", 1, 1), ("M", "T", 1, 1))
     )
-    prepared, state = matrix(network, (demand("^(U|V)$", "^T$", 2),), details=True)
+    prepared, state = matrix(network, (demand(("U", "V"), "T", 2),), details=True)
     (row,) = state.rows
     assert row.result.delivered == 2
     assert named_flows(prepared, row) == {
@@ -446,14 +436,16 @@ def test_pooled_sources_split_together_at_a_shared_router():
 
 
 @pytest.mark.parametrize(("dead", "expected"), [("A", 0), ("B", 1)])
-def test_a_reachable_zero_capacity_source_keeps_its_equal_share(dead, expected):
+def test_a_reachable_zero_capacity_source_keeps_its_equal_share(
+    dead, expected, eligible_zero_service
+):
     # A->T and B->T, cost 1, one of capacity 0, the other 10; one lossless ECMP demand of 2
     # over the roster A, B (q = 1). Equal source shares by highest averages: unit 1 to A,
     # unit 2 to B. Lossless admission takes the largest request delivered whole: with A
     # dead, 1 already fails (0); with B dead, 1 succeeds and 2 fails (1). Leaving the dead
     # source out of the roster would deliver 2 in both orders.
     network = network_of(tuple((s, "T", 0 if s == dead else 10, 1) for s in ("A", "B")))
-    _, state = matrix(network, (demand("^[AB]$", "^T$", 2),), by_source=True)
+    _, state = matrix(network, (demand(("A", "B"), "T", 2),), by_source=True)
     (row,) = state.rows
     assert row.result.delivered == expected
     assert [source.delivered for source in row.result.by_source] == (

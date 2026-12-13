@@ -1,37 +1,74 @@
 """Supported submodules advertise their importable public boundary."""
 
 import importlib
-import subprocess
-import sys
+from fractions import Fraction
+from typing import get_args, get_type_hints
+
+import pytest
 
 
 def test_public_module_exports_are_explicit_and_resolve_to_the_owned_types():
-    import ngraph.hardware as hardware
+    import ngraph
+    import ngraph.frontend as frontend
     import ngraph.logging as logging
-    import ngraph.workflow as workflow
-    from ngraph.analysis.preparation import StepNeeds
-    from ngraph.model.components import resolve_link_end
-    from ngraph.workflow.base import step_name
+    import ngraph.model as model
+    import ngraph.profiling as profiling
+    from ngraph.model._typed_network import DirectedLink
 
-    assert set(hardware.__all__) == {
-        "hardware_inventory",
-        "HardwareInventory",
-        "HardwareUse",
-        "link_active",
-        "resolve_link_end",
-    }
+    assert set(frontend.__all__) == {"run"}
     assert set(logging.__all__) == {
         "get_logger",
         "setup_root_logger",
         "set_global_log_level",
     }
-    assert {"StepNeeds", "step_name"} <= set(workflow.__all__)
-    assert hardware.resolve_link_end is resolve_link_end
-    assert workflow.StepNeeds is StepNeeds and workflow.step_name is step_name
+    from netlab_model import ForwardingFailure
+
+    assert ngraph.DirectedLink is DirectedLink
+    assert ngraph.ForwardingFailure is ForwardingFailure
+    internal = {
+        "Network",
+        "RoutingDomain",
+        "Demand",
+        "Split",
+        "Unplaced",
+        "UnitsSettings",
+        "Workers",
+        "Prepared",
+        "Roster",
+        "UnitsReport",
+        "PreparationScope",
+        "InputConstraint",
+        "RangeConstraint",
+        "SplitCountConstraint",
+        "WeightApproximation",
+        "TableReport",
+        "ProgrammedRouter",
+        "MemberWeight",
+        "SourceWeight",
+        "Endpoints",
+        "PoolMetadata",
+    }
+    assert not internal.intersection(ngraph.__all__)
+    for name in internal:
+        assert not hasattr(ngraph, name), name
+    for name in (
+        "Network",
+        "DirectedLink",
+        "RoutingDomain",
+        "SyntheticIngress",
+        "EdgeRef",
+    ):
+        assert not hasattr(model, name)
+    for name in (
+        "PerformanceProfiler",
+        "PerformanceReporter",
+        "ProfileResults",
+        "StepProfile",
+    ):
+        assert not hasattr(profiling, name)
     for module_name in (
         "ngraph",
-        "ngraph.workflow",
-        "ngraph.hardware",
+        "ngraph.frontend",
         "ngraph.logging",
     ):
         module = importlib.import_module(module_name)
@@ -39,16 +76,13 @@ def test_public_module_exports_are_explicit_and_resolve_to_the_owned_types():
         assert all(getattr(module, name) is not None for name in module.__all__)
 
 
-def test_workflow_needs_reexport_is_safe_in_both_fresh_import_orders():
-    for first in ("ngraph.scenario", "ngraph.workflow"):
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                f"import {first}; from ngraph.workflow import StepNeeds, step_name; from ngraph.analysis.preparation import StepNeeds as Original; assert StepNeeds is Original; assert callable(step_name)",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        assert result.returncode == 0, result.stderr
+def test_number_and_input_path_are_public_without_an_old_number_alias():
+    import ngraph as ng
+
+    assert get_args(ng.Number) == (int, Fraction, float)
+    assert ng.InputPath == tuple[str | int, ...]
+    assert get_type_hints(ng.InputError.__init__)["path"] == ng.InputPath
+    old_name = "PhysicalAmount"
+    assert old_name not in ng.__all__
+    with pytest.raises(AttributeError):
+        getattr(ng, old_name)

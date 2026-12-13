@@ -1,0 +1,44 @@
+units: {resolution: 1}
+network:
+  nodes:
+    S: {switchover: true}
+    X: {}
+    Y: {}
+    T: {}
+    U: {}
+    V: {}
+    A: {}
+    B: {}
+    R: {}
+    Z: {}
+  links:
+    sx: {ends: [S, X], capacity: 5, metric: 1}
+    xt: {ends: [X, T], capacity: 5, metric: 1}
+    sy: {ends: [S, Y], capacity: 10, metric: 1}
+    yt: {ends: [Y, T], capacity: 10, metric: 2}
+    au: {ends: [A, U], capacity: 1}
+    bv: {ends: [B, V], capacity: 4}
+    rz: {ends: [R, Z], capacity: 5}
+domains:
+  net:
+    nodes: '**'
+    transit: true
+    meshes:
+      shared: {demands: [a, b], routing: centralized_te, count: 2}
+      combined: {demands: combine, routing: centralized_te, count: 1}
+      reserving: {demands: reserve, routing: distributed_te, count: 1}
+demands:
+  a: {source: S, destination: T, rate: 5}
+  b: {source: S, destination: T, rate: 5}
+  combine: {source: [A, B], destination: [U, V], mode: combine, rate: 4}
+  reserve: {source: R, destination: Z, rate: 10}
+failures: {cut: {links: xt, effect: down}}
+questions:
+  shared: {type: placement, demands: [a, b]}
+  combined: {type: placement, demands: combine}
+  reserved: {type: placement, demands: reserve}
+  switched:
+    type: placement
+    demands: [a, b]
+    failures: cut
+    forwarding: {from: shared}

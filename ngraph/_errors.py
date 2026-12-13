@@ -1,0 +1,156 @@
+"""Path-bearing refusals of NetGraph inputs."""
+
+from fractions import Fraction
+from typing import TypeAlias
+
+InputPath: TypeAlias = tuple[str | int, ...]
+"""An argument followed by field names, mapping keys and sequence positions."""
+
+
+def shown(value: object) -> str:
+    """Render a value in at most sixty characters."""
+    rendered = repr(value)
+    return rendered if len(rendered) <= 60 else rendered[:57] + "..."
+
+
+def path_label(path: InputPath) -> str:
+    """Render a path for a person, not for use as an input identity."""
+    return "".join(
+        f"[{part}]" if isinstance(part, int) else f".{part}" for part in path
+    ).removeprefix(".")
+
+
+class InputError(ValueError):
+    """An input refusal with the argument path, reason and original value."""
+
+    def __init__(self, path: InputPath, reason: str, value: object):
+        self.path = path
+        self.reason = reason
+        self.value = value
+        location = f"{path_label(path)}: " if path else ""
+        super().__init__(f"{location}{reason}, got {shown(value)}")
+
+    def __reduce__(self) -> tuple[type["InputError"], tuple[object, ...]]:
+        return type(self), (self.path, self.reason, self.value)
+
+
+class InputTypeError(InputError, TypeError):
+    """An input refusal caused by a value of the wrong Python type."""
+
+
+class _SubQuantumCapacityError(InputError):
+    """A positive forwarding capacity cannot be represented at the chosen q."""
+
+    def __init__(
+        self, path: InputPath, value: object, q: Fraction, range_limited: bool = False
+    ):
+        self.q = q
+        self.range_limited = range_limited
+        super().__init__(
+            path,
+            f"capacity is below one unit of the quantum {q}; choose a finer resolution",
+            value,
+        )
+
+    def __reduce__(self) -> tuple[type[InputError], tuple[object, ...]]:
+        return type(self), (self.path, self.value, self.q, self.range_limited)
+
+
+class _ForwardingRestrictionRefusal(InputError):
+    """A forwarding declaration contradicts a hard routing restriction."""
+
+
+class _PlacementCostRefusal(InputError):
+    """A cost reading refused at a case position in its caller's batch."""
+
+    def __init__(self, case: int, detail: str, study: int | None = None):
+        self.case = case
+        self.detail = detail
+        self.study = study
+        study_label = "" if study is None else f"study {study}, "
+        super().__init__(
+            ("outputs", "cost_distribution"),
+            f"{study_label}case {case}: {detail}",
+            True,
+        )
+
+    def located(self, *, offset: int = 0, study: int | None = None):
+        return _PlacementCostRefusal(self.case + offset, self.detail, study)
+
+    def __reduce__(self) -> tuple[type[InputError], tuple[object, ...]]:
+        return type(self), (self.case, self.detail, self.study)
+
+
+class _PlacementDelayRefusal(InputError):
+    """A refused histogram, located at a case and a demand leaf."""
+
+    def __init__(
+        self,
+        case: int,
+        demand: str,
+        kind: str,
+        detail: str,
+        probe: tuple[int, Fraction] | None = None,
+        study: int | None = None,
+    ):
+        self.case = case
+        self.demand = demand
+        self.kind = kind
+        self.detail = detail
+        self.probe = probe
+        self.study = study
+        probe_label = "" if probe is None else f"probe {probe[0]} (scale {probe[1]}): "
+        study_label = "" if study is None else f"study {study}, "
+        super().__init__(
+            ("outputs", "delay_distribution"),
+            f"{study_label}case {case}: {probe_label}demand {demand!r}: {kind}: {detail}",
+            True,
+        )
+
+    def located(
+        self,
+        *,
+        offset: int = 0,
+        probe: tuple[int, Fraction] | None = None,
+        study: int | None = None,
+    ):
+        return _PlacementDelayRefusal(
+            self.case + offset,
+            self.demand,
+            self.kind,
+            self.detail,
+            self.probe if probe is None else probe,
+            self.study if study is None else study,
+        )
+
+    def __reduce__(self) -> tuple[type[InputError], tuple[object, ...]]:
+        return type(self), (
+            self.case,
+            self.demand,
+            self.kind,
+            self.detail,
+            self.probe,
+            self.study,
+        )
+
+
+class UnitRangeError(InputError):
+    """The rounded amount or capacity sum reached the units bound at q.
+
+    A roster graph whose augmented capacity sum is too large at the chosen
+    quantum is refused at ``("demands", name)``.
+    """
+
+    def __init__(
+        self, path: InputPath, reason: str, value: object, q: Fraction, units: int
+    ):
+        self.q = q
+        self.units = units
+        super().__init__(path, reason, value)
+
+    def __reduce__(self) -> tuple[type["InputError"], tuple[object, ...]]:
+        return type(self), (self.path, self.reason, self.value, self.q, self.units)
+
+
+class _CapacitySumRangeError(UnitRangeError):
+    """A graph's directed capacities do not fit together at this quantum."""

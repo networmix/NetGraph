@@ -6,12 +6,11 @@ import inspect
 import pickle
 import subprocess
 import sys
-from types import MappingProxyType
+from fractions import Fraction
 
 import pytest
 
 from ngraph import results
-from ngraph.utils.values import _FrozenDict, _FrozenList
 
 
 def test_records_share_value_methods_and_keep_frozen_field_metadata():
@@ -28,28 +27,28 @@ def test_records_share_value_methods_and_keep_frozen_field_metadata():
         assert kind.__dataclass_params__.frozen
         names = tuple(field.name for field in dataclasses.fields(kind))
         assert names == kind.__match_args__
-        if kind is results.FailurePattern:
-            # Failure masks are hot dict keys; preserve their compiled methods.
-            assert "__eq__" in vars(kind) and "__hash__" in vars(kind)
-        else:
-            assert {"__eq__", "__repr__", "__hash__"}.isdisjoint(vars(kind))
+        assert {"__eq__", "__repr__", "__hash__"}.isdisjoint(vars(kind))
 
 
 def test_shared_record_values_copies_hashes_and_refusals():
-    value = results.ExactAlpha(0.5, 1, 2)
-    same = results.ExactAlpha(value=0.5, numerator=1, denominator=2)
+    value = results.WeightApproximation(("x",), Fraction(1, 2))
+    same = results.WeightApproximation(path=("x",), max_relative_error=Fraction(1, 2))
     assert value == same and value is not same
-    assert value != results.ExactAlpha(0.5, 2, 4)
-    assert value.__eq__((0.5, 1, 2)) is NotImplemented
-    assert hash(value) == hash((0.5, 1, 2))
+    assert value != results.WeightApproximation(("x",), Fraction(2, 3))
+    assert value.__eq__((("x",), Fraction(1, 2))) is NotImplemented
+    assert hash(value) == hash((("x",), Fraction(1, 2)))
     assert {value: "present"}[same] == "present"
-    assert repr(value) == "ExactAlpha(value=0.5, numerator=1, denominator=2)"
+    assert (
+        repr(value)
+        == "WeightApproximation(path=('x',), max_relative_error=Fraction(1, 2))"
+    )
     assert dataclasses.asdict(value) == {
-        "value": 0.5,
-        "numerator": 1,
-        "denominator": 2,
+        "path": ("x",),
+        "max_relative_error": Fraction(1, 2),
     }
-    assert dataclasses.replace(value, numerator=3).numerator == 3
+    assert dataclasses.replace(
+        value, max_relative_error=Fraction(2, 3)
+    ).max_relative_error == Fraction(2, 3)
     for duplicate in (
         copy.copy(value),
         copy.deepcopy(value),
@@ -57,46 +56,39 @@ def test_shared_record_values_copies_hashes_and_refusals():
     ):
         assert duplicate == value and duplicate is not value
     with pytest.raises(dataclasses.FrozenInstanceError):
-        value.numerator = 3
+        value.max_relative_error = Fraction(2, 3)
     with pytest.raises(dataclasses.FrozenInstanceError):
-        del value.numerator
+        del value.max_relative_error
     with pytest.raises(dataclasses.FrozenInstanceError):
         value.other = 3
     with pytest.raises(TypeError):
-        results.ExactAlpha(0.5, 1)
+        results.WeightApproximation(("x",))
     with pytest.raises(TypeError):
-        results.ExactAlpha(0.5, 1, 2, unknown=True)
+        results.WeightApproximation(("x",), Fraction(1, 2), unknown=True)
+    state = results.CaseState([1, 2], None)
     with pytest.raises(TypeError):
-        hash(results.StepOutput({"x": 1}, None))
+        hash(state)
     assert (
-        repr(results.StepOutput({"x": 1}, None))
-        == "StepOutput(question={'x': 1}, result=None)"
+        repr(state)
+        == "CaseState(rows=[1, 2], totals=None, failure=None, dead_caps=None)"
     )
 
 
-def test_record_post_init_and_generic_constructors_still_run():
-    graph = {"nodes": ["a"]}
-    value = results.BuildGraphResult(False, 1, 0, graph)
-    graph["nodes"].append("b")
-    assert value.graph == {"nodes": ["a"]}
-    assert type(value.graph) is _FrozenDict
-    assert type(value.graph["nodes"]) is _FrozenList
-    costs = results.CostPowerResult(False, 1, {2: (), 0: ()})
-    assert tuple(costs.levels) == (0, 2)
-    prior = {}
-    context = results.StepContext(None, prior, "custom", 0, None, "none")
-    prior["new"] = object()
-    assert not context.prior_results
-    assert isinstance(context.prior_results, MappingProxyType)
+def test_expansion_leaf_pool_bookkeeping_does_not_change_its_value():
+    endpoints = results.Endpoints(("S0", "S1"), ("T",))
+    plain = results.ExpansionLeaf("d|0", 0, endpoints, None)
+    pooled = dataclasses.replace(plain, _pooled=True)
+    assert not plain._pooled and pooled._pooled
+    assert pooled == plain
+    assert hash(pooled) == hash(plain)
+    assert pooled != dataclasses.replace(plain, order=1)
+
+
+def test_generic_record_constructor():
     state = results.CaseState[int]((1, 2), None)
     assert state.rows == (1, 2)
-    for kind in (
-        results.BuildGraphResult,
-        results.CostPowerResult,
-        results.StepContext,
-    ):
-        names = tuple(field.name for field in dataclasses.fields(kind))
-        assert tuple(inspect.signature(kind).parameters) == names
+    names = tuple(field.name for field in dataclasses.fields(results.CaseState))
+    assert tuple(inspect.signature(results.CaseState).parameters) == names
 
 
 def test_record_import_does_not_inspect_constructor_signatures():
@@ -108,7 +100,7 @@ import ngraph.results as results
 generator = 'dataclasses._FuncBuilder.add_fn' if hasattr(dataclasses, '_FuncBuilder') else 'dataclasses._create_fn'
 with patch('inspect.signature', side_effect=AssertionError('signature inspection at import')), patch(generator, side_effect=AssertionError('method generation at import')):
     importlib.reload(results)
-assert results.ExactAlpha(.5, 1, 2).numerator == 1
+assert results.WeightApproximation(("x",), 1).max_relative_error == 1
 """
     completed = subprocess.run(
         [sys.executable, "-B", "-c", code], capture_output=True, text=True, timeout=20
@@ -143,15 +135,15 @@ def test_static_constructor_assigns_each_declared_argument(kind):
 
 
 def test_frozen_record_subclass_can_add_fields_but_cannot_edit_base_fields():
-    class Derived(results.ExactAlpha):
+    class Derived(results.WeightApproximation):
         pass
 
-    value = Derived(0.5, 1, 2)
+    value = Derived(("x",), Fraction(1, 2))
     value.extra = 3
     assert value.extra == 3
     del value.extra
     assert not hasattr(value, "extra")
     with pytest.raises(dataclasses.FrozenInstanceError):
-        value.numerator = 3
+        value.max_relative_error = Fraction(2, 3)
     with pytest.raises(dataclasses.FrozenInstanceError):
-        del value.numerator
+        del value.max_relative_error

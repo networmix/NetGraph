@@ -2,11 +2,11 @@
 
 A fence may be marked by an HTML comment on the line before it, `<!-- example: ... -->`;
 the comment does not render. `output` marks a text fence that shows what the Python
-fence before it prints, or the last command of the shell fence before it.
+fence before it prints, or the last command of the shell fence before it. `synopsis`
+marks an abstract command spelling, not a command to run.
 """
 
 import re
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[2]
 # Generated from the source: their Python fences are declarations, not examples.
 GENERATED = ("docs/reference/api-full.md", "docs/reference/results.md")
 MARKER = re.compile(r"<!-- example: (.*?) -->\s*$")
+OPENING = re.compile(r"^([ \t]*)(`{3,}|~{3,})(.*)$")
+YAML_NAME = re.compile(r"`([\w.-]+\.ya?ml)`:\s*$")
 
 
 @dataclass(frozen=True)
@@ -33,20 +35,32 @@ def pages() -> tuple[str, ...]:
     )
 
 
+def example_pages() -> tuple[str, ...]:
+    """Current user pages, excluding generated declarations and historical designs."""
+    return tuple(
+        page
+        for page in pages()
+        if page not in GENERATED and not page.startswith("docs/design/")
+    )
+
+
 def fences(page: str) -> list[Fence]:
     """Every fenced block of a page, in order."""
     lines = (ROOT / page).read_text().splitlines(keepends=True)
     found, start = [], None
     for index, line in enumerate(lines):
-        if not line.startswith("```"):
-            continue
         if start is None:
-            start, lang = index, line[3:].strip()
-            before = [x for x in lines[:index] if x.strip()][-1:]
-            marked = MARKER.search(before[0]) if before else None
+            opening = OPENING.match(line)
+            if opening is None:
+                continue
+            indent, delimiter, info = opening.groups()
+            start, lang = index, info.strip()
+            closing = re.compile(rf"{delimiter[0]}{{{len(delimiter)},}}")
+            before = next((x for x in reversed(lines[:index]) if x.strip()), "")
+            marked = MARKER.search(before)
             marker = marked[1] if marked else None
-        else:
-            text = "".join(lines[start + 1 : index])
+        elif closing.fullmatch(line.strip()):
+            text = "".join(x.removeprefix(indent) for x in lines[start + 1 : index])
             found.append(Fence(page, start + 1, lang, marker, text))
             start = None
     assert start is None, f"{page}: unclosed fence at line {start + 1}"
@@ -65,19 +79,25 @@ def fence(page: str, excerpt: str, lang: str = "yaml") -> Fence:
 def saved_files() -> dict[str, str]:
     """Saved YAML files labelled by filename immediately before their code fence."""
     files = {}
-    for page in pages():
-        text = (ROOT / page).read_text()
-        for match in re.finditer(
-            r"`([^`]+\.ya?ml)`:\s+```yaml\n(.*?)```", text, re.DOTALL
-        ):
-            assert match[1] not in files, f"{match[1]} saved twice"
-            files[match[1]] = match[2]
+    for page in example_pages():
+        lines = (ROOT / page).read_text().splitlines()
+        for block in fences(page):
+            if block.lang != "yaml":
+                continue
+            before = next(
+                (x for x in reversed(lines[: block.line - 1]) if x.strip()), ""
+            )
+            match = YAML_NAME.search(before)
+            if match is not None:
+                assert match[1] not in files, (
+                    f"{page}:{block.line}: {match[1]} saved twice"
+                )
+                files[match[1]] = block.text
     return files
 
 
 def workspace(directory: Path) -> Path:
-    """A reader's working directory: the bundled scenarios and the saved files."""
-    shutil.copytree(ROOT / "scenarios", directory / "scenarios")
+    """A reader's working directory with the files saved by examples."""
     for name, text in saved_files().items():
         (directory / name).write_text(text)
     return directory

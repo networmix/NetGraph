@@ -3,7 +3,16 @@
 import netgraph_core as ngc
 import pytest
 
-from tests.controller.helpers import dag_edges, delivered, demand, prepared, row
+from ngraph import Case, Elements, Outputs
+from ngraph.analysis.placement import PlacementQuery
+from tests.controller.helpers import (
+    dag_edges,
+    delivered,
+    demand,
+    physical_case,
+    prepared,
+    row,
+)
 
 # Nearest exit: S (BGP) - U - X1 | X2 (exits) - T (BGP). U->X1 costs 1 and U->X2 costs 2, but X1's
 # exit link costs 10 and has capacity 4: the nearest exit by IGP distance is X1.
@@ -24,6 +33,27 @@ def test_one_reverse_search_from_all_exits_picks_the_nearest_igp_exit():
     assert delivered(prep)[0] == {"d|0|0": 4}
 
 
+@pytest.mark.parametrize("scope", ["next_hop", "all_routers"])
+def test_last_resort_controller_prefers_a_reachable_exit_not_a_capacity_fit(scope):
+    links = [
+        (*link[:2], 6) if link[:2] == ("X2", "T") else link for link in NEAREST_EXIT
+    ]
+    prep = prepared(links, DOMAIN, EDGE, [demand("^S$", "^T$", 10)], scope=scope)
+    last = physical_case(prep, links=("X1|T|0",)).links
+    (tail,) = physical_case(prep, nodes=("T",)).nodes
+    analysis = PlacementQuery("d").run(
+        prep,
+        cases=(
+            Case(),
+            Case(prefix_metrics={tail: 10}, last_resort=Elements(links=last)),
+            Case(last_resort=Elements(nodes=(tail,), links=last)),
+        ),
+        workers=1,
+        outputs=Outputs(loads=True),
+    )
+    assert analysis.delivered.tolist() == [[4], [6], [6]]
+
+
 def test_other_bgp_edge_routers_supply_uplinks_but_never_carry_transit():
     links = [*NEAREST_EXIT, ("U", "B2", 10), ("B2", "T", 10)]
     prep = prepared(
@@ -37,7 +67,8 @@ def test_other_bgp_edge_routers_supply_uplinks_but_never_carry_transit():
     # Nothing enters a BGP-edge router but the destination.
     assert not [e for e in edges if e.split("->")[1] in ("S", "B2")]
     rows, _ = delivered(prep)
-    assert rows["d|0|0"] == 4
+    # The four 10-ask keys through the nearest exit precede the 1-ask's 1/2.
+    assert rows == {"d|0|0": 4, "b2|0": 0}
     assert row(prep, "T", "B2") == [("U|B2|0", "reverse", 1)]
 
 
@@ -45,12 +76,13 @@ def test_no_exit_gives_an_empty_dag_and_a_native_no_route():
     links = [("S", "U", 10), ("U", "B2", 10), ("B2", "T", 10)]
     prep = prepared(links, "^U$", EDGE, [demand("^S$", "^T$", 7)])
     assert dag_edges(prep, "T") == []
-    assert prep.demand_sets["d"].controller[0].programmed == ()
+    assert prep.rosters["d"].controller_tables[0].programmed == ()
     rows, analysis = delivered(prep)
-    result = analysis.cases[0].states["converged"].rows[0].result
     # Consumers are lossless: the request is refused before entering.
-    assert (rows["d|0|0"], result.unadmitted, result.source_drops) == (0, 7, 0)
-    assert result.termination == ngc.Termination.NO_ROUTE
+    assert rows == {"d|0|0": 0}
+    assert analysis.requested[0, 0] - analysis.admitted[0, 0] == 7
+    assert analysis.source_drops[0, 0] == 0
+    assert int(analysis.termination[0, 0]) == int(ngc.Termination.NO_ROUTE)
 
 
 def test_native_endpoints_stay_nonempty_with_an_empty_dag():
@@ -115,7 +147,7 @@ def test_an_exit_needs_an_eligible_link_to_the_destination():
     assert delivered(prep)[0] == {"d|0|0": 10}
 
 
-def test_zero_capacity_links_stay_in_the_dag():
+def test_zero_capacity_links_are_excluded_from_the_dag():
     links = [
         ("S", "U", 10),
         ("U", "X1", 0),
@@ -124,7 +156,8 @@ def test_zero_capacity_links_stay_in_the_dag():
         ("X2", "T", 10),
     ]
     prep = prepared(links, DOMAIN, EDGE, [demand("^S$", "^T$", 10)])
-    assert "U->X1" in dag_edges(prep, "T")
+    assert "U->X1" not in dag_edges(prep, "T")
+    assert delivered(prep)[0] == {"d|0|0": 10}
 
 
 def test_an_uplink_into_a_domain_node_that_reaches_no_exit_is_left_out():
@@ -137,13 +170,14 @@ def test_an_uplink_into_a_domain_node_that_reaches_no_exit_is_left_out():
         [demand("^S$", "^T$", 5), demand("^B$", "^T$", 1, id="b", priority=1)],
     )
     assert dag_edges(prep, "T") == ["S->U", "U->X", "X->T"]
-    assert [r.router for r in prep.demand_sets["d"].controller[0].programmed] == ["S"]
+    assert [r.router for r in prep.rosters["d"].controller_tables[0].programmed] == [
+        "S"
+    ]
     rows, analysis = delivered(prep)
     assert rows == {"d|0|0": 5, "b|0": 0}
-    (b,) = [
-        r.result for r in analysis.cases[0].states["converged"].rows if r.id == "b|0"
-    ]
-    assert (b.termination, b.unadmitted) == (ngc.Termination.NO_ROUTE, 1)
+    b = next(i for i, leaf in enumerate(analysis.rows) if leaf.demand == "b")
+    assert int(analysis.termination[0, b]) == int(ngc.Termination.NO_ROUTE)
+    assert analysis.requested[0, b] - analysis.admitted[0, b] == 1
 
 
 def test_a_deep_domain_is_walked_without_recursion():

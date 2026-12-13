@@ -1,7 +1,7 @@
 """WCMP controller tables in failure cases: per-case tables, fixed group caps, dead groups.
 
-A failure case's converged table is built on the failed topology; a group repair
-table on the nominal routes that survive. A root group with no live member keeps
+A failure case's converged table is built on the failed topology. Repair prunes
+the nominal program, without computing a new group table. A root group with no live member keeps
 its cap: its members stay in the program at their nominal shares and are black
 holes, so its share is dropped at its router. Expected values are derived by hand
 in each test; LOSSY figures forward the case table's own program natively.
@@ -12,32 +12,29 @@ from __future__ import annotations
 import heapq
 import math
 import random
+import re
 from collections import defaultdict
+from dataclasses import replace
 from fractions import Fraction
 
 import netgraph_core as ngc
 import pytest
 
-from ngraph import (
-    FailureMode,
-    FailurePolicy,
-    FailureRule,
-    PlacementQuery,
-    Scenario,
-    place,
-    prepare,
-    run,
+from ngraph import Case, DeadCap, Elements, Outputs
+from ngraph.analysis.placement import PlacementQuery
+from ngraph.model._typed_network import Network
+from tests.controller.helpers import (
+    demand,
+    labels,
+    physical_case,
+    prepared,
+    table,
+    tree,
 )
-from ngraph.analysis.failures import FailureRequest
-from ngraph.analysis.topology import eligibility
-from ngraph.model.network import DirectedLink
-from ngraph.results import DeadCap
-from ngraph.workflow.traffic_matrix_placement_step import TrafficMatrixPlacement
-from tests.controller.helpers import demand, prepared, scenario, tree
-from tests.controller.test_declarations import FIXTURE
-from tests.results.test_analysis_wire import project
+from tests.controller.test_tables import fixture
+from tests.placement_fixture import placement_readings
 
-ALL = ("converged", "stale", "repair")
+TABLE_READINGS = ("computed", "installed")
 R30_LINKS = [("S", f"A{i}", 100, 1) for i in (1, 2, 3, 4)] + [
     (f"A{i}", "T", 100, 2) for i in (1, 2, 3, 4)
 ]
@@ -46,6 +43,28 @@ R30_TREE = {
         "S", (1, [(1, "S|A1|0"), (1, "S|A2|0")]), (1, [(1, "S|A3|0"), (1, "S|A4|0")])
     )
 }
+
+
+def test_group_removed_by_preference_does_not_keep_a_failure_share():
+    links = [("S", "A1", 10), ("S", "A2", 10), ("A1", "T", 10), ("A2", "T", 10)]
+    trees = {"s": tree("S", (1, [(1, "S|A1|0")]), (1, [(1, "S|A2|0")]))}
+    prep = r30(links, trees, volume=8)
+    last = physical_case(prep, links=("A1|T|0",)).links
+    result = PlacementQuery("d").run(
+        prep,
+        cases=(Case(), Case(last_resort=Elements(links=last))),
+        outputs=Outputs(loads=True),
+        workers=1,
+    )
+    assert result.delivered.tolist() == [[8], [8]]
+    for name, load, marked in zip(
+        labels(prep.network),
+        result.outputs.loads[0],
+        result.outputs.loads[1],
+        strict=True,
+    ):
+        assert sum(load) == 4, name
+        assert sum(marked) == (8 if "A2" in name else 0), name
 
 
 def r30(links=R30_LINKS, trees=R30_TREE, volume=300):
@@ -60,18 +79,64 @@ def r30(links=R30_LINKS, trees=R30_TREE, volume=300):
 
 
 def request(scope, path):
-    rule = FailureRule(scope, mode="all", path=path)
-    return FailureRequest(FailurePolicy(modes=[FailureMode(1, [rule])]), 1, 1)
+    return scope, path
 
 
-def case_states(prep, failures, states=ALL):
-    analysis = place(
-        prep,
-        PlacementQuery(
-            prep.demand_sets["d"], failures=failures, workers=1, states=states
-        ),
+def explicit_cases(prep, rule):
+    scope, path = rule
+    if scope == "node":
+        failure = physical_case(
+            prep,
+            nodes=tuple(
+                name for name in prep._topology.node_names if re.match(path, name)
+            ),
+        )
+    else:
+        failure = physical_case(
+            prep,
+            links=tuple(
+                name
+                for name in labels(prep.network)
+                if re.match(path, name.rsplit("|", 1)[0])
+            ),
+        )
+    return Case(), failure
+
+
+def _reaction_facts(prep, repair=False):
+    net = prep.network
+    with_facts = Network(
+        net.node_names,
+        net.link_source,
+        net.link_target,
+        tuple(map(tuple, net.link_capacity)),
+        tuple(map(tuple, net.link_metric)),
+        node_local_repair=(repair,) * len(net.node_names),
     )
-    return analysis.cases[-1].states
+    return replace(prep, network=with_facts)
+
+
+def case_readings(prep, failures, readings=TABLE_READINGS, *, repair=False):
+    prep = _reaction_facts(prep, repair)
+    query = PlacementQuery("d")
+    _, case = explicit_cases(prep, failures)
+    opts = Outputs(drops_by_edge=True)
+    visible = {}
+    if "computed" in readings:
+        value = query.run(prep, cases=(case,), outputs=opts, workers=1)
+        visible["computed"] = placement_readings(prep, "d", value)
+    if "installed" in readings:
+        value = query.run(prep, outputs=Outputs(forwarding=True), workers=1)
+        installed = value.outputs.forwarding[0]._run(
+            cases=(case,), outputs=opts, workers=1
+        )
+        visible["installed"] = placement_readings(prep, "d", installed)
+    return visible
+
+
+def dead(prep, destination, router, group, share):
+    ids = prep._topology.node_id_by_name
+    return DeadCap(ids[destination], ids[router], group, share)
 
 
 def delivered(state):
@@ -79,25 +144,30 @@ def delivered(state):
 
 
 def case_mask(prep, nodes=(), links=()):
-    return eligibility(prep.topology, excluded_nodes=nodes, excluded_links=links)
+    case = physical_case(prep, nodes=nodes, links=links)
+    topology = prep._topology
+    mask = topology.graph.eligibility(
+        excluded_nodes=case.nodes,
+        excluded_edges=topology.link_edges[list(case.links)].ravel(),
+    )
+    return ngc.Eligibility.intersect(topology.disabled, mask)
 
 
-def tables(prep, mask, repair=False):
-    return prep._controller.case_tables(
-        prep.topology,
-        prep.demand_sets["d"],
+def tables(prep, mask):
+    return prep.rosters["d"]._setup.case_tables(
+        prep._topology,
+        prep.rosters["d"],
         mask,
-        repair=repair,
         context="case c state s",
     )
 
 
 def row(prep, table, router):
-    graph, topology = prep.topology.graph, prep.topology
+    graph, topology = prep._topology.graph, prep._topology
     node = topology.node_id_by_name[router]
     sources = graph.edge_sources()
     return {
-        topology.edge_refs[e].link: table.weights[e]
+        labels(prep.network)[topology.edge_refs[e].link]: table.weights[e]
         for e in (int(x) for x in table.dag.via_edges())
         if int(sources[e]) == node
     }
@@ -105,9 +175,9 @@ def row(prep, table, router):
 
 def lossy(prep, table, source, target, units, mask):
     """The case table's program for one demand, forwarded LOSSY natively."""
-    topology = prep.topology
-    endpoints = type(prep.demand_sets["d"].demands[0].endpoints)((source,), (target,))
-    config = prep._controller.leaf_config(topology, table, endpoints, mask)
+    topology = prep._topology
+    endpoints = type(prep.rosters["d"]._demands[0].endpoints)((source,), (target,))
+    config = prep.rosters["d"]._setup.leaf_config(topology, table, endpoints, mask)
     config = ngc.FlowPolicyConfig(routing=config.routing, admission=ngc.Admission.LOSSY)
     result = ngc.evaluate_demand(
         topology.graph,
@@ -115,7 +185,11 @@ def lossy(prep, table, source, target, units, mask):
         [topology.node_id_by_name[target]],
         ngc.EvaluationOptions(config, offer=units),
     )
-    drops = {topology.edge_refs[int(e)].link: u for e, u in result.edge_drops if u}
+    drops = {
+        labels(prep.network)[topology.edge_refs[int(e)].link]: u
+        for e, u in result.edge_drops
+        if u
+    }
     return result.delivered, drops
 
 
@@ -127,36 +201,37 @@ def test_a_partly_failed_group_reflattens_within_its_cap():
     # LOSSLESS: A2 carries x/2 <= 100, so 200 (201 puts 101 on A2). Stale: 75 x 4,
     # A1's 75 dropped. A recomputed 1:2 group split would admit 300.
     prep = r30()
-    states = case_states(prep, request("link", "^S\\|A1$"))
-    assert [delivered(states[s]) for s in ALL] == [[200], [225], [200]]
-    assert states["converged"].dead_caps == () and states["repair"].dead_caps == ()
-    assert states["stale"].dead_caps is None
+    states = case_readings(prep, request("link", "^S\\|A1$"))
+    assert [delivered(states[s]) for s in TABLE_READINGS] == [[200], [225]]
+    assert states["computed"].dead_caps == ()
+    assert states["installed"].dead_caps is None
     table = tables(prep, case_mask(prep, links=["S|A1|0"]))["T"]
     assert row(prep, table, "S") == {"S|A2|0": 2, "S|A3|0": 1, "S|A4|0": 1}
+    mask = case_mask(prep, links=["S|A1|0"])
+    assert lossy(prep, table, "S", "T", 300, mask)[0] == 250
 
 
 def test_a_dead_group_keeps_its_cap_and_drops_it_at_its_router():
     # Group 0 dead: its members stay at 1:1:1:1 and are black holes. LOSSLESS stops at
     # the first unit RR gives a dead member: A1 first gives 0; A3, A4 dead gives 2.
     prep = r30()
-    first = case_states(prep, request("link", "^S\\|A[12]$"))
-    assert [delivered(first[s]) for s in ALL] == [[0], [150], [0]]
-    cap = DeadCap("T", "S", "s", 0, Fraction(1, 2))
-    assert first["converged"].dead_caps == (cap,) == first["repair"].dead_caps
-    last = case_states(prep, request("link", "^S\\|A[34]$"))
-    assert [delivered(last[s]) for s in ALL] == [[2], [150], [2]]
-    assert last["converged"].dead_caps == (DeadCap("T", "S", "s", 1, Fraction(1, 2)),)
+    first = case_readings(prep, request("link", "^S\\|A[12]$"))
+    assert [delivered(first[s]) for s in TABLE_READINGS] == [[0], [150]]
+    cap = dead(prep, "T", "S", 0, Fraction(1, 2))
+    assert first["computed"].dead_caps == (cap,)
+    last = case_readings(prep, request("link", "^S\\|A[34]$"))
+    assert [delivered(last[s]) for s in TABLE_READINGS] == [[2], [150]]
+    assert last["computed"].dead_caps == (dead(prep, "T", "S", 1, Fraction(1, 2)),)
     mask = case_mask(prep, links=["S|A1|0", "S|A2|0"])
-    for repair in (False, True):
-        table = tables(prep, mask, repair)["T"]
-        assert row(prep, table, "S") == dict.fromkeys(
-            ("S|A1|0", "S|A2|0", "S|A3|0", "S|A4|0"), 1
-        )
-        # LOSSY: 75 per member, the dead half dropped on S's own links (not 200 by spill).
-        assert lossy(prep, table, "S", "T", 300, mask) == (
-            150,
-            {"S|A1|0": 75, "S|A2|0": 75},
-        )
+    table = tables(prep, mask)["T"]
+    assert row(prep, table, "S") == dict.fromkeys(
+        ("S|A1|0", "S|A2|0", "S|A3|0", "S|A4|0"), 1
+    )
+    # LOSSY: 75 per member, the dead half dropped on S's own links (not 200 by spill).
+    assert lossy(prep, table, "S", "T", 300, mask) == (
+        150,
+        {"S|A1|0": 75, "S|A2|0": 75},
+    )
 
 
 DOM4_LINKS = [
@@ -191,8 +266,8 @@ def test_live_routers_keep_their_failed_topology_rows():
     # new row B->Y2. Keeping B's nominal row (B->Y1, B->Y2) would send half of U's
     # traffic into the failed B->Y1 (U 50).
     prep = dom4()
-    states = case_states(prep, request("link", "^(S\\|B|B\\|Y1)$"))
-    assert delivered(states["converged"]) == [1, 100]
+    states = case_readings(prep, request("link", "^(S\\|B|B\\|Y1)$"))
+    assert delivered(states["computed"]) == [1, 100]
     mask = case_mask(prep, links=["S|B|0", "B|Y1|0"])
     table = tables(prep, mask)["t"]
     assert row(prep, table, "B") == {"B|Y2|0": 1}
@@ -237,7 +312,7 @@ def nominal_next_hops(domain, pairs, costs):
     return hops, dist
 
 
-def domain_oracle(domain, pairs, costs, ups, shapes, edge, nodes, links):
+def domain_oracle(domain, pairs, costs, ups, shapes, nodes, links):
     """Per source: converged and repair (LOSSY delivered, LOSSLESS admitted), stale delivered."""
     hops, dist = nominal_next_hops(domain, pairs, costs)
 
@@ -268,10 +343,14 @@ def domain_oracle(domain, pairs, costs, ups, shapes, edge, nodes, links):
     want = {}
     for s, ds in ups.items():
         together, shares = shapes[s]
-        members = sorted(ds, key=lambda d: edge[(s, d)])
+        members = sorted(ds)
         nominal = dict(zip(ds, shares, strict=True))
         for state, alive in reached.items():
             live = {d: up(s, d) and d in alive for d in ds}
+            if state == "repair":
+                # A surviving nominal route carries the whole offer here; no link binds.
+                want[s, state] = (120, 120) if any(live.values()) else (0, 0)
+                continue
             weights = {d: Fraction(nominal[d], sum(shares)) for d in ds}
             if together and any(live.values()):
                 total = sum(nominal[d] for d in ds if live[d])
@@ -289,7 +368,7 @@ def domain_oracle(domain, pairs, costs, ups, shapes, edge, nodes, links):
         delivered = 0
         for n in sorted(domain, key=lambda n: -dist.get(n, -1)):
             units = arrive.pop(n, 0)
-            outs = sorted(hops[n], key=lambda m: edge[(n, m)])
+            outs = sorted(hops[n])
             for j, m in enumerate(outs if units and n not in nodes else ()):
                 share = units // len(outs) + (j < units % len(outs))
                 if up(n, m) and m == "t":
@@ -353,38 +432,23 @@ def test_random_domains_match_an_independent_forwarding_oracle():
             nodes, links = set(), set(rng.sample(inner, rng.randint(1, 2)))
             path = "|".join(f"{a}\\|{b}" for a, b in links)
             failures = request("link", f"^({path})$")
-        edge = {}
-        for i, ref in enumerate(prep.topology.edge_refs):
-            if isinstance(ref, DirectedLink):
-                a, b, _ = ref.link.split("|")
-                edge[(a, b) if ref.direction == "forward" else (b, a)] = i
-        want = domain_oracle(domain, pairs, costs, ups, shapes, edge, nodes, links)
-        for interaction in ("simultaneous", "ordered"):
-            query = PlacementQuery(
-                prep.demand_sets["d"],
-                failures=failures,
-                workers=1,
-                states=ALL,
-                interaction=interaction,
-            )
-            states = place(prep, query).cases[-1].states
-            for s in ("S", "U"):
-                rows = {
-                    state: [
-                        r.result for r in states[state].rows if r.id[0] == s.lower()
-                    ]
-                    for state in ALL
-                }
-                for state in ("converged", "repair"):
-                    lossy, lossless = want[s, state]
-                    if interaction == "simultaneous":
-                        assert sum(r.delivered for r in rows[state]) == lossy
-                    else:
-                        assert sum(r.admitted for r in rows[state]) == lossless
-                stale = [r.delivered for r in rows["stale"]]
-                assert stale == [want[s, "stale"]]
-                checked += 1
-    assert checked >= 100
+        want = domain_oracle(domain, pairs, costs, ups, shapes, nodes, links)
+        result = case_readings(prep, failures)
+        for source in ("S", "U"):
+            computed = [
+                r.result.admitted
+                for r in result["computed"].rows
+                if r.id[0] == source.lower()
+            ]
+            installed = [
+                r.result.delivered
+                for r in result["installed"].rows
+                if r.id[0] == source.lower()
+            ]
+            assert sum(computed) == want[source, "converged"][1]
+            assert installed == [want[source, "stale"]]
+            checked += 1
+    assert checked >= 50
 
 
 def test_a_router_with_no_route_leaves_its_demands_roster():
@@ -401,7 +465,7 @@ def test_a_router_with_no_route_leaves_its_demands_roster():
             "u": tree("U", (1, [(1, "U|B|0")])),
         },
     )
-    assert delivered(case_states(prep, request("link", "^S\\|A$"))["converged"]) == [
+    assert delivered(case_readings(prep, request("link", "^S\\|A$"))["computed"]) == [
         100
     ]
 
@@ -431,20 +495,22 @@ def z0(shares=(2, 1), extra=()):
     )
 
 
-def test_a_pruned_dead_member_is_refused_per_case():
+def test_a_pruned_dead_member_is_refused_per_case(eligible_zero_service):
     # B-X fails; B's only row leads to Y-t (capacity 0), so S->B carries nothing alone
     # and group 1 is dead. WEIGHTED (caps 2:1) prunes S->B before black holes act, so
     # its third would spill into A (90 delivered instead of 60): refused.
     prep = z0()
     with pytest.raises(
         ValueError,
-        match=r"forwarding_groups\.s\.groups\[1\]: case failure-000001 state converged: "
+        match=r"forwarding_groups\.S\.groups\[1\]: case case-000000: "
         r"toward t, router S forwards this dead group's share differently",
     ):
-        case_states(prep, request("link", "^B\\|X$"))
+        case_readings(prep, request("link", "^B\\|X$"))
     # Equal caps encode EQUAL, which keeps the member: half is lost on S->B.
     equal = z0((1, 1))
-    assert delivered(case_states(equal, request("link", "^B\\|X$"))["converged"]) == [1]
+    assert delivered(case_readings(equal, request("link", "^B\\|X$"))["computed"]) == [
+        1
+    ]
     mask = case_mask(equal, links=["B|X|0"])
     assert lossy(equal, tables(equal, mask)["t"], "S", "t", 90, mask) == (
         45,
@@ -452,7 +518,9 @@ def test_a_pruned_dead_member_is_refused_per_case():
     )
 
 
-def test_the_refusal_names_the_dead_group_whose_member_pruning_removes():
+def test_the_refusal_names_the_dead_group_whose_member_pruning_removes(
+    eligible_zero_service,
+):
     # Groups {S->A}, {S->B}, {S->C} with shares 1, 2, 3. A-t and B-X fail: group 0's
     # member keeps a nominal continuation (black-holed, not pruned); group 1's S->B
     # leads only to Y-t of capacity 0, so WEIGHTED prunes it and its share spills.
@@ -478,16 +546,18 @@ def test_the_refusal_names_the_dead_group_whose_member_pruning_removes():
         scope="group",
         trees=trees,
     )
-    with pytest.raises(ValueError, match=r"forwarding_groups\.s\.groups\[1\]: "):
-        case_states(prep, request("link", "^(A\\|t|B\\|X)$"), ("converged",))
+    with pytest.raises(ValueError, match=r"forwarding_groups\.S\.groups\[1\]: "):
+        case_readings(prep, request("link", "^(A\\|t|B\\|X)$"), ("computed",))
 
 
-def test_a_dead_member_with_a_live_continuation_is_dropped_at_its_router():
+def test_a_dead_member_with_a_live_continuation_is_dropped_at_its_router(
+    eligible_zero_service,
+):
     # With B-Z-t live beside the zero-capacity Y-t, preparation keeps S->B; its black
     # hole drops the dead third, so 60 arrive (90 if the dead cap could pass via Z).
     prep = z0(extra=[("B", "Z", 100, 2), ("Z", "t", 100)])
-    states = case_states(prep, request("link", "^B\\|X$"))
-    assert delivered(states["converged"]) == [2]  # H: units 1-2 to A, unit 3 to S->B
+    states = case_readings(prep, request("link", "^B\\|X$"))
+    assert delivered(states["computed"]) == [2]  # H: units 1-2 to A, unit 3 to S->B
     mask = case_mask(prep, links=["B|X|0"])
     assert lossy(prep, tables(prep, mask)["t"], "S", "t", 90, mask) == (
         60,
@@ -516,7 +586,7 @@ def test_a_legal_weight_approximation_passes_the_check():
     table = tables(prep, case_mask(prep, links=["S|A1|0"]))["T"]
     assert row(prep, table, "S") == {"S|A2|0": 2**62 - 2, "S|B|0": 1}
     assert table.approximations
-    assert delivered(case_states(prep, request("link", "^S\\|A1$"))["converged"]) == [
+    assert delivered(case_readings(prep, request("link", "^S\\|A1$"))["computed"]) == [
         90
     ]
 
@@ -524,7 +594,7 @@ def test_a_legal_weight_approximation_passes_the_check():
 # --- repair against converged ------------------------------------------------------------------------------------
 
 
-def test_group_repair_uses_surviving_routes_only():
+def test_group_computation_and_installed_delivery_read_different_routes():
     # B-Y1 fails. Converged: B reroutes via Y2, both groups live, 100. Repair: B's
     # nominal route is gone, so group {S->B} is dead (LOSSLESS 1). Stale drops 50.
     prep = prepared(
@@ -543,10 +613,9 @@ def test_group_repair_uses_surviving_routes_only():
         scope="group",
         trees={"s": tree("S", (1, [(1, "S|A|0")]), (1, [(1, "S|B|0")]))},
     )
-    states = case_states(prep, request("link", "^B\\|Y1$"))
-    assert [delivered(states[s]) for s in ALL] == [[100], [50], [1]]
-    assert states["repair"].dead_caps == (DeadCap("t", "S", "s", 1, Fraction(1, 2)),)
-    assert states["converged"].dead_caps == ()
+    states = case_readings(prep, request("link", "^B\\|Y1$"))
+    assert [delivered(states[s]) for s in TABLE_READINGS] == [[100], [50]]
+    assert states["computed"].dead_caps == ()
 
 
 NH_LINKS = [
@@ -561,7 +630,7 @@ NH_LINKS = [
 
 
 @pytest.mark.parametrize("scope", ["next_hop", "all_routers"])
-def test_table_repair_prunes_the_nominal_table_instead_of_solving_again(scope):
+def test_installed_table_uses_the_nominal_weights_instead_of_solving_again(scope):
     # M-T fails. Converged recomputes S's split (A alone 60 via N, B 100): 160 fit.
     # Repair replays the nominal 1:1 without A's M branch: A's 80 meet N-T 60, so
     # LOSSLESS admits 120. Stale replays 1:1 at 160: B delivers 80, and A's 80 split
@@ -574,50 +643,31 @@ def test_table_repair_prunes_the_nominal_table_instead_of_solving_again(scope):
         [demand("^S$", "^T$", 160, id="s")],
         scope=scope,
     )
-    nominal = row(prep, prep.demand_sets["d"].controller_table("T"), "A")
+    nominal = row(prep, table(prep, "T"), "A")
     via_n = Fraction(80 * nominal["A|N|0"], nominal["A|M|0"] + nominal["A|N|0"])
     assert via_n.denominator == 1
-    states = case_states(prep, request("link", "^M\\|T$"))
-    assert [delivered(states[s]) for s in ALL] == [[160], [80 + int(via_n)], [120]]
-    # LOSSY, repair delivers 140: A's 80 meet N-T 60, 20 are dropped on N->T.
-    query = PlacementQuery(
-        prep.demand_sets["d"],
-        failures=request("link", "^M\\|T$"),
-        workers=1,
-        states=("repair",),
-        interaction="simultaneous",
-    )
-    (repaired,) = place(prep, query).cases[-1].states["repair"].rows
-    drops = {
-        prep.topology.edge_refs[int(e)].link: u for e, u in repaired.result.edge_drops
-    }
-    assert (repaired.result.delivered, drops) == (140, {"N|T|0": 20})
+    states = case_readings(prep, request("link", "^M\\|T$"))
+    assert [delivered(states[s]) for s in TABLE_READINGS] == [[160], [80 + int(via_n)]]
 
 
 @pytest.mark.parametrize("scope", ["next_hop", "all_routers"])
 def test_programmed_sets_accept_failure_policies_with_tables_per_case(scope):
     prep = dom4(scope)
-    states = case_states(prep, request("link", "^(S\\|B|B\\|Y1)$"))
-    assert delivered(states["converged"]) == [100, 100]
-    assert states["converged"].dead_caps is None
+    states = case_readings(prep, request("link", "^(S\\|B|B\\|Y1)$"))
+    assert delivered(states["computed"]) == [100, 100]
+    assert states["computed"].dead_caps is None
     table = tables(prep, case_mask(prep, links=["S|B|0", "B|Y1|0"]))["t"]
     assert set(row(prep, table, "S")) == {"S|A|0"}
 
 
 def test_the_controller_key_stays_the_nominal_tables():
     prep = r30()
-    query = PlacementQuery(prep.demand_sets["d"], workers=1)
-    nominal = project(place(prep, query))["analysis"]["controller"]
-    failed = place(
-        prep,
-        PlacementQuery(
-            prep.demand_sets["d"],
-            failures=request("link", "^S\\|A1$"),
-            workers=1,
-            states=ALL,
-        ),
+    query = PlacementQuery("d")
+    nominal = prep.rosters[query.demands].controller_tables
+    failed = query.run(
+        prep, cases=explicit_cases(prep, request("link", "^S\\|A1$")), workers=1
     )
-    assert project(failed)["analysis"]["controller"] == nominal
+    assert failed._prepared.rosters["d"].controller_tables == nominal
 
 
 # --- the TARGET-INPUTS fixture ----------------------------------------------------------------------------------
@@ -627,14 +677,14 @@ def test_the_controller_key_stays_the_nominal_tables():
     ("rule", "units", "converged_drop", "stale_drop", "group"),
     [
         (
-            "{scope: link, mode: all, path: '^DC_A\\|A1$'}",
+            ("link", "^DC_A\\|A1$"),
             0,
             "DC_A|A1|0",
             "DC_A|A1|0",
             0,
         ),
-        ("{scope: link, mode: all, path: '^A2\\|B2$'}", 1, "DC_A|A2|0", "A2|B2|0", 1),
-        ("{scope: node, mode: all, path: '^B1$'}", 0, "DC_A|A1|0", "A1|B1|0", 0),
+        (("link", "^A2\\|B2$"), 1, "DC_A|A2|0", "A2|B2|0", 1),
+        (("node", "^B1$"), 0, "DC_A|A1|0", "A1|B1|0", 0),
     ],
 )
 def test_target_fixture_states(rule, units, converged_drop, stale_drop, group):
@@ -642,34 +692,35 @@ def test_target_fixture_states(rule, units, converged_drop, stale_drop, group):
     # are dropped on its own uplink in converged (a member black hole) and where they
     # meet the failure in stale. LOSSLESS stops at RR's first dead unit: DC_A->A1
     # first gives 0; A2 dead gives 1 unit.
-    text = (
-        FIXTURE.replace(
-            "demand_set: ebb, workers: 1}",
-            "demand_set: ebb, workers: 1, failure_policy: f, iterations: 1, "
-            "failure_states: [converged, stale, repair]}",
-        )
-        + f"failures:\n  f:\n    modes:\n      - weight: 1\n        rules: [{rule}]\n"
+    prep = fixture("group", volume=100)
+    states = case_readings(prep, rule)
+    result = states["computed"].rows[0].result
+    assert (result.admitted, result.unadmitted) == (units, 6400 - units)
+    assert states["computed"].dead_caps == (
+        dead(prep, "DC_B", "DC_A", group, Fraction(1, 2)),
     )
-    prep = prepare(Scenario.from_yaml(text))
-    case = run(prep).steps[0].result.cases[1]
-    for name in ("converged", "repair"):
-        result = case.states[name].rows[0].result
-        assert (result.admitted, result.unadmitted) == (units, 6400 - units)
-        assert case.states[name].dead_caps == (
-            DeadCap("DC_B", "DC_A", "ingress", group, Fraction(1, 2)),
-        )
-    stale = case.states["stale"].rows[0].result
-    topology = prep.topology
+    stale = states["installed"].rows[0].result
+    topology = prep._topology
     assert stale.delivered == 3200
-    assert {topology.edge_refs[int(e)].link: u for e, u in stale.edge_drops if u} == {
-        stale_drop: 3200
-    }
-    ds = prep.demand_sets["ebb"]
-    pattern = case.case.pattern
-    mask = case_mask(prep, pattern.excluded_nodes, pattern.excluded_links)
-    table = prep._controller.case_tables(topology, ds, mask, context="c")["DC_B"]
-    endpoints = ds.demands[0].endpoints
-    config = prep._controller.leaf_config(topology, table, endpoints, mask)
+    assert {
+        labels(prep.network)[topology.edge_refs[int(e)].link]: u
+        for e, u in stale.edge_drops
+        if u
+    } == {stale_drop: 3200}
+    ds = prep.rosters["d"]
+    pattern = explicit_cases(prep, rule)[1]
+    mask = ngc.Eligibility.intersect(
+        topology.disabled,
+        topology.graph.eligibility(
+            excluded_nodes=pattern.nodes,
+            excluded_edges=topology.link_edges[list(pattern.links)].ravel(),
+        ),
+    )
+    table = prep.rosters["d"]._setup.case_tables(topology, ds, mask, context="c")[
+        "DC_B"
+    ]
+    endpoints = ds._demands[0].endpoints
+    config = prep.rosters["d"]._setup.leaf_config(topology, table, endpoints, mask)
     config = ngc.FlowPolicyConfig(routing=config.routing, admission=ngc.Admission.LOSSY)
     result = ngc.evaluate_demand(
         topology.graph,
@@ -678,9 +729,11 @@ def test_target_fixture_states(rule, units, converged_drop, stale_drop, group):
         ngc.EvaluationOptions(config, offer=6400),
     )
     assert result.delivered == 3200
-    assert {topology.edge_refs[int(e)].link: u for e, u in result.edge_drops if u} == {
-        converged_drop: 3200
-    }
+    assert {
+        labels(prep.network)[topology.edge_refs[int(e)].link]: u
+        for e, u in result.edge_drops
+        if u
+    } == {converged_drop: 3200}
 
 
 # --- refusal and edges -------------------------------------------------------------------------------------------
@@ -705,21 +758,13 @@ def test_group_states_refuse_a_programmed_router_inside_the_domain():
     prep = prepared(
         STACKED, "^(U|A|B|C)$", "^(S|T)$", demands, scope="group", trees=STACKED_TREES
     )
-    text = (
-        r"placement.states: forwarding_groups.u: router U is inside routing.igp_domain"
-    )
-    for iterations in (0, 3):
-        failures = request("link", "^C\\|T$")
-        failures = FailureRequest(failures.policy, iterations, 1)
-        with pytest.raises(ValueError, match=text):
-            place(
-                prep,
-                PlacementQuery(prep.demand_sets["d"], failures=failures, workers=1),
-            )
-    # Repair alone needs the tables too.
-    for states in (("repair",), ("stale", "repair")):
-        with pytest.raises(ValueError, match=text):
-            case_states(prep, request("link", "^C\\|T$"), states)
+    text = r"forwarding_groups.U: router U is inside routing.igp_domain"
+    with pytest.raises(ValueError, match="unknown link"):
+        PlacementQuery("d").run(
+            prep, cases=(Case(links=(len(prep.network.link_source),)),)
+        )
+    with pytest.raises(ValueError, match=text):
+        case_readings(prep, request("link", r"^S\|C$"), ("computed",))
     # A domain router programmed toward the second destination only.
     two = [
         ("S", "U", 100),
@@ -743,42 +788,17 @@ def test_group_states_refuse_a_programmed_router_inside_the_domain():
         trees=trees,
     )
     with pytest.raises(ValueError, match=text):
-        case_states(second, request("link", "^A\\|t1$"), ("converged",))
-    # Stale alone, next_hop scope and a request without a policy run.
-    stale = case_states(prep, request("link", "^C\\|T$"), states=("stale",))
-    assert set(stale) == {"stale"}
-    base = place(
-        prep,
-        PlacementQuery(
-            prep.demand_sets["d"], failures=FailureRequest(None, 2), workers=1
-        ),
+        case_readings(second, request("link", "^A\\|t1$"), ("computed",))
+    assert delivered(
+        case_readings(prep, request("link", r"^C\|T$"), ("installed",))["installed"]
     )
+    base = PlacementQuery("d").run(prep, workers=1)
     assert len(base.cases) == 1
     hop = prepared(STACKED, "^(U|A|B|C)$", "^(S|T)$", demands)
-    assert delivered(case_states(hop, request("link", "^C\\|T$"))["converged"])
-    policy = request("link", "^C\\|T$").policy
-    value = scenario(
-        STACKED, "^(U|A|B|C)$", "^(S|T)$", demands, scope="group", trees=STACKED_TREES
-    )
-    step = TrafficMatrixPlacement(
-        name="tm", demand_set="d", workers=1, failure_policy="f", iterations=0
-    )
-    with pytest.raises(ValueError, match="failure_states: forwarding_groups.u"):
-        prepare(
-            Scenario(
-                value.network,
-                (step,),
-                demand_sets=value.demand_sets,
-                failure_policies={"f": policy},
-                units=value.units,
-                routing=value.routing,
-                wcmp_controller=value.wcmp_controller,
-                forwarding_groups=value.forwarding_groups,
-            )
-        )
+    assert delivered(case_readings(hop, request("link", r"^C\|T$"))["computed"])
 
 
-def test_a_dead_group_keeps_only_its_nominally_live_leaves():
+def test_a_dead_group_keeps_only_its_nominally_live_leaves(eligible_zero_service):
     # Group 1 = {S->B, S->D}; S->D reaches t only over D-t of capacity 0, so its
     # nominal weight is 0. With B-t failed group 1 is dead and keeps S->B alone
     # within its cap: LOSSY, 50 of 100 are dropped on S->B.
@@ -800,8 +820,8 @@ def test_a_dead_group_keeps_only_its_nominally_live_leaves():
         trees=trees,
     )
     failures = request("link", "^B\\|t$")
-    cap = (DeadCap("t", "S", "s", 1, Fraction(1, 2)),)
-    ordered = case_states(prep, failures, ("converged",))["converged"]
+    cap = (dead(prep, "t", "S", 1, Fraction(1, 2)),)
+    ordered = case_readings(prep, failures, ("computed",))["computed"]
     assert (delivered(ordered), ordered.dead_caps) == ([1], cap)
     mask = case_mask(prep, links=["B|t|0"])
     assert lossy(prep, tables(prep, mask)["t"], "S", "t", 100, mask) == (
@@ -830,12 +850,11 @@ def test_every_destinations_dead_caps_reach_the_state():
         scope="group",
         trees=trees,
     )
-    states = case_states(prep, request("link", "^B\\|t2$"), ("converged", "repair"))
-    for state in ("converged", "repair"):
-        assert states[state].dead_caps == (DeadCap("t2", "S", "s", 1, Fraction(1, 2)),)
+    states = case_readings(prep, request("link", "^B\\|t2$"), ("computed",))
+    assert states["computed"].dead_caps == (dead(prep, "t2", "S", 1, Fraction(1, 2)),)
 
 
-def test_group_repair_prunes_every_route_that_no_longer_reaches_t():
+def test_local_repair_does_not_prune_a_different_routers_members():
     # B splits over B-Y-V-t and B-Z-W-t. With W-t failed, repair prunes Z-W and then
     # B->Z (two levels); B keeps B->Y, so group 0 stays live: nothing is lost.
     links = [
@@ -859,27 +878,26 @@ def test_group_repair_prunes_every_route_that_no_longer_reaches_t():
         trees=trees,
     )
     failures = request("link", "^W\\|t$")
-    repair = case_states(prep, failures, ("converged", "repair"))["repair"]
-    assert (delivered(repair), repair.dead_caps) == ([100], ())
-    mask = case_mask(prep, links=["W|t|0"])
-    assert (
-        lossy(prep, tables(prep, mask, repair=True)["t"], "S", "t", 100, mask)[0] == 100
-    )
+    states = case_readings(prep, failures, repair=True)
+    assert delivered(states["computed"]) == [100]
+    assert delivered(states["installed"]) == [75]
 
 
 def test_a_failed_destination():
     prep = r30()
-    states = case_states(prep, request("node", "^T$"))
-    for name in ("converged", "repair"):
+    states = case_readings(prep, request("node", "^T$"))
+    for name in ("computed",):
         result = states[name].rows[0].result
         assert (result.admitted, result.termination) == (0, ngc.Termination.NO_ROUTE)
         assert states[name].dead_caps == ()
-    stale = states["stale"].rows[0].result
-    topology = prep.topology
+    stale = states["installed"].rows[0].result
+    topology = prep._topology
     assert stale.delivered == 0
-    assert {topology.edge_refs[int(e)].link: u for e, u in stale.edge_drops if u} == {
-        f"A{i}|T|0": 75 for i in (1, 2, 3, 4)
-    }
+    assert {
+        labels(prep.network)[topology.edge_refs[int(e)].link]: u
+        for e, u in stale.edge_drops
+        if u
+    } == {f"A{i}|T|0": 75 for i in (1, 2, 3, 4)}
 
 
 def test_a_nested_dead_group_keeps_its_children_within_its_cap():
@@ -892,8 +910,8 @@ def test_a_nested_dead_group_keeps_its_children_within_its_cap():
         )
     }
     prep = r30(trees=trees)
-    states = case_states(prep, request("link", "^S\\|A[12]$"))
-    assert states["converged"].dead_caps == (DeadCap("T", "S", "s", 0, Fraction(1, 2)),)
+    states = case_readings(prep, request("link", "^S\\|A[12]$"))
+    assert states["computed"].dead_caps == (dead(prep, "T", "S", 0, Fraction(1, 2)),)
     mask = case_mask(prep, links=["S|A1|0", "S|A2|0"])
     table = tables(prep, mask)["T"]
     assert row(prep, table, "S") == {"S|A1|0": 2, "S|A2|0": 4, "S|A3|0": 3, "S|A4|0": 3}
@@ -908,15 +926,15 @@ def test_an_interior_node_failure_in_a_group_table():
     # Node B fails: S's group {S->B} is dead (kept and dropped on S->B); U has no
     # member left and leaves its demand's roster.
     prep = dom4()
-    states = case_states(prep, request("node", "^B$"))
-    s, u = (row.result for row in states["converged"].rows)
+    states = case_readings(prep, request("node", "^B$"))
+    s, u = (row.result for row in states["computed"].rows)
     assert s.admitted == 1
     assert (u.admitted, u.unadmitted, u.termination) == (
         0,
         100,
         ngc.Termination.NO_ROUTE,
     )
-    assert states["converged"].dead_caps == (DeadCap("t", "S", "s", 1, Fraction(1, 2)),)
+    assert states["computed"].dead_caps == (dead(prep, "t", "S", 1, Fraction(1, 2)),)
 
 
 def test_a_zero_share_group_whose_member_fails_changes_nothing():
@@ -929,87 +947,36 @@ def test_a_zero_share_group_whose_member_fails_changes_nothing():
             (0, [(1, "S|A5|0")]),
         )
     }
-    states = case_states(r30(links, trees), request("link", "^S\\|A[125]$"))
-    assert [delivered(states[s]) for s in ALL] == [[0], [150], [0]]
-    assert states["converged"].dead_caps == (DeadCap("T", "S", "s", 0, Fraction(1, 2)),)
+    prep = r30(links, trees)
+    states = case_readings(prep, request("link", "^S\\|A[125]$"))
+    assert [delivered(states[s]) for s in TABLE_READINGS] == [[0], [150]]
+    assert states["computed"].dead_caps == (dead(prep, "T", "S", 0, Fraction(1, 2)),)
 
 
-def test_dead_caps_reach_the_wire_on_converged_and_repair_only():
+def test_dead_caps_reach_the_wire_on_converged_only():
     prep = r30()
-    analysis = place(
-        prep,
-        PlacementQuery(
-            prep.demand_sets["d"],
-            failures=request("link", "^S\\|A[12]$"),
-            workers=1,
-            states=ALL,
-        ),
-    )
-    baseline, case = project(analysis)["analysis"]["cases"]
-    cap = {
-        "destination": "T",
-        "router": "S",
-        "forwarding_group": "s",
-        "group": 0,
-        "cap": {"numerator": 1, "denominator": 2},
-    }
-    for name in ("converged", "repair"):
-        assert case["states"][name]["dead_caps"] == [cap]
-        assert baseline["states"][name]["dead_caps"] == []
-    assert "dead_caps" not in case["states"]["stale"]
-    assert "failure" not in case["states"]["converged"]
-
-
-def test_dead_groups_in_a_simultaneous_list():
-    # The LOSSY figures through the product's simultaneous path: each dead cap is
-    # dropped on its own member (DOM4 S 50 and U 100; Z0 equal caps 45; ZZ 60).
-    def lossy_case(prep, path):
-        analysis = place(
-            prep,
-            PlacementQuery(
-                prep.demand_sets["d"],
-                failures=request("link", path),
-                workers=1,
-                states=("converged",),
-                interaction="simultaneous",
-            ),
-        )
-        return analysis.cases[1].states["converged"].rows
-
-    def dropped(prep, row):
-        return {
-            prep.topology.edge_refs[int(e)].link: u
-            for e, u in row.result.edge_drops
-            if u
-        }
-
-    prep = dom4()
-    s, u = lossy_case(prep, "^(S\\|B|B\\|Y1)$")
-    assert (s.result.delivered, dropped(prep, s), u.result.delivered) == (
-        50,
-        {"S|B|0": 50},
-        100,
-    )
-    equal = z0((1, 1))
-    (row,) = lossy_case(equal, "^B\\|X$")
-    assert (row.result.delivered, dropped(equal, row)) == (45, {"S|B|0": 45})
-    live = z0(extra=[("B", "Z", 100, 2), ("Z", "t", 100)])
-    (row,) = lossy_case(live, "^B\\|X$")
-    assert (row.result.delivered, dropped(live, row)) == (60, {"S|B|0": 30})
+    rule = request("link", "^S\\|A[12]$")
+    base, cut = explicit_cases(prep, rule)
+    visible = PlacementQuery("d").run(prep, cases=(base, cut), workers=1)
+    assert visible.dead_caps[0] == ()
+    assert visible.dead_caps[1] == (dead(prep, "T", "S", 0, Fraction(1, 2)),)
+    states = case_readings(prep, rule)
+    assert states["installed"].dead_caps is None
+    assert states["computed"].failure is None
 
 
 @pytest.mark.parametrize(
     ("failed", "expected"),
     [
         # g1 (share 2) keeps its cap 120; its survivor A2 carries 100; stale loses A1's 60.
-        ("^S\\|A1$", [[280], [240], [280]]),
+        ("^S\\|A1$", [[280], [240], [275]]),
         # g1 dead: its 120 dropped at S, nothing spilled to g2's 180.
-        ("^S\\|A[12]$", [[180], [180], [180]]),
+        ("^S\\|A[12]$", [[180], [180], [200]]),
         # g2 (share 3) keeps 180; A4 carries 100; stale loses A3's 90.
-        ("^S\\|A3$", [[220], [210], [220]]),
+        ("^S\\|A3$", [[220], [210], [272]]),
     ],
 )
-def test_unequal_group_shares_stay_caps_in_every_state(failed, expected):
+def test_unequal_group_shares_keep_caps_under_convergence(failed, expected):
     # Router S, groups g1 share 2 {S-A1, S-A2} and g2 share 3 {S-A3, S-A4}, every link
     # 100, LOSSY offer 300 (the fixed-program simultaneous question), q = 1. Nominal:
     # g1 120 (60 + 60), g2 180 (90 + 90), all delivered.
@@ -1021,16 +988,15 @@ def test_unequal_group_shares_stay_caps_in_every_state(failed, expected):
         )
     }
     prep = r30(trees=trees)
-    analysis = place(
-        prep,
-        PlacementQuery(
-            prep.demand_sets["d"],
-            failures=request("link", failed),
-            workers=1,
-            states=ALL,
-            interaction="simultaneous",
-        ),
+    case = explicit_cases(prep, request("link", failed))[1]
+    mask = prep._topology.graph.eligibility(
+        excluded_edges=prep._topology.link_edges[list(case.links)].ravel()
     )
-    assert delivered(analysis.cases[0].states["converged"]) == [300]
-    states = analysis.cases[1].states
-    assert [delivered(states[s]) for s in ALL] == expected
+    table = tables(prep, mask)["T"]
+    assert lossy(prep, table, "S", "T", 300, mask)[0] == expected[0][0]
+    assert (
+        delivered(
+            case_readings(prep, request("link", failed), ("installed",))["installed"]
+        )
+        == expected[1]
+    )

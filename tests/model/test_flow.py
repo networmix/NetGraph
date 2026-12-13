@@ -2,35 +2,45 @@
 
 import pytest
 
-from ngraph.analysis.capacity import CapacityQuery, capacity
-from ngraph.analysis.failures import FailureRequest
+from ngraph import Case, Flow
+from ngraph.analysis.capacity import CapacityQuery
 from ngraph.analysis.units import UnitsSettings
-from ngraph.model.failure import FailureMode, FailurePolicy, FailureRule
-from ngraph.model.network import Link, Network, Node
-from ngraph.model.selectors import Selector
-from ngraph.scenario import Scenario, prepare
+from ngraph.model._typed_network import Network
+from tests.controller.helpers import physical_case
+from tests.forwarding_inputs import OPTIMIZED
+from tests.prepared import link_columns, prepare
 
 
-def _network(nodes, links):
-    network = Network(nodes={name: Node(name) for name in nodes})
-    for source, target, amount in links:
-        network.add_link(Link(source, target, amount, 1))
-    return network
+def _network(nodes, links, **options):
+    names = tuple(sorted(nodes))
+    by_name = {label: index for index, label in enumerate(names)}
+    return Network(
+        names,
+        *link_columns(
+            [(by_name[a], by_name[b], value, 1) for a, b, value in sorted(links)]
+        ),
+        **options,
+    )
 
 
 def _prepared(network):
-    return prepare(Scenario(network, units=UnitsSettings(1)))
+    return prepare(network, units=UnitsSettings(1))
+
+
+def pair(prepared, source, target):
+    by_name = prepared._topology.node_id_by_name
+    return Flow((by_name[source],), (by_name[target],))
 
 
 class TestMaxFlow:
     def test_max_flow_simple(self):
         prepared = _prepared(_network(("A", "B", "C"), (("A", "B", 5), ("B", "C", 3))))
-        result = capacity(
-            prepared, CapacityQuery(Selector("^A$"), Selector("^C$"), workers=1)
+        result = CapacityQuery((pair(prepared, "A", "C"),), OPTIMIZED).run(
+            prepared, workers=1
         )
-        (row,) = result.cases[0].states["converged"].rows
-        assert row.endpoints.sources == ("A",) and row.endpoints.destinations == ("C",)
-        assert row.result.delivered == 3
+        (row,) = result.rows
+        assert row == Flow((0,), (2,))
+        assert result.delivered[0, 0] == 3
 
     def test_max_flow_multi_parallel(self):
         prepared = _prepared(
@@ -39,130 +49,81 @@ class TestMaxFlow:
                 (("A", "B", 5), ("B", "C", 5), ("A", "D", 5), ("D", "C", 5)),
             )
         )
-        result = capacity(
-            prepared, CapacityQuery(Selector("^A$"), Selector("^C$"), workers=1)
+        result = CapacityQuery((pair(prepared, "A", "C"),), OPTIMIZED).run(
+            prepared, workers=1
         )
-        assert result.cases[0].states["converged"].rows[0].result.delivered == 10
+        assert result.delivered[0, 0] == 10
 
     def test_max_flow_no_source(self):
         prepared = _prepared(_network(("B", "C"), (("B", "C", 10),)))
-        with pytest.raises(ValueError, match="source.*empty|no source"):
-            capacity(
-                prepared, CapacityQuery(Selector("^A$"), Selector("^C$"), workers=1)
-            )
+        with pytest.raises(ValueError, match="nonempty distinct"):
+            CapacityQuery((Flow(*((), (1,))),), OPTIMIZED)
         assert (
-            capacity(
-                prepared, CapacityQuery(Selector("^B$"), Selector("^C$"), workers=1)
-            )
-            .cases[0]
-            .states["converged"]
-            .rows[0]
-            .result.delivered
+            CapacityQuery((pair(prepared, "B", "C"),), OPTIMIZED)
+            .run(prepared, workers=1)
+            .delivered[0, 0]
             == 10
         )
 
     def test_max_flow_no_sink(self):
         prepared = _prepared(_network(("A", "B"), (("A", "B", 10),)))
-        with pytest.raises(ValueError, match="target.*empty|no target"):
-            capacity(
-                prepared, CapacityQuery(Selector("^A$"), Selector("^C$"), workers=1)
-            )
+        with pytest.raises(ValueError, match="nonempty distinct"):
+            CapacityQuery((Flow(*((0,), ())),), OPTIMIZED)
         assert (
-            capacity(
-                prepared, CapacityQuery(Selector("^A$"), Selector("^B$"), workers=1)
-            )
-            .cases[0]
-            .states["converged"]
-            .rows[0]
-            .result.delivered
+            CapacityQuery((pair(prepared, "A", "B"),), OPTIMIZED)
+            .run(prepared, workers=1)
+            .delivered[0, 0]
             == 10
         )
 
     def test_max_flow_with_attribute_grouping_combine(self):
         network = _network(("S1", "S2", "T1"), (("S1", "T1", 5), ("S2", "T1", 3)))
-        for name in ("S1", "S2"):
-            network.replace_node(name, attrs={"src_group": "src"})
-        network.replace_node("T1", attrs={"dst_group": "dst"})
-        result = capacity(
-            _prepared(network),
-            CapacityQuery(
-                Selector(group_by="src_group"),
-                Selector(group_by="dst_group"),
-                workers=1,
-            ),
+        result = CapacityQuery((Flow((0, 1), (2,)),), OPTIMIZED).run(
+            _prepared(network), workers=1
         )
-        (row,) = result.cases[0].states["converged"].rows
-        assert row.endpoints.sources == ("S1", "S2") and row.endpoints.destinations == (
-            "T1",
-        )
-        assert row.result.delivered == 8
+        (row,) = result.rows
+        assert row == Flow((0, 1), (2,))
+        assert result.delivered[0, 0] == 8
 
     def test_max_flow_with_mixed_attr_and_regex(self):
         network = _network(("S1", "S2", "T1", "T2"), (("S1", "T1", 2), ("S2", "T2", 3)))
-        for name in ("S1", "S2"):
-            network.replace_node(name, attrs={"role": "edge"})
-        result = capacity(
-            _prepared(network),
-            CapacityQuery(
-                Selector(group_by="role"),
-                Selector(r"^T\d$", group_by="name"),
-                mode="pairwise",
-                workers=1,
-            ),
+        result = CapacityQuery((Flow((0, 1), (2,)), Flow((0, 1), (3,))), OPTIMIZED).run(
+            _prepared(network), workers=1
         )
-        rows = result.cases[0].states["converged"].rows
-        assert [
-            (row.endpoints.sources, row.endpoints.destinations, row.result.delivered)
-            for row in rows
-        ] == [(("S1", "S2"), ("T1",), 2), (("S1", "S2"), ("T2",), 3)]
+        assert result.rows == (Flow((0, 1), (2,)), Flow((0, 1), (3,)))
+        assert result.delivered.tolist() == [[2, 3]]
 
     def test_max_flow_overlap_detection_coverage(self):
         prepared = _prepared(_network(("A", "B", "C"), (("A", "B", 5), ("B", "C", 3))))
-        with pytest.raises(ValueError, match="overlap.*B"):
-            capacity(
-                prepared,
-                CapacityQuery(Selector("^[AB]$"), Selector("^[BC]$"), workers=1),
-            )
+        with pytest.raises(ValueError, match="disjoint or one node"):
+            CapacityQuery((Flow((0, 1), (1, 2)),), OPTIMIZED)
         assert (
-            capacity(
-                prepared, CapacityQuery(Selector("^A$"), Selector("^C$"), workers=1)
-            )
-            .cases[0]
-            .states["converged"]
-            .rows[0]
-            .result.delivered
+            CapacityQuery((pair(prepared, "A", "C"),), OPTIMIZED)
+            .run(prepared, workers=1)
+            .delivered[0, 0]
             == 3
         )
 
     def test_max_flow_disabled_nodes_coverage(self):
-        network = _network(("A", "B", "C"), (("A", "B", 10), ("B", "C", 10)))
-        network.disable_node("A")
-        with pytest.raises(ValueError, match="source.*empty|no source"):
-            capacity(
-                _prepared(network),
-                CapacityQuery(Selector("^A$"), Selector("^C$"), workers=1),
-            )
-        network.enable_node("A")
-        assert (
-            capacity(
-                _prepared(network),
-                CapacityQuery(Selector("^A$"), Selector("^C$"), workers=1),
-            )
-            .cases[0]
-            .states["converged"]
-            .rows[0]
-            .result.delivered
-            == 10
+        nodes = ("A", "B", "C")
+        links = (("A", "B", 10), ("B", "C", 10))
+        query = CapacityQuery((Flow((0,), (2,)),), OPTIMIZED)
+        result = CapacityQuery(query.pairs, OPTIMIZED).run(
+            _prepared(_network(nodes, links)), cases=(Case(nodes=(0,)),)
         )
+        assert result.delivered[0, 0] == 0
+        control = query.run(_prepared(_network(nodes, links)))
+        assert control.delivered[0, 0] == 10
 
     def test_max_flow_disabled_link_coverage(self):
-        network = _network(("A", "B", "C"), (("A", "B", 10), ("B", "C", 10)))
-        network.disable_link("A|B|0")
-        result = capacity(
-            _prepared(network),
-            CapacityQuery(Selector("^A$"), Selector("^C$"), workers=1),
+        network = _network(
+            ("A", "B", "C"),
+            (("A", "B", 10), ("B", "C", 10)),
         )
-        assert result.cases[0].states["converged"].rows[0].result.delivered == 0
+        result = CapacityQuery((Flow((0,), (2,)),), OPTIMIZED).run(
+            _prepared(network), cases=(Case(links=(0,)),)
+        )
+        assert result.delivered[0, 0] == 0
 
 
 class TestMaxFlowPairwise:
@@ -170,22 +131,14 @@ class TestMaxFlowPairwise:
         prepared = _prepared(
             _network(("S1", "S2", "T1", "T2"), (("S1", "T1", 5), ("S2", "T2", 3)))
         )
-        result = capacity(
-            prepared,
-            CapacityQuery(
-                Selector(r"^(S\d)$"), Selector(r"^(T\d)$"), mode="pairwise", workers=2
-            ),
+        result = CapacityQuery(
+            tuple(pair(prepared, s, t) for s in ("S1", "S2") for t in ("T1", "T2")),
+            OPTIMIZED,
+        ).run(prepared, workers=2)
+        assert result.rows == tuple(
+            pair(prepared, s, t) for s in ("S1", "S2") for t in ("T1", "T2")
         )
-        rows = result.cases[0].states["converged"].rows
-        assert [
-            (row.endpoints.sources, row.endpoints.destinations, row.result.delivered)
-            for row in rows
-        ] == [
-            (("S1",), ("T1",), 5),
-            (("S1",), ("T2",), 0),
-            (("S2",), ("T1",), 0),
-            (("S2",), ("T2",), 3),
-        ]
+        assert result.delivered.tolist() == [[5, 0, 0, 3]]
 
     def test_pairwise_with_shared_intermediate(self):
         prepared = _prepared(
@@ -194,14 +147,11 @@ class TestMaxFlowPairwise:
                 (("S1", "X", 10), ("S2", "X", 10), ("X", "T1", 5), ("X", "T2", 5)),
             )
         )
-        result = capacity(
-            prepared,
-            CapacityQuery(
-                Selector(r"^(S\d)$"), Selector(r"^(T\d)$"), mode="pairwise", workers=2
-            ),
-        )
-        rows = result.cases[0].states["converged"].rows
-        assert len(rows) == 4 and all(row.result.delivered == 5 for row in rows)
+        result = CapacityQuery(
+            tuple(pair(prepared, s, t) for s in ("S1", "S2") for t in ("T1", "T2")),
+            OPTIMIZED,
+        ).run(prepared, workers=2)
+        assert len(result.rows) == 4 and result.delivered.tolist() == [[5] * 4]
 
 
 class TestMaxFlowCombine:
@@ -212,20 +162,11 @@ class TestMaxFlowCombine:
                 (("S1", "X", 5), ("S2", "X", 5), ("X", "T1", 5), ("X", "T2", 5)),
             )
         )
-        (row,) = (
-            capacity(
-                prepared,
-                CapacityQuery(Selector(r"^(S\d)$"), Selector(r"^(T\d)$"), workers=1),
-            )
-            .cases[0]
-            .states["converged"]
-            .rows
+        result = CapacityQuery((Flow((0, 1), (2, 3)),), OPTIMIZED).run(
+            prepared, workers=1
         )
-        assert row.endpoints.sources == ("S1", "S2") and row.endpoints.destinations == (
-            "T1",
-            "T2",
-        )
-        assert row.result.delivered == 10
+        assert result.rows == (Flow((0, 1), (2, 3)),)
+        assert result.delivered.tolist() == [[10]]
 
 
 class TestExclusions:
@@ -237,19 +178,15 @@ class TestExclusions:
                 (("A", "B", 5), ("B", "D", 5), ("A", "C", 3), ("C", "D", 3)),
             )
         )
-        policy = FailurePolicy(modes=[FailureMode(1, [FailureRule(scope, path=path)])])
-        result = capacity(
-            prepared,
-            CapacityQuery(
-                Selector("^A$"),
-                Selector("^D$"),
-                failures=FailureRequest(policy, 1, 42),
-                workers=2,
-            ),
+        failure = (
+            physical_case(prepared, nodes=("B",))
+            if scope == "node"
+            else physical_case(prepared, links=("A|B|0",))
         )
-        assert [
-            case.states["converged"].rows[0].result.delivered for case in result.cases
-        ] == [8, 3]
+        result = CapacityQuery((pair(prepared, "A", "D"),), OPTIMIZED).run(
+            prepared, cases=(Case(), failure), workers=2
+        )
+        assert result.delivered[:, 0].tolist() == [8, 3]
 
 
 class TestPreparedRepeat:
@@ -260,36 +197,12 @@ class TestPreparedRepeat:
                 (("A", "B", 5), ("B", "D", 5), ("A", "C", 3), ("C", "D", 3)),
             )
         )
-        query = CapacityQuery(Selector("^A$"), Selector("^D$"), workers=1)
-        assert (
-            capacity(prepared, query)
-            .cases[0]
-            .states["converged"]
-            .rows[0]
-            .result.delivered
-            == 8
-        )
+        query = CapacityQuery((pair(prepared, "A", "D"),), OPTIMIZED)
+        assert query.run(prepared, workers=1).delivered[0, 0] == 8
         for name, expected in (("B", 3), ("C", 5)):
-            policy = FailurePolicy(
-                modes=[FailureMode(1, [FailureRule("node", path=f"^{name}$")])]
+            failure = physical_case(prepared, nodes=(name,))
+            result = CapacityQuery(query.pairs, OPTIMIZED).run(
+                prepared, cases=(Case(), failure), workers=1
             )
-            result = capacity(
-                prepared,
-                CapacityQuery(
-                    Selector("^A$"),
-                    Selector("^D$"),
-                    failures=FailureRequest(policy, 1, 42),
-                    workers=1,
-                ),
-            )
-            assert (
-                result.cases[1].states["converged"].rows[0].result.delivered == expected
-            )
-        assert (
-            capacity(prepared, query)
-            .cases[0]
-            .states["converged"]
-            .rows[0]
-            .result.delivered
-            == 8
-        )
+            assert result.delivered[1, 0] == expected
+        assert query.run(prepared, workers=1).delivered[0, 0] == 8

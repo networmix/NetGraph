@@ -1,43 +1,34 @@
 """Opt-in native marginal curves and shortest-path delivered-cost reports."""
 
-import netgraph_core as ngc
-
-from ngraph.analysis.capacity import CapacityQuery, capacity
+import ngraph as t3api
+from ngraph import Flow, Outputs
+from ngraph.analysis.capacity import CapacityQuery
 from ngraph.analysis.units import UnitsSettings
-from ngraph.model.network import Link, Network, Node
-from ngraph.model.selectors import Selector
-from ngraph.scenario import Scenario, prepare
 from tests.conftest import make_asymmetric_diamond
+from tests.forwarding_inputs import OPTIMIZED
+from tests.placement_fixture import network_of
+from tests.prepared import prepare
 
 
 def _network(nodes, links):
-    network = Network(nodes={name: Node(name) for name in nodes})
-    for source, target, amount, cost in links:
-        network.add_link(Link(source, target, amount, cost))
-    return network
+    return network_of(links, nodes=nodes)
 
 
-def _row(network, source, target, *, config=None):
-    prepared = prepare(Scenario(network, units=UnitsSettings(1)))
-    options = {} if config is None else {"config": config}
-    query = CapacityQuery(
-        Selector(source),
-        Selector(target),
-        workers=1,
-        export_cost_distribution=True,
-        **options,
-    )
-    (row,) = capacity(prepared, query).cases[0].states["converged"].rows
-    return row
+def _capacity(network, source, target, *, config=OPTIMIZED):
+    prepared = prepare(network, units=UnitsSettings(1))
+    by_name = prepared._topology.node_id_by_name
+    query = CapacityQuery((Flow((by_name[source],), (by_name[target],)),), config)
+    return query.run(prepared, workers=1, outputs=Outputs(cost_distribution=True))
 
 
 class TestCostDistributionBasic:
     def test_multi_tier_distribution(self):
-        row = _row(make_asymmetric_diamond(), "^A$", "^D$")
-        assert row.result.delivered == 8
-        assert row.cost_distribution.kind == "marginal_curve"
+        row = _capacity(make_asymmetric_diamond(), "A", "D")
+        assert row.delivered[0, 0] == 8
+        assert row.outputs.cost_distribution[0, 0].kind == "marginal_curve"
         assert [
-            (bin.marginal_cost, bin.units) for bin in row.cost_distribution.bins
+            (bin.marginal_cost, bin.units)
+            for bin in row.outputs.cost_distribution[0, 0].bins
         ] == [(2, 5), (4, 3)]
 
     def test_parallel_equal_cost_distribution(self):
@@ -45,34 +36,36 @@ class TestCostDistributionBasic:
             ("S", "A", "B", "T"),
             (("S", "A", 5, 1), ("A", "T", 5, 1), ("S", "B", 3, 1), ("B", "T", 3, 1)),
         )
-        row = _row(network, "^S$", "^T$")
-        assert row.result.delivered == 8
+        row = _capacity(network, "S", "T")
+        assert row.delivered[0, 0] == 8
         assert [
-            (bin.marginal_cost, bin.units) for bin in row.cost_distribution.bins
+            (bin.marginal_cost, bin.units)
+            for bin in row.outputs.cost_distribution[0, 0].bins
         ] == [(2, 8)]
 
     def test_single_path_distribution(self):
         network = _network(("S", "A", "T"), (("S", "A", 10, 1), ("A", "T", 10, 1)))
-        row = _row(network, "^S$", "^T$")
-        assert row.result.delivered == 10
+        row = _capacity(network, "S", "T")
+        assert row.delivered[0, 0] == 10
         assert [
-            (bin.marginal_cost, bin.units) for bin in row.cost_distribution.bins
+            (bin.marginal_cost, bin.units)
+            for bin in row.outputs.cost_distribution[0, 0].bins
         ] == [(2, 10)]
 
 
 class TestShortestPathModel:
     def test_shortest_path_model_uses_only_cheapest_support(self):
-        row = _row(
+        row = _capacity(
             make_asymmetric_diamond(),
-            "^A$",
-            "^D$",
-            config=ngc.FlowPolicyConfig(routing=ngc.ShortestPaths()),
+            "A",
+            "D",
+            config=t3api.ForwardingModel(t3api.ShortestPaths()),
         )
-        assert row.result.delivered == 5
-        assert row.cost_distribution.kind == "delivered_by_path_cost"
+        assert row.delivered[0, 0] == 5
+        assert row.outputs.cost_distribution[0, 0].kind == "delivered_by_path_cost"
         assert [
             (bin.cost, bin.physical_path_cost, bin.delivered_units)
-            for bin in row.cost_distribution.bins
+            for bin in row.outputs.cost_distribution[0, 0].bins
         ] == [(2, 2, 5)]
 
 
@@ -87,26 +80,21 @@ class TestPairwiseMode:
                 ("X", "T2", 10, 2),
             ),
         )
-        prepared = prepare(Scenario(network, units=UnitsSettings(1)))
-        result = capacity(
-            prepared,
-            CapacityQuery(
-                Selector(r"^(S\d)$"),
-                Selector(r"^(T\d)$"),
-                mode="pairwise",
-                workers=2,
-                export_cost_distribution=True,
-            ),
-        )
-        rows = result.cases[0].states["converged"].rows
+        prepared = prepare(network, units=UnitsSettings(1))
+        result = CapacityQuery(
+            tuple(Flow((s,), (t,)) for s in (0, 1) for t in (2, 3)), OPTIMIZED
+        ).run(prepared, workers=2, outputs=Outputs(cost_distribution=True))
         assert [
             (
-                row.endpoints.sources,
-                row.endpoints.destinations,
-                row.result.delivered,
-                [(bin.marginal_cost, bin.units) for bin in row.cost_distribution.bins],
+                tuple(network.node_names[i] for i in pair.sources),
+                tuple(network.node_names[i] for i in pair.destinations),
+                result.delivered[0, i],
+                [
+                    (item.marginal_cost, item.units)
+                    for item in result.outputs.cost_distribution[0, i].bins
+                ],
             )
-            for row in rows
+            for i, pair in enumerate(result.rows)
         ] == [
             (("S1",), ("T1",), 5, [(2, 5)]),
             (("S1",), ("T2",), 5, [(3, 5)]),
@@ -117,28 +105,32 @@ class TestPairwiseMode:
 
 class TestNativeController:
     def test_unrestricted_controller_uses_all_routes(self):
-        row = _row(make_asymmetric_diamond(), "^A$", "^D$")
-        assert row.result.delivered == 8
-        assert sum(bin.units for bin in row.cost_distribution.bins) == 8
+        row = _capacity(make_asymmetric_diamond(), "A", "D")
+        assert row.delivered[0, 0] == 8
+        assert sum(bin.units for bin in row.outputs.cost_distribution[0, 0].bins) == 8
         assert (
-            sum(bin.units * bin.marginal_cost for bin in row.cost_distribution.bins)
+            sum(
+                bin.units * bin.marginal_cost
+                for bin in row.outputs.cost_distribution[0, 0].bins
+            )
             == 22
         )
 
 
 class TestEdgeCases:
     def test_no_flow_empty_distribution(self):
-        row = _row(_network(("A", "B"), ()), "^A$", "^B$")
-        assert row.result.delivered == 0
-        assert row.cost_distribution.kind == "marginal_curve"
-        assert row.cost_distribution.bins == ()
+        row = _capacity(_network(("A", "B"), ()), "A", "B")
+        assert row.delivered[0, 0] == 0
+        assert row.outputs.cost_distribution[0, 0].kind == "marginal_curve"
+        assert row.outputs.cost_distribution[0, 0].bins == ()
 
     def test_zero_capacity_path(self):
         network = _network(
             ("A", "B", "C"), (("A", "B", 0, 1), ("B", "C", 10, 1), ("A", "C", 5, 3))
         )
-        row = _row(network, "^A$", "^C$")
-        assert row.result.delivered == 5
+        row = _capacity(network, "A", "C")
+        assert row.delivered[0, 0] == 5
         assert [
-            (bin.marginal_cost, bin.units) for bin in row.cost_distribution.bins
+            (bin.marginal_cost, bin.units)
+            for bin in row.outputs.cost_distribution[0, 0].bins
         ] == [(3, 5)]

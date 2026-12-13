@@ -1,4 +1,4 @@
-"""Python allocation/publication failures release every native owner before retry."""
+"""Python allocation and publication failures leave native input unchanged before retry."""
 
 import importlib
 from concurrent.futures import ThreadPoolExecutor
@@ -7,27 +7,26 @@ from threading import Lock, get_ident
 import netgraph_core as ngc
 import pytest
 
-from ngraph.analysis.failures import FailureRequest
-from ngraph.analysis.placement import PlacementQuery, place
+import ngraph as t3api
+from ngraph import Case, Flow, Outputs
+from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
-from ngraph.model.demand import DemandSet, DemandSpec
-from ngraph.model.failure import FailureMode, FailurePolicy, FailureRule
-from ngraph.model.selectors import Selector
-from ngraph.scenario import Scenario, prepare
+from ngraph.model.demand import Demand
+from tests.forwarding_inputs import declared
 from tests.placement_fixture import network_of
+from tests.prepared import prepare
 
 BOUNDARIES = (
-    ("netgraph_core", "FlowPolicy", 3, False),
-    ("netgraph_core", "Replace", 3, False),
-    ("netgraph_core", "apply_actions", 1, True),
-    ("ngraph.analysis.placement", "required_outputs", 1, False),
-    ("ngraph.analysis.placement", "PlacementRow", 3, False),
-    ("ngraph.analysis.costs", "cost_distribution", 3, False),
-    ("ngraph.analysis.placement", "placement_totals", 1, False),
-    ("ngraph.analysis.placement", "CaseState", 1, False),
-    ("ngraph.analysis.placement", "CaseResult", 1, False),
-    ("ngraph.analysis.placement", "analysis_metadata", 1, False),
-    ("ngraph.analysis.placement", "PlacementAnalysis", 1, False),
+    ("netgraph_core", "Claim", 3, False),
+    ("netgraph_core", "LspSet", 1, False),
+    ("netgraph_core", "place_priority", 1, True),
+    ("netgraph_core", "OutputOptions", 1, False),
+    ("ngraph.analysis.placement", "_Draw", 3, False),
+    ("ngraph.analysis.placement_values", "_placement_cost_distribution", 3, False),
+    ("ngraph.analysis.placement", "_Evaluation", 1, False),
+    ("ngraph.analysis.placement_values", "EdgeValues", 1, False),
+    ("ngraph.analysis.placement_values", "OutputValues", 1, False),
+    ("ngraph.analysis.placement_values", "PlacementAnalysis", 1, False),
     ("ngraph.analysis.placement", "schedule_cases", 1, True),
 )
 
@@ -38,40 +37,31 @@ def _prepared():
     )
     shortest = ngc.FlowPolicyConfig(routing=ngc.ShortestPaths())
     tunnels = ngc.FlowPolicyConfig(routing=ngc.DistributedTE(ngc.TunnelCount(1)))
+    by_name = {label: index for index, label in enumerate(network.node_names)}
     specs = tuple(
-        DemandSpec(
-            Selector("^S$"),
-            Selector("^T$"),
+        Demand(
+            f"owner-{index:02}",
             2,
-            shortest if index < 8 else tunnels,
-            id=f"owner-{index:02}",
+            Flow((by_name["S"],), (by_name["T"],)),
+            forwarding=declared(shortest if index < 8 else tunnels),
+            priority=int(index >= 8),
         )
         for index in range(16)
     )
-    return prepare(
-        Scenario(
-            network,
-            demand_sets={"load": DemandSet("load", specs)},
-            units=UnitsSettings(1),
-        ),
-        demand_sets=("load",),
-    )
+    return prepare(network, demands={"load": specs}, units=UnitsSettings(1))
 
 
 def _assert_answer(value):
-    assert len(value.cases) >= 3
-    assert sum(case.case.occurrences for case in value.cases) == 64
-    for case in value.cases:
-        state = case.states["converged"]
-        assert [row.id for row in state.rows] == [
-            f"owner-{index:02}|0" for index in range(16)
-        ]
-        assert [row.result.delivered for row in state.rows] == [2] * 6 + [0] * 10
-        assert state.totals.reference_request_units == 32
-        assert state.totals.delivered_units == 12
-        assert state.totals.reference_shortfall_units == 20
-        assert state.totals.source_drop_units == state.totals.edge_drop_units == 0
-        assert not state.totals.feasible
+    assert len(value.cases) == 65
+    assert [case.nodes for case in value.cases] == [
+        (),
+        *((i % 6,) for i in range(64)),
+    ]
+    assert [row.demand for row in value.rows] == [f"owner-{i:02}" for i in range(16)]
+    # Eight equal asks of two share twelve units before any tunnel starts.
+    assert value.delivered.tolist() == [[2] * 4 + [1] * 4 + [0] * 8] * 65
+    assert value.reference.tolist() == [2] * 16
+    assert not value.source_drops.any() and not value.edge_drops.any()
 
 
 @pytest.mark.parametrize("boundary", BOUNDARIES, ids=lambda row: row[0] + "." + row[1])
@@ -79,55 +69,30 @@ def _assert_answer(value):
 @pytest.mark.parametrize("workers", [1, 2])
 def test_publication_fault_cleanup_and_retry(boundary, warm, workers, monkeypatch):
     prepared = _prepared()
-    policy = FailurePolicy(
-        modes=[FailureMode(1, [FailureRule("node", mode="choice", path="^N")])]
-    )
-    query = PlacementQuery(
-        prepared.demand_sets["load"],
-        failures=FailureRequest(policy, 64, 42),
-        workers=workers,
-        outputs=ngc.OutputOptions(edge_flows=True, edge_reservations=True),
-        export_cost_distribution=True,
-    )
-    original_ledger, original_policy, original_apply = (
-        ngc.FlowLedger,
-        ngc.FlowPolicy,
-        ngc.apply_actions,
-    )
-    ledgers, owners, snapshots, published, threads = [], [], [], [], []
+    cases = (Case(), *(Case(nodes=(i % 6,)) for i in range(64)))
+    query = PlacementQuery("load")
+    flags = Outputs(edge_flows=True, edge_reservations=True, cost_distribution=True)
+    original_place = ngc.place_priority
+    inputs, snapshots, published, threads = [], [], [], []
     lock = Lock()
 
-    def ledger(*args, **kwargs):
-        value = original_ledger(*args, **kwargs)
-        ledgers.append(value)
-        return value
+    def place(*args, **kwargs):
+        budgets = tuple(kwargs[key] for key in ("service", "reservable"))
+        inputs.extend((budget, budget.copy()) for budget in budgets)
+        result = original_place(*args, **kwargs)
+        snapshots.extend(result.rows.values())
+        return result
 
-    def owner(*args, **kwargs):
-        value = original_policy(*args, **kwargs)
-        owners.append(value)
-        return value
-
-    def apply(*args, **kwargs):
-        value = original_apply(*args, **kwargs)
-        snapshots.extend(value)
-        return value
-
-    monkeypatch.setattr(ngc, "FlowLedger", ledger)
-    monkeypatch.setattr(ngc, "FlowPolicy", owner)
-    monkeypatch.setattr(ngc, "apply_actions", apply)
+    monkeypatch.setattr(ngc, "place_priority", place)
 
     def invoke():
         threads.append(get_ident())
-        value = place(prepared, query)
+        value = query.run(prepared, cases=cases, workers=workers, outputs=flags)
         published.append(value)
         return value
 
     module_name, name, ordinal, after = boundary
-    target = (
-        original_policy
-        if module_name == "policy"
-        else importlib.import_module(module_name)
-    )
+    target = importlib.import_module(module_name)
     original = getattr(target, name)
     calls, fired = 0, False
 
@@ -158,74 +123,54 @@ def test_publication_fault_cleanup_and_retry(boundary, warm, workers, monkeypatc
                 executor.submit(invoke).result(timeout=30)
         assert fired and calls >= ordinal
         assert len(published) == count_before
-        assert all(
-            not any(value.carried()) and not any(value.reserved()) for value in ledgers
-        )
-        assert all(value.program is None and value.records() == [] for value in owners)
+        assert all((current == before).all() for current, before in inputs)
         _assert_answer(executor.submit(invoke).result(timeout=30))
     assert len(set(threads)) == 1
-    assert ledgers and owners and snapshots
-    assert all(
-        not any(value.carried()) and not any(value.reserved()) for value in ledgers
-    )
-    assert all(value.program is None and value.records() == [] for value in owners)
-    # Captured native result arrays remain valid after every owner is removed.
+    assert inputs and snapshots
+    assert all((current == before).all() for current, before in inputs)
+    # Native result arrays outlive the private placement transaction.
     assert any(value.delivered == 2 for value in snapshots)
     for value in snapshots:
         assert value.edge_flows is not None and value.edge_reservations is not None
         assert sum(int(amount) for amount in value.edge_flows) == 2 * value.delivered
 
 
-def test_each_case_places_on_its_own_ledger_with_workers_equal_to_one(monkeypatch):
-    # Cases are independent questions: one private ledger per case and state, never one
-    # ledger reused across the cases a worker runs (results would not show it: every
-    # owner is removed after its case).
+def test_each_case_enters_its_own_native_priority_call(monkeypatch):
+    # Cases are independent, with no mutable placement state shared by calls.
     from ngraph.analysis import placement
 
     network = network_of([("S", "T", 4, 1), ("S", "R", 4, 1), ("R", "T", 4, 1)])
     prepared = prepare(
-        Scenario(
-            network,
-            demand_sets={
-                "load": DemandSet(
-                    "load", (DemandSpec(Selector("^S$"), Selector("^T$"), 6),)
-                )
-            },
-            units=UnitsSettings(1),
-        ),
-        demand_sets=("load",),
+        network,
+        demands={
+            "load": (
+                Demand(
+                    "load|0",
+                    6,
+                    Flow((1,), (2,)),
+                    forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+                ),
+            )
+        },
+        units=UnitsSettings(1),
     )
-    failures = FailureRequest(
-        FailurePolicy(
-            modes=[FailureMode(1, [FailureRule("link", mode="choice", count=1)])]
-        ),
-        30,
-        7,
-    )
-    real = ngc.FlowLedger
+    cases = (Case(), *(Case(links=(i,)) for i in range(3)))
+    real = ngc.place_priority
     created = []
     lock = Lock()
 
-    def ledger(graph):
-        value = real(graph)
+    def place(graph, *args, **kwargs):
+        value = real(graph, *args, **kwargs)
         with lock:
             created.append((get_ident(), value))
         return value
 
-    monkeypatch.setattr(placement.ngc, "FlowLedger", ledger)
+    monkeypatch.setattr(placement.ngc, "place_priority", place)
 
     def answers(workers):
         created.clear()
-        result = place(
-            prepared,
-            PlacementQuery(
-                prepared.demand_sets["load"], failures=failures, workers=workers
-            ),
-        )
-        return result, [
-            (c.case.id, [r.result.delivered for r in c.states["converged"].rows])
-            for c in result.cases
-        ]
+        result = PlacementQuery("load").run(prepared, cases=cases, workers=workers)
+        return result, result.delivered.tolist()
 
     serial, serial_rows = answers(1)
     assert len(serial.cases) == 4  # baseline and each of the three single-link failures

@@ -13,6 +13,7 @@ from tests.controller.helpers import (
     demand,
     filling_oracle,
     fluid_column,
+    labels,
     lossless_oracle,
     native_graph,
     prepared,
@@ -32,9 +33,12 @@ def alone_of(column, capacity):
 
 def test_a_hand_column_through_a_finalized_downstream_row():
     prep = prepared(STACKED, STACKED_DOMAIN, STACKED_EDGE, [demand("^S$", "^T$", 1)])
-    topology = prep.topology
+    topology = prep._topology
     graph = topology.graph
-    by_link = {link: ids[0] for link, ids in topology.edges_by_link.items()}
+    by_link = {
+        link: int(ids[0])
+        for link, ids in zip(labels(prep.network), topology.link_edges, strict=True)
+    }
     rows = {
         topology.node_id_by_name["U"]: [(by_link["U|A|0"], 1), (by_link["U|B|0"], 2)],
         **{
@@ -290,7 +294,7 @@ def test_filling_events_continue_for_members_not_yet_frozen():
     }
 
 
-def test_members_that_carry_nothing_alone_get_zero():
+def test_members_that_carry_nothing_alone_get_zero(eligible_zero_service):
     links = [
         ("R", "X1", 0),
         ("R", "X2", 10),
@@ -446,7 +450,7 @@ def test_next_hop_tables_never_need_a_refusal_and_forward_as_the_oracle_says():
             continue
         domain = "^n\\d+$"
         prep = prepared(links, domain, "^(S|T)$", [demand("^S$", "^T$", 1000)])
-        topology = prep.topology
+        topology = prep._topology
         graph = topology.graph
         sources, targets = graph.edge_sources(), graph.edge_destinations()
         value = table(prep, "T")

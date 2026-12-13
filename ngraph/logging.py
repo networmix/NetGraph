@@ -24,14 +24,11 @@ def setup_root_logger(
     format_string: Optional[str] = None,
     handler: Optional[logging.Handler] = None,
 ) -> None:
-    """Set up the root NetGraph logger with a single handler.
+    """Configure the `ngraph` logger once.
 
-    Subsequent calls leave the existing handlers in place.
-
-    Args:
-        level: Logging level (default: INFO).
-        format_string: Custom format string (optional).
-        handler: Custom handler (optional, defaults to StreamHandler(sys.stderr)).
+    The first call replaces existing handlers with `handler` (stderr by default),
+    sets its formatter and sets the logger level. Later calls do nothing.
+    Records also propagate to the application's root logger.
     """
     global _ROOT_LOGGER_CONFIGURED
 
@@ -47,7 +44,7 @@ def setup_root_logger(
     if format_string is None:
         format_string = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 
-    # Default to stderr so machine-readable stdout (e.g. `ngraph run --stdout`)
+    # Default to stderr so machine-readable stdout (e.g. `ngraph run -r -`)
     # stays free of log lines.
     if handler is None:
         handler = logging.StreamHandler(sys.stderr)
@@ -64,18 +61,10 @@ def setup_root_logger(
 
 
 def get_logger(name: str) -> logging.Logger:
-    """Get a logger under NetGraph's logging hierarchy.
+    """Return the logger named `name` and reset its level to `logging.NOTSET`.
 
-    It configures nothing: handlers and
-    levels are inherited from the root 'ngraph' logger, which is configured
-    only when an application calls setup_root_logger() (directly or via
-    set_global_log_level()).
-
-    Args:
-        name: Logger name (typically __name__ from calling module).
-
-    Returns:
-        Logger instance inheriting from the root ngraph logger.
+    Use a name under `ngraph` to inherit the package's logging level.
+    The name is passed unchanged to `logging.getLogger`.
     """
     logger = logging.getLogger(name)
 
@@ -86,14 +75,10 @@ def get_logger(name: str) -> logging.Logger:
 
 
 def set_global_log_level(level: int) -> None:
-    """Set the log level for all NetGraph loggers.
+    """Set the level on the `ngraph` logger and its handlers.
 
-    Installs the default console handler via setup_root_logger() if logging
-    has not been configured yet. Intended for applications (e.g. the CLI);
-    library code never calls this implicitly.
-
-    Args:
-        level: Logging level (e.g., logging.DEBUG, logging.INFO).
+    The first call installs the default stderr handler if `setup_root_logger`
+    has not yet run.
     """
     # Install the console handler for applications that only call this
     setup_root_logger(level=level)

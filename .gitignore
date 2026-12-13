@@ -128,7 +128,6 @@ exports/
 # Temporary analysis & CLI output
 *_results.json
 results*.json
-!ngraph/schemas/results.json
 scratch/
 temp/
 temporary/

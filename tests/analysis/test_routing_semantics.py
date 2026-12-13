@@ -5,13 +5,13 @@ from fractions import Fraction
 import netgraph_core as ngc
 import pytest
 
-from ngraph.analysis.capacity import CapacityQuery, capacity
-from ngraph.analysis.failures import FailureRequest
+from ngraph import Case, Flow, Outputs
+from ngraph.analysis.capacity import CapacityQuery
 from ngraph.analysis.units import UnitsSettings
-from ngraph.model.failure import FailureMode, FailurePolicy, FailureRule
-from ngraph.model.selectors import Selector
-from ngraph.scenario import Scenario, prepare
+from tests.controller.helpers import labels
+from tests.forwarding_inputs import declared
 from tests.placement_fixture import demand, matrix, network_of
+from tests.prepared import prepare
 
 
 def _parallel(capacities=(10, 30, 50), costs=(1, 1, 1)):
@@ -48,64 +48,51 @@ def _config(model):
 
 
 def _prepare(network):
-    return prepare(Scenario(network, units=UnitsSettings(1)))
+    return prepare(network, units=UnitsSettings(1))
 
 
-def _row(prepared, model, *, costs=False, exclude=None):
-    failures = (
-        None
-        if exclude is None
-        else FailureRequest(
-            FailurePolicy(
-                modes=[FailureMode(1, [FailureRule("node", path=f"^{exclude}$")])]
-            ),
-            1,
-            42,
-        )
+def _capacity(prepared, model, *, costs=False, exclude=None):
+    names = prepared.network.node_names.tolist()
+    cases = (
+        (Case(),) if exclude is None else (Case(), Case(nodes=(names.index(exclude),)))
     )
-    value = capacity(
-        prepared,
-        CapacityQuery(
-            Selector("^S$"),
-            Selector("^T$"),
-            _config(model),
-            workers=1,
-            failures=failures,
-            export_cost_distribution=costs,
-        ),
-    )
-    return value.cases[-1].states["converged"].rows[0]
+    value = CapacityQuery(
+        (Flow((names.index("S"),), (names.index("T"),)),), declared(_config(model))
+    ).run(prepared, cases=cases, workers=1, outputs=Outputs(cost_distribution=costs))
+    return value
 
 
 class TestECMPvsWCMPSemantics:
     def test_ecmp_equal_split_on_unbalanced_paths(self):
-        row = _row(_prepare(_parallel()), "ecmp", costs=True)
-        assert row.result.delivered == 30
+        row = _capacity(_prepare(_parallel()), "ecmp", costs=True)
+        assert row.delivered[-1, 0] == 30
         assert [
-            (bin.cost, bin.delivered_units) for bin in row.cost_distribution.bins
+            (bin.cost, bin.delivered_units)
+            for bin in row.outputs.cost_distribution[-1, 0].bins
         ] == [(2, 30)]
 
     def test_wcmp_proportional_split_on_unbalanced_paths(self):
-        assert _row(_prepare(_parallel()), "wcmp").result.delivered == 90
+        assert _capacity(_prepare(_parallel()), "wcmp").delivered[-1, 0] == 90
 
     def test_ecmp_vs_wcmp_utilization_gap(self):
         prepared = _prepare(_parallel())
-        assert _row(prepared, "ecmp").result.delivered == 30
-        assert _row(prepared, "wcmp").result.delivered == 90
+        assert _capacity(prepared, "ecmp").delivered[-1, 0] == 30
+        assert _capacity(prepared, "wcmp").delivered[-1, 0] == 90
 
 
 class TestShortestAndController:
     def test_shortest_models_use_only_lowest_cost_support(self):
         prepared = _prepare(_multi_tier())
-        assert _row(prepared, "ecmp").result.delivered == 40
-        assert _row(prepared, "wcmp").result.delivered == 60
-        assert _row(prepared, "shortest_controller").result.delivered == 60
+        assert _capacity(prepared, "ecmp").delivered[-1, 0] == 40
+        assert _capacity(prepared, "wcmp").delivered[-1, 0] == 60
+        assert _capacity(prepared, "shortest_controller").delivered[-1, 0] == 60
 
     def test_controller_uses_all_available_path_costs(self):
-        row = _row(_prepare(_multi_tier()), "controller", costs=True)
-        assert row.result.delivered == 150
+        row = _capacity(_prepare(_multi_tier()), "controller", costs=True)
+        assert row.delivered[-1, 0] == 150
         assert [
-            (bin.marginal_cost, bin.units) for bin in row.cost_distribution.bins
+            (bin.marginal_cost, bin.units)
+            for bin in row.outputs.cost_distribution[-1, 0].bins
         ] == [(10, 60), (20, 90)]
 
 
@@ -115,31 +102,31 @@ class TestCombinedSemantics:
         [("ecmp", 40), ("wcmp", 60), ("shortest_controller", 60), ("controller", 150)],
     )
     def test_semantic_combinations_on_multi_tier(self, model, expected):
-        assert _row(_prepare(_multi_tier()), model).result.delivered == expected
+        assert _capacity(_prepare(_multi_tier()), model).delivered[-1, 0] == expected
 
     @pytest.mark.parametrize(
         "model,expected",
         [("ecmp", 30), ("wcmp", 90), ("shortest_controller", 90), ("controller", 90)],
     )
     def test_semantic_combinations_on_parallel_paths(self, model, expected):
-        assert _row(_prepare(_parallel()), model).result.delivered == expected
+        assert _capacity(_prepare(_parallel()), model).delivered[-1, 0] == expected
 
 
 class TestCapacityBlindShortest:
     @pytest.mark.parametrize("model", ["ecmp", "wcmp"])
     def test_saturated_shortest_path(self, model):
-        prepared = _prepare(_parallel((0, 100), (1, 2)))
-        assert _row(prepared, model).result.delivered == 0
-        assert _row(prepared, "controller").result.delivered == 100
+        prepared = _prepare(_parallel((1, 100), (1, 2)))
+        assert _capacity(prepared, model).delivered[-1, 0] == 1
+        assert _capacity(prepared, "controller").delivered[-1, 0] == 101
 
     @pytest.mark.parametrize("model,expected", [("ecmp", 30), ("wcmp", 90)])
     def test_unbalanced_paths(self, model, expected):
-        assert _row(_prepare(_parallel()), model).result.delivered == expected
+        assert _capacity(_prepare(_parallel()), model).delivered[-1, 0] == expected
 
     def test_available_detour_requires_controller_model(self):
-        prepared = _prepare(_parallel((0, 100), (1, 2)))
-        assert _row(prepared, "controller").result.delivered == 100
-        assert _row(prepared, "ecmp").result.delivered == 0
+        prepared = _prepare(_parallel((1, 100), (1, 2)))
+        assert _capacity(prepared, "controller").delivered[-1, 0] == 101
+        assert _capacity(prepared, "ecmp").delivered[-1, 0] == 1
 
 
 class TestAccountingValidation:
@@ -148,20 +135,22 @@ class TestAccountingValidation:
         [("ecmp", 40), ("wcmp", 60), ("shortest_controller", 60), ("controller", 150)],
     )
     def test_cost_distribution_sums_to_total_flow(self, model, expected):
-        row = _row(_prepare(_multi_tier()), model, costs=True)
+        row = _capacity(_prepare(_multi_tier()), model, costs=True)
         expected_costs = (
             [(10, 60), (20, 90)] if model == "controller" else [(10, expected)]
         )
         if model == "controller":
             actual = [
-                (bin.marginal_cost, bin.units) for bin in row.cost_distribution.bins
+                (bin.marginal_cost, bin.units)
+                for bin in row.outputs.cost_distribution[-1, 0].bins
             ]
         else:
             actual = [
-                (bin.cost, bin.delivered_units) for bin in row.cost_distribution.bins
+                (bin.cost, bin.delivered_units)
+                for bin in row.outputs.cost_distribution[-1, 0].bins
             ]
         assert actual == expected_costs
-        assert sum(amount for _, amount in actual) == row.result.delivered == expected
+        assert sum(amount for _, amount in actual) == row.delivered[-1, 0] == expected
 
     @pytest.mark.parametrize(
         "model,expected",
@@ -169,7 +158,7 @@ class TestAccountingValidation:
     )
     def test_flow_results_are_deterministic(self, model, expected):
         prepared = _prepare(_parallel())
-        assert [_row(prepared, model).result.delivered for _ in range(3)] == [
+        assert [_capacity(prepared, model).delivered[-1, 0] for _ in range(3)] == [
             expected
         ] * 3
 
@@ -197,7 +186,7 @@ class TestLimitedTunnels:
         config = ngc.FlowPolicyConfig(routing=routing)
         network = _parallel(capacities, tuple(range(1, len(capacities) + 1)))
         prepared, state = matrix(
-            network, [demand("^S$", "^T$", offer, config)], details=True, program=True
+            network, [demand("S", "T", offer, config)], details=True, program=True
         )
         result = state.rows[0].result
         assert result.plan.max_bandwidth_per_tunnel == uniform
@@ -206,7 +195,7 @@ class TestLimitedTunnels:
         tunnels = result.program.tunnels
         assert len(tunnels) == result.plan.tunnels_per_head == count
         branches = [
-            int(prepared.topology.edge_refs[tunnel.edges[0]].link.split("|")[1][1:])
+            int(labels(network)[tunnel.hops[0].link].split("|")[1][1:])
             for tunnel in tunnels
         ]
         assert set(branches) == set(range(len(capacities) - count, len(capacities)))
@@ -236,12 +225,12 @@ class TestPreparedReuse:
     def test_multiple_flow_calls_same_prepared_topology(self):
         prepared = _prepare(_multi_tier())
         assert [
-            _row(prepared, model).result.delivered
+            _capacity(prepared, model).delivered[-1, 0]
             for model in ("wcmp", "ecmp", "controller", "wcmp")
         ] == [60, 40, 150, 60]
 
     def test_exclusions_with_same_prepared_topology(self):
         prepared = _prepare(_multi_tier())
-        assert _row(prepared, "controller").result.delivered == 150
-        assert _row(prepared, "controller", exclude="M0").result.delivered == 130
-        assert _row(prepared, "controller").result.delivered == 150
+        assert _capacity(prepared, "controller").delivered[-1, 0] == 150
+        assert _capacity(prepared, "controller", exclude="M0").delivered[-1, 0] == 130
+        assert _capacity(prepared, "controller").delivered[-1, 0] == 150

@@ -1,1 +1,1 @@
-"""Preparation and direct native analysis operations."""
+"""Internal preparation and native analysis operations."""

@@ -3,18 +3,19 @@
 import netgraph_core as ngc
 import pytest
 
-from ngraph import DemandSet, DemandSpec, Link, Network, Node, Selector
-from ngraph.analysis.demands import resolve_demands
+import ngraph as ng
+from ngraph import Flow
 from ngraph.analysis.placement import policy_roster, remove_policies, replace_matrix
-from tests.prepared import prepare_network
+from ngraph.analysis.units import UnitsSettings
+from ngraph.model._typed_network import Network
+from ngraph.model.demand import Demand
+from tests.forwarding_inputs import declared
+from tests.prepared import prepare, prepare_network
 
 
 def fixture(kind):
-    network = Network(nodes={name: Node(name) for name in ("s", "t")})
-    network.add_link(Link("s", "t", 4, 3))
-    network.add_link(Link("s", "t", 4, 5))
+    network = Network(("s", "t"), (0, 0), (1, 1), (4, 4), (3, 5))
     prepared = prepare_network(network)
-    topology = prepared.topology
     if kind in ("t1", "t1-lossy"):
         model = ngc.DistributedTE(ngc.TunnelCount(2))
     elif kind == "t2":
@@ -23,41 +24,37 @@ def fixture(kind):
             tunnel_count=ngc.TunnelCount(2),
         )
     elif kind == "pinned":
-        program = ngc.ForwardingProgram.from_routes(
-            topology.graph,
-            [0],
-            [1],
-            [
-                ngc.RouteDefinition(0, ngc.Path(topology.graph, [[edge]]))
-                for edge in (0, 1)
-            ],
+        model = ng.ForwardingModel(
+            ng.PinnedRoutes(("first", "second")),
+            routes={
+                "first": ng.RouteSpec(links=(0,), head=0),
+                "second": ng.RouteSpec(links=(1,), head=0),
+            },
         )
-        model = ngc.Pinned(program)
     elif kind == "controller":
         model = ngc.CentralizedTE(source_allocation=ngc.SourceAllocation.OPTIMIZED)
     else:
         assert kind == "spf"
         model = ngc.ShortestPaths()
-    demands = resolve_demands(
-        prepared,
-        DemandSet(
-            "load",
-            (
-                DemandSpec(
-                    Selector("^s$"),
-                    Selector("^t$"),
-                    3,
-                    ngc.FlowPolicyConfig(
-                        routing=model,
-                        admission=ngc.Admission.LOSSY
-                        if kind == "t1-lossy"
-                        else ngc.Admission.LOSSLESS,
-                    ),
-                ),
-            ),
-        ),
+    config = (
+        model
+        if kind == "pinned"
+        else ngc.FlowPolicyConfig(
+            routing=model,
+            admission=ngc.Admission.LOSSY
+            if kind == "t1-lossy"
+            else ngc.Admission.LOSSLESS,
+        )
     )
-    ledger, policies = policy_roster(topology, demands.demands, topology.disabled)
+    demands = prepare(
+        prepared.network,
+        units=UnitsSettings(prepared.q),
+        demands={
+            "load": (Demand("test", 3, Flow((0,), (1,)), forwarding=declared(config)),)
+        },
+    ).rosters["load"]
+    topology = demands._topology
+    ledger, policies = policy_roster(topology, demands._demands, topology.disabled)
     return topology, ledger, policies
 
 
@@ -108,11 +105,12 @@ def oracle(kind):
         assert len({record.flow_id for record in records}) == len(records)
         assert len({record.policy_id for record in records}) == 1
         policy_id = records[0].policy_id
+        ledger_id = records[0].flow_id[0]
         for record, (_, _, edge) in zip(records, entries, strict=True):
             assert type(record.policy_id) is int
             assert type(record.flow_id) is tuple and len(record.flow_id) == 2
             assert all(type(part) is int for part in record.flow_id)
-            assert record.flow_id[0] == ledger.uid()
+            assert record.flow_id[0] == ledger_id
             assert ledger.record(record.flow_id).flow_id == record.flow_id
             assert policies[0].record(record.flow_id).policy_id == record.policy_id
             foreign = ngc.FlowLedger(topology.graph)

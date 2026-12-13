@@ -1,0 +1,684 @@
+"""A mesh installs one set per pair, not one per fair claimant."""
+
+from collections import Counter
+
+import pytest
+
+import ngraph as ng
+from ngraph.analysis.max_scale import MaxScaleQuery
+from ngraph.analysis.placement import PlacementQuery
+from ngraph.analysis.units import UnitsSettings
+from ngraph.model._typed_network import Network
+from ngraph.model.demand import Demand
+from tests.prepared import prepare as ng_prepare
+from tests.prepared import run_scale
+
+
+def _place(net, demands):
+    prepared = ng_prepare(net, demands={"d": demands}, units=UnitsSettings(1))
+    return PlacementQuery("d").run(
+        prepared,
+        workers=1,
+        outputs=ng.Outputs(
+            forwarding=True,
+            loads=True,
+            plan=True,
+            by_tunnel=True,
+            edge_reservations=True,
+            edge_flows=True,
+            drops_by_edge=True,
+        ),
+    )
+
+
+def _set(programs):
+    return {
+        (t.head, t.destination, t.local_index, t.hops)
+        for program in programs
+        for t in program.tunnels
+    }
+
+
+def _rows(mesh, flow, rates):
+    return tuple(
+        Demand(name, rate, flow, mesh)
+        for name, rate in zip(("web", "web2"), rates, strict=False)
+    )
+
+
+def test_same_pair_uses_one_declared_count():
+    net = Network(("s", "t"), (0, 0), (1, 1), (32, 32), (1, 1))
+    mesh = ng.Mesh("gold", 16, ng.CentralizedTE("equal"))
+    result = _place(net, _rows(mesh, ng.Flow((0,), (1,)), (32, 32)))
+    forward = result.outputs.forwarding[0]
+    assert len(_set(forward.programs)) == 16
+    assert [len(row.tunnels) for row in forward.programs] == [16, 16]
+    assert result.delivered.tolist() == [[32, 32]]
+    assert result.outputs.loads.tolist() == [[[32, 0], [32, 0]]]
+    assert forward._run().delivered.tolist() == [[32, 32]]
+
+
+@pytest.mark.parametrize("routing", [ng.CentralizedTE("equal"), ng.DistributedTE()])
+def test_shared_set_keeps_two_labelled_claims(routing):
+    net = Network(("s", "t"), (0, 0), (1, 1), (200, 200), (1, 1))
+    mesh = ng.Mesh("gold", 2, routing)
+    result = _place(net, _rows(mesh, ng.Flow((0,), (1,)), (300, 200)))
+    assert result.delivered.tolist() == [[240, 160]]
+    left, right = result.outputs.by_tunnel[0]
+    assert [t.assigned for t in left] == [120, 120]
+    assert [t.assigned for t in right] == [80, 80]
+    assert result.outputs.loads.tolist() == [[[200, 0], [200, 0]]]
+    assert len(_set(result.outputs.forwarding[0].programs)) == 2
+
+
+def test_indivisible_rows_use_the_shared_set_split_once():
+    net = Network(("s", "t"), (0, 0), (1, 1), (1, 1), (1, 1))
+    mesh = ng.Mesh("gold", 2, ng.CentralizedTE("equal"))
+    result = _place(net, _rows(mesh, ng.Flow((0,), (1,)), (1, 1)))
+    assert result.delivered.tolist() == [[1, 1]]
+    assert result.outputs.loads.tolist() == [[[1, 0], [1, 0]]]
+    assert [tuple(t.assigned for t in row) for row in result.outputs.by_tunnel[0]] == [
+        (1, 0),
+        (0, 1),
+    ]
+
+
+def test_equal_source_overlap_uses_one_set_at_common_head():
+    net = Network(
+        ("S0", "S1", "S2", "T"), (0, 1, 2), (3, 3, 3), (10, 10, 10), (1, 1, 1)
+    )
+    mesh = ng.Mesh("gold", 2, ng.CentralizedTE("equal"))
+    rows = (
+        Demand("a", 4, ng.Flow((0, 1), (3,)), mesh),
+        Demand("b", 4, ng.Flow((1, 2), (3,)), mesh),
+    )
+    result = _place(net, rows)
+    forward = result.outputs.forwarding[0]
+    assert Counter((head, tail) for head, tail, _, _ in _set(forward.programs)) == {
+        (0, 3): 2,
+        (1, 3): 2,
+        (2, 3): 2,
+    }
+    assert result.delivered.tolist() == [[4, 4]]
+    assert result.outputs.loads.tolist() == [[[2, 0], [4, 0], [2, 0]]]
+
+
+def test_optimized_rows_use_one_pool_and_attribute_the_same_ingress():
+    net = Network(("S0", "S1", "T"), (0, 1), (2, 2), (4, 4), (1, 1))
+    mesh = ng.Mesh("gold", 1, ng.CentralizedTE("optimized"))
+    result = _place(net, _rows(mesh, ng.Flow((0, 1), (2,)), (2, 2)))
+    forward = result.outputs.forwarding[0]
+    ((head, tail, entry, hops),) = _set(forward.programs)
+    assert (head, tail, hops) == (
+        ng.PoolHead(0),
+        2,
+        (ng.SyntheticIngress(0, 0), ng.DirectedLink(0, 0)),
+    )
+    assert result.ingress == (ng.SyntheticIngress(0, 0), ng.SyntheticIngress(0, 1))
+    assert result.outputs.edge_flows.ingress.tolist() == [[[2, 0], [2, 0]]]
+    assert [[t.entry_id, t.assigned] for (t,) in result.outputs.by_tunnel[0]] == [
+        [entry, 2],
+        [entry, 2],
+    ]
+    assert result.outputs.loads.tolist() == [[[4, 0], [0, 0]]]
+    assert forward._run().delivered.tolist() == [[2, 2]]
+
+
+@pytest.mark.parametrize("admission", ["controlled", "none"])
+@pytest.mark.parametrize("pooled", [False, True])
+def test_combine_keeps_one_claim_and_installs_each_tail(admission, pooled):
+    net = Network(("S", "T0", "T1", "S2"), (0, 0), (1, 2), (1, 10), (1, 1))
+    mesh = ng.Mesh("gold", 1, ng.CentralizedTE("optimized"), admission=admission)
+    row = Demand("combine", 10, ng.Flow((0, 3) if pooled else (0,), (1, 2)), mesh)
+    result = _place(net, (row,))
+    (program,) = result.outputs.forwarding[0].programs
+    assert [t.destination for t in program.tunnels] == [1, 2]
+    if pooled:
+        assert [t.head for t in program.tunnels] == [ng.PoolHead(0), ng.PoolHead(0)]
+        assert {(edge.owner, edge.source, edge.tail) for edge in result.ingress} == {
+            (0, source, tail) for source in (0, 3) for tail in (1, 2)
+        }
+    # At equal metrics the controlled turn uses the earlier one-unit set,
+    # then its other nine units use the larger set. None binds by full offer.
+    expected = [1, 9] if admission == "controlled" else [0, 10]
+    assert [t.delivered for t in result.outputs.by_tunnel[0, 0]] == expected
+    assert result.delivered.tolist() == [[10]]
+    assert result.outputs.loads.tolist() == [[[units, 0] for units in expected]]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_reservations_follow_pair_address_not_demand_order(reverse):
+    names = ("s", "middle", "a" if not reverse else "z", "z" if not reverse else "a")
+    net = Network(names, (0, 1, 1), (1, 2, 3), (10, 10, 10), (1, 1, 1))
+    mesh = ng.Mesh("gold", 1, ng.DistributedTE(), admission="none")
+    rows = (
+        Demand("first", 6, ng.Flow((0,), (3,)), mesh),
+        Demand("second", 6, ng.Flow((0,), (2,)), mesh),
+    )
+    result = _place(net, rows)
+    assert result.delivered.tolist() == ([[6, 0]] if reverse else [[0, 6]])
+    assert result.source_drops.tolist() == ([[0, 6]] if reverse else [[6, 0]])
+    assert result.outputs.edge_reservations.links[0, :, 0, 0].tolist() == (
+        [6, 0] if reverse else [0, 6]
+    )
+
+
+def test_nonreserving_sets_both_plan_from_priority_entry():
+    net = Network(("s", "m", "a", "z"), (0, 1, 1), (1, 2, 3), (10, 10, 10), (1, 1, 1))
+    mesh = ng.Mesh("gold", 1, ng.CentralizedTE("equal"), admission="none")
+    rows = (
+        Demand("first", 10, ng.Flow((0,), (3,)), mesh),
+        Demand("second", 10, ng.Flow((0,), (2,)), mesh),
+    )
+    result = _place(net, rows)
+    assert result.delivered.tolist() == [[5, 5]]
+    assert result.edge_drops.tolist() == [[5, 5]]
+    assert result.source_drops.tolist() == [[0, 0]]
+    assert result.outputs.edge_reservations.links.sum() == 0
+
+
+@pytest.mark.parametrize(
+    ("admission", "delivered", "unassigned"),
+    [
+        ("controlled", 5, 0),
+        ("none", 0, 10),
+    ],
+)
+def test_reservation_design_follows_admission(admission, delivered, unassigned):
+    net = Network(("s", "t"), (0,), (1,), (5,), (1,))
+    mesh = ng.Mesh("gold", 1, ng.DistributedTE(), admission=admission)
+    result = _place(net, (Demand("web", 10, ng.Flow((0,), (1,)), mesh),))
+    assert result.delivered.tolist() == [[delivered]]
+    assert result.source_drops.tolist() == [[unassigned]]
+    assert result.outputs.edge_reservations.links[0, 0, 0, 0] == delivered
+
+
+def test_only_the_failed_reservation_share_drops_at_the_source():
+    net = Network(("s", "t"), (0,), (1,), (6,), (1,))
+    mesh = ng.Mesh("gold", 2, ng.DistributedTE(), admission="none")
+    result = _place(net, (Demand("web", 10, ng.Flow((0,), (1,)), mesh),))
+    assert result.delivered.tolist() == [[5]]
+    assert result.source_drops.tolist() == [[5]]
+    assert result.edge_drops.tolist() == [[0]]
+    assert [t.status for t in result.outputs.by_tunnel[0, 0]] == [
+        "up",
+        "insufficient_bandwidth",
+    ]
+
+
+def test_nonreserving_count_requires_one_whole_unit_per_lsp():
+    net = Network(("s", "t"), (0,), (1,), (10,), (1,))
+    mesh = ng.Mesh("gold", 16, ng.CentralizedTE("optimized"))
+    result = _place(net, (Demand("web", 10, ng.Flow((0,), (1,)), mesh),))
+    assert result.delivered.tolist() == [[0]]
+    assert result.outputs.plan[0, 0].insufficient_resolution
+
+
+def test_shared_widest_bound_counts_the_only_lsp_once():
+    net = Network(("s", "t"), (0, 0), (1, 1), (5, 5), (1, 1))
+    mesh = ng.Mesh("gold", 1, ng.CentralizedTE("equal"))
+    result = _place(net, _rows(mesh, ng.Flow((0,), (1,)), (5, 5)))
+    assert result.delivered.tolist() == [[3, 2]]
+
+
+def test_overlapping_combined_tails_lay_the_common_set_once():
+    net = Network(("S", "T0", "T1", "T2"), (0, 0, 0), (1, 2, 3), (1, 20, 1), (1, 1, 1))
+    mesh = ng.Mesh("gold", 1, ng.CentralizedTE("equal"))
+    result = _place(
+        net,
+        (
+            Demand("a", 10, ng.Flow((0,), (1, 2)), mesh),
+            Demand("b", 10, ng.Flow((0,), (2, 3)), mesh),
+        ),
+    )
+    assert Counter(
+        tail for _, tail, _, _ in _set(result.outputs.forwarding[0].programs)
+    ) == {
+        1: 1,
+        2: 1,
+        3: 1,
+    }
+    assert result.delivered.tolist() == [[10, 10]]
+    assert result.outputs.loads.tolist() == [[[1, 0], [19, 0], [0, 0]]]
+
+
+def test_controlled_nonreserving_sets_do_not_design_against_one_another():
+    # An ordered setup would put one of the 8-unit asks on the direct detour.
+    # On the common entry state both sets choose the cheaper 10-unit trunk.
+    net = Network(
+        ("s", "m", "a", "z"),
+        (0, 1, 1, 0, 0),
+        (1, 2, 3, 2, 3),
+        (10, 10, 10, 10, 10),
+        (1, 1, 1, 10, 10),
+    )
+    mesh = ng.Mesh("gold", 1, ng.CentralizedTE("equal"))
+    result = _place(
+        net,
+        (
+            Demand("a", 8, ng.Flow((0,), (2,)), mesh),
+            Demand("b", 8, ng.Flow((0,), (3,)), mesh),
+        ),
+    )
+    assert result.delivered.tolist() == [[5, 5]]
+    assert result.outputs.loads.tolist() == [[[10, 0], [5, 0], [5, 0], [0, 0], [0, 0]]]
+
+
+def test_wide_shared_offer_is_not_passed_as_one_native_controlled_request():
+    net = Network(("s", "t"), (0,), (1,), (2**60,), (1,))
+    mesh = ng.Mesh("gold", 1, ng.CentralizedTE("equal"))
+    result = _place(net, _rows(mesh, ng.Flow((0,), (1,)), (2**61, 2**61)))
+    assert result.delivered.tolist() == [[2**59, 2**59]]
+
+
+def test_combined_tail_can_be_transit_for_another_lsp_in_the_same_claim():
+    net = Network(("s", "a", "b"), (0, 0, 1), (1, 1, 2), (8, 9, 8), (1, 2, 1))
+    mesh = ng.Mesh("gold", 1, ng.CentralizedTE("equal"))
+    row = Demand("web", 17, ng.Flow((0,), (1, 2)), mesh)
+    result = _place(net, (row,))
+    assert result.delivered.tolist() == [[17]]
+    forward = result.outputs.forwarding[0]
+    (program,) = forward.programs
+    assert {t.destination: t.hops for t in program.tunnels} == {
+        1: (ng.DirectedLink(1, 0),),
+        2: (ng.DirectedLink(0, 0), ng.DirectedLink(2, 1)),
+    }
+    # The two pieces use disjoint paths. Clipping one path needs no
+    # sharing between pieces and must keep the original destination counts.
+    replay = forward._run(
+        cases=(ng.Case(capacities={0: 6}),), outputs=ng.Outputs(loads=True)
+    )
+    assert replay.delivered.tolist() == [[15]]
+    assert replay.edge_drops.tolist() == [[2]]
+    assert replay.outputs.loads.tolist() == [[[6, 0], [9, 0], [6, 0]]]
+
+
+def test_shared_pool_by_source_keeps_declared_sources_in_installed_delivery():
+    net = Network(("S0", "S1", "T"), (0, 1), (2, 2), (4, 4), (1, 1))
+    mesh = ng.Mesh("gold", 1, ng.CentralizedTE("optimized"))
+    demands = _rows(mesh, ng.Flow((0, 1), (2,)), (2, 2))
+    prepared = ng_prepare(net, demands={"d": demands}, units=UnitsSettings(1))
+    output = ng.Outputs(forwarding=True, by_source=True)
+    result = PlacementQuery("d").run(prepared, workers=1, outputs=output)
+    assert result.outputs.by_source.tolist() == [
+        [(ng.SourceFlow(ng.PoolHead(0), None, 2, 2, 0, 0),)] * 2
+    ]
+    replay = result.outputs.forwarding[0]._run(outputs=ng.Outputs(by_source=True))
+    assert replay.outputs.by_source.tolist() == [
+        [
+            (
+                ng.SourceFlow(0, 2, 2, 2, 0, 0),
+                ng.SourceFlow(1, 0, 0, 0, 0, 0),
+            )
+        ]
+        * 2
+    ]
+
+
+def test_wide_shared_offer_is_forwarded_without_merging_native_injections():
+    net = Network(("s", "t"), (0,), (1,), (2**60,), (1,))
+    mesh = ng.Mesh("gold", 1, ng.CentralizedTE("equal"), admission="none")
+    result = _place(net, _rows(mesh, ng.Flow((0,), (1,)), (2**61, 2**61)))
+    assert result.admitted.tolist() == [[2**61, 2**61]]
+    assert result.delivered.tolist() == [[2**59, 2**59]]
+    assert result.edge_drops.tolist() == [[2**61 - 2**59] * 2]
+    assert result.source_drops.tolist() == [[0, 0]]
+
+
+def test_contended_combined_crossing_refuses_at_the_demand():
+    net = Network(
+        ("s", "m", "a", "b"),
+        (0, 1, 1, 2),
+        (1, 2, 2, 3),
+        (30, 8, 9, 8),
+        (1, 1, 2, 1),
+    )
+    mesh = ng.Mesh("gold", 1, ng.CentralizedTE("equal"))
+    row = Demand("combine", 17, ng.Flow((0,), (2, 3)), mesh)
+    peer = Demand("other", 10, ng.Flow((0,), (1,)), mesh)
+    result = _place(net, (row, peer))
+    assert result.delivered.tolist() == [[17, 10]]
+    forward = result.outputs.forwarding[0]
+    assert forward._run().delivered.tolist() == [[17, 10]]
+    with pytest.raises(ng.InputError) as err:
+        forward._run(cases=(ng.Case(capacities={0: 4}),))
+    assert err.value.path == ("demands", "combine", "destinations")
+    assert err.value.reason == (
+        "mesh gold: an LSP to tail b passes tail a of the same combined destination. "
+        "Core cannot replay it as one claim on a congested direction. "
+        "Ask for the tails as separate demands or exclude the crossing"
+    )
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_wide_uncontrolled_t1_design_refuses_at_the_set(extra):
+    from fractions import Fraction
+
+    net = Network(("s", "t", "other"), (0, 0), (1, 2), (8, 8), (1, 1))
+    mesh = ng.Mesh("gold", 1, ng.DistributedTE(), admission="none")
+    q = Fraction(1, 2)
+    offer = 2**60
+    # The largest representable aggregate is a valid setup attempt.
+    valid = _rows(mesh, ng.Flow((0,), (1,)), (offer, offer - q))
+    prepared = ng_prepare(net, demands={"d": valid}, units=UnitsSettings(q))
+    result = PlacementQuery("d").run(prepared, workers=1)
+    assert result.delivered.tolist() == [[0, 0]]
+    assert result.source_drops.tolist() == [[2**61, 2**61 - 1]]
+
+    wide = _rows(mesh, ng.Flow((0,), (1,)), (offer, offer + extra * q))
+    prepared = ng_prepare(net, demands={"d": wide}, units=UnitsSettings(q))
+    with pytest.raises(ng.UnitRangeError) as err:
+        PlacementQuery("d").run(prepared, workers=1)
+    assert err.value.path == ("meshes", "gold", "sources", "s", "tail", "t")
+    assert err.value.q == q
+    assert err.value.units == 2**62 + extra
+    assert err.value.value == (2**62 + extra) * q
+    assert err.value.reason == (
+        f"reserving LSP set design reaches the units bound (2^62 units) "
+        f"at {2**62 + extra} units. Reduce the offer or use a coarser resolution"
+    )
+
+
+def test_crossing_fragments_do_not_compete_if_one_is_lost_upstream():
+    net = Network(
+        ("s", "m1", "m2", "join", "a", "b"),
+        (0, 1, 0, 2, 3, 4),
+        (1, 3, 2, 3, 4, 5),
+        (8, 8, 9, 9, 20, 8),
+        (1, 1, 2, 2, 1, 1),
+    )
+    mesh = ng.Mesh("gold", 1, ng.CentralizedTE("equal"))
+    row = Demand("combine", 17, ng.Flow((0,), (4, 5)), mesh)
+    result = _place(net, (row,))
+    assert result.delivered.tolist() == [[17]]
+    forward = result.outputs.forwarding[0]
+    # The eight units meant for b never reach join. The nine units meant
+    # for a clip to four on the common direction without sharing it.
+    replay = forward._run(
+        cases=(ng.Case(capacities={0: 0, 4: 4}),), outputs=ng.Outputs(loads=True)
+    )
+    assert replay.delivered.tolist() == [[4]]
+    assert replay.edge_drops.tolist() == [[13]]
+    assert replay.outputs.loads.tolist() == [
+        [[0, 0], [0, 0], [9, 0], [9, 0], [4, 0], [0, 0]]
+    ]
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_ordinary_controller_and_t2_set_share_the_direct_link_by_turns(split):
+    net = Network(("s", "m", "t"), (0, 0, 1), (2, 1, 2), ((10, 0),) * 3, (1, 1, 1))
+    mesh = ng.Mesh("gold", 1, ng.CentralizedTE("equal"))
+    flow = ng.Flow((0,), (2,))
+    claimant = _rows(mesh, flow, (3, 3) if split else (6,))
+    ordinary = Demand("z", 10, flow, ng.ForwardingModel(ng.CentralizedTE("optimized")))
+    result = _place(net, (*claimant, ordinary))
+    assert result.delivered.tolist() == ([[2, 2, 10]] if split else [[4, 10]])
+    # On the 10-unit direct link, the 6-ask (or both 3-asks) gets 4,
+    # and the 10-ask gets 6. Only the free controller can use the detour.
+    assert result.outputs.edge_flows.links[0, -1].tolist() == [[6, 0], [4, 0], [4, 0]]
+    assert result.outputs.edge_reservations.links.sum() == 0
+    assert (
+        result.outputs.forwarding[0]._run().delivered.tolist()
+        == result.delivered.tolist()
+    )
+
+
+def test_combined_crossing_can_drop_all_traffic_on_a_shared_direction():
+    net = Network(
+        ("s", "m", "a", "b"),
+        (0, 1, 1, 2),
+        (1, 2, 2, 3),
+        (30, 8, 9, 8),
+        (1, 1, 2, 1),
+    )
+    mesh = ng.Mesh("gold", 1, ng.CentralizedTE("equal"))
+    row = Demand("combine", 17, ng.Flow((0,), (2, 3)), mesh)
+    result = _place(net, (row,))
+    assert result.delivered.tolist() == [[17]]
+    forward = result.outputs.forwarding[0]
+    delivered = forward._run(
+        cases=(ng.Case(capacities={0: 0}),), outputs=ng.Outputs(drops_by_edge=True)
+    )
+    assert delivered.delivered.tolist() == [[0]]
+    assert delivered.source_drops.tolist() == [[0]]
+    assert delivered.edge_drops.tolist() == [[17]]
+    (loss,) = delivered.outputs.drops_by_edge[0, 0]
+    assert (loss.edge, loss.units) == (ng.DirectedLink(0, 0), 17)
+
+
+def test_max_scale_searches_a_shared_mesh_pair():
+    net = Network(("s", "t"), (0,), (1,), (16,), (1,))
+    mesh = ng.Mesh("gold", 16, ng.CentralizedTE("equal"))
+    flow = ng.Flow((0,), (1,))
+    claims = _rows(mesh, flow, (8, 8))
+    prepared = ng_prepare(
+        net,
+        demands={"d": claims, "single": (Demand("one", 16, flow, mesh),)},
+        units=UnitsSettings(1),
+    )
+    result = PlacementQuery("d").run(prepared, workers=1)
+    assert result.delivered.tolist() == [[8, 8]]
+    search = dict(up_to=1)
+    (control,) = run_scale(MaxScaleQuery("single"), prepared, **search)
+    assert control.scale == 1
+    (declared,) = run_scale(
+        MaxScaleQuery("d"),
+        prepared,
+        **search,
+        outputs=ng.Outputs(plan=True),
+        probe_results=True,
+    )
+    assert declared.scale == 1 and declared.best.delivered.tolist() == [[8, 8]]
+    assert (
+        len({plan.heads_with_capacity for plan in declared.best.outputs.plan[0]}) == 1
+    )
+
+
+@pytest.mark.parametrize(
+    ("admission", "delivered"), [("controlled", [1, 0]), ("none", [1, 1])]
+)
+def test_alternate_tail_binding_keeps_the_earlier_cheaper_choice(admission, delivered):
+    net = Network(("s", "cheap", "dear"), (0, 0), (1, 2), (1, 1), (1, 2))
+    mesh = ng.Mesh("m", 1, ng.CentralizedTE("optimized"), admission=admission)
+    rows = (
+        Demand("a", 1, ng.Flow((0,), (1, 2)), mesh),
+        Demand("b", 1, ng.Flow((0,), (1,)), mesh),
+    )
+    p = ng_prepare(net, demands={"d": rows}, units=UnitsSettings(1))
+    result = PlacementQuery("d").run(p, outputs=ng.Outputs(loads=True))
+    assert result.delivered.tolist() == [delivered]
+    assert result.outputs.loads.tolist() == [[[1, 0], [int(admission == "none"), 0]]]
+
+
+def test_ordered_signaling_keeps_actual_holds_and_leaves_service_for_the_junior():
+    net = Network(("s", "t"), (0,), (1,), (10,), (1,))
+    flow = ng.Flow((0,), (1,))
+    routing = ng.DistributedTE(min_unreserved_bandwidth=8)
+    rows = (
+        Demand("a", 5, flow, ng.Mesh("first", 1, routing), priority=0),
+        Demand("b", 5, flow, ng.Mesh("second", 1, routing), priority=0),
+        Demand("c", 3, flow, ng.ForwardingModel(ng.ShortestPaths()), priority=1),
+    )
+    result = _place(net, rows)
+    # The second slot must see at least eight units at signaling. This caps
+    # the first hold at two. The junior takes the remaining three service units.
+    assert result.delivered.tolist() == [[2, 5, 3]]
+    assert result.outputs.edge_reservations.links[0, :, 0, 0].tolist() == [2, 5, 0]
+    assert result.outputs.loads.tolist() == [[[10, 0]]]
+    assert [plan.total_reserved_bandwidth for plan in result.outputs.plan[0, :2]] == [
+        2,
+        5,
+    ]
+    assert result.outputs.forwarding[0]._run().delivered.tolist() == [[2, 5, 3]]
+
+
+def test_unestablished_pool_keeps_its_logical_source_reading():
+    net = Network(("s0", "s1", "t"), (0, 1), (2, 2), (1, 1), (1, 1))
+    mesh = ng.Mesh("m", 16, ng.CentralizedTE("optimized"))
+    demand = Demand("d", 10, ng.Flow((0, 1), (2,)), mesh)
+    p = ng_prepare(net, demands={"d": (demand,)}, units=UnitsSettings(1))
+    result = PlacementQuery("d").run(p, outputs=ng.Outputs(by_source=True))
+    assert result.delivered.tolist() == [[0]]
+    assert result.outputs.by_source.tolist() == [
+        [(ng.SourceFlow(ng.PoolHead(0), None, 0, 0, 0, 0),)]
+    ]
+
+
+def test_senior_carried_service_does_not_spend_junior_reservable_bandwidth():
+    net = Network(("s", "t"), (0,), (1,), (10,), (1,))
+    flow = ng.Flow((0,), (1,))
+    rows = (
+        Demand("a", 4, flow, ng.ForwardingModel(ng.ShortestPaths()), priority=0),
+        Demand(
+            "b",
+            5,
+            flow,
+            ng.Mesh("m", 1, ng.DistributedTE(min_unreserved_bandwidth=8)),
+            priority=1,
+        ),
+    )
+    result = _place(net, rows)
+    # The junior enters with six units of service and ten reservable.
+    # Treating six as both budgets would prevent its eight-unit threshold.
+    assert result.delivered.tolist() == [[4, 5]]
+    assert result.outputs.edge_reservations.links[0, :, 0, 0].tolist() == [0, 5]
+    assert result.outputs.loads.tolist() == [[[9, 0]]]
+
+
+@pytest.mark.parametrize("routing", [ng.DistributedTE(), ng.CentralizedTE("equal")])
+@pytest.mark.parametrize("output", ["plan", "forwarding", "cost_distribution"])
+def test_wide_set_rejects_capture_but_keeps_placement(routing, output):
+    net = Network(("s", "t"), (0,), (1,), (9,), (1,))
+    mesh = ng.Mesh("gold", 1, routing)
+    ask = (1 << 62) - 1
+    prep = ng_prepare(
+        net,
+        demands={
+            "d": tuple(Demand(name, ask, ng.Flow((0,), (1,)), mesh) for name in "abc")
+        },
+        units=UnitsSettings(1),
+    )
+    query = PlacementQuery("d")
+    plain = query.run(prep, outputs=ng.Outputs(loads=True))
+    assert plain.requested.tolist() == [[ask, ask, ask]]
+    assert plain.delivered.tolist() == [[3, 3, 3]]
+    assert plain.outputs.loads.tolist() == [[[9, 0]]]
+
+    with pytest.raises(ng.UnitRangeError) as raised:
+        query.run(prep, outputs=ng.Outputs(**{output: True}))
+    error = raised.value
+    assert error.path == ("meshes", "gold", "sources", "s", "tail", "t")
+    assert error.units == 3 * ask
+    assert f"total design of {3 * ask} units" in error.reason
+    assert "bound of 9223372036854775807 units (2^63 - 1)" in error.reason
+    assert "Placement and other outputs are still available" in error.reason
+    assert query.run(prep).delivered.tolist() == [[3, 3, 3]]
+
+
+def test_wide_equal_heads_report_the_eligible_share_not_every_offer():
+    net = Network(("s0", "s1", "t"), (0, 1), (2, 2), (9, 9), (1, 1))
+    mesh = ng.Mesh("gold", 1, ng.CentralizedTE("equal"))
+    ask = (1 << 62) - 1
+    prep = ng_prepare(
+        net,
+        demands={
+            "d": tuple(
+                Demand(name, ask, ng.Flow((0, 1), (2,)), mesh) for name in "abcde"
+            )
+        },
+        units=UnitsSettings(1),
+    )
+    query = PlacementQuery("d")
+    with pytest.raises(ng.UnitRangeError) as raised:
+        query.run(prep, outputs=ng.Outputs(plan=True))
+    assert raised.value.path == ("meshes", "gold", "sources", "s0", "tail", "t")
+    assert raised.value.units == 5 * (1 << 61)
+
+
+@pytest.mark.parametrize("output", ["plan", "forwarding", "cost_distribution"])
+def test_set_design_at_signed_64_bit_maximum_can_be_captured(output):
+    net = Network(("s", "t"), (0,), (1,), (9,), (1,))
+    mesh = ng.Mesh("gold", 1, ng.DistributedTE())
+    ask = (1 << 62) - 1
+    prep = ng_prepare(
+        net,
+        demands={
+            "d": tuple(
+                Demand(name, amount, ng.Flow((0,), (1,)), mesh)
+                for name, amount in zip("abc", (ask, ask, 1), strict=True)
+            )
+        },
+        units=UnitsSettings(1),
+    )
+    result = PlacementQuery("d").run(prep, outputs=ng.Outputs(**{output: True}))
+    assert result.delivered.tolist() == [[5, 4, 0]]
+    if output == "plan":
+        assert [plan.design_demand for plan in result.outputs.plan[0]] == [
+            (1 << 63) - 1
+        ] * 3
+    elif output == "forwarding":
+        assert result.outputs.forwarding[0]._run().delivered.tolist() == [[5, 4, 0]]
+    else:
+        assert [
+            [(bin.physical_path_cost, bin.delivered_units) for bin in row.bins]
+            for row in result.outputs.cost_distribution[0]
+        ] == [[(1, 5)], [(1, 4)], []]
+
+
+@pytest.mark.parametrize("count", [3, 5])
+def test_wide_design_reachability_respects_the_declared_support(count):
+    net = Network(("a", "b", "t"), (0, 1), (2, 2), (9, 9), (1, 1))
+    mesh = ng.Mesh(
+        "gold",
+        1,
+        ng.CentralizedTE("equal", support="eligible"),
+        supports={"eligible": (ng.DirectedLink(0, 0),)},
+    )
+    ask = (1 << 62) - 1
+    prep = ng_prepare(
+        net,
+        demands={
+            "d": tuple(
+                Demand(name, ask, ng.Flow((0, 1), (2,)), mesh)
+                for name in "abcde"[:count]
+            )
+        },
+        units=UnitsSettings(1),
+    )
+    query = PlacementQuery("d")
+    assert query.run(prep).delivered.sum() == 9
+    for opts in (ng.Outputs(plan=True), ng.Outputs(forwarding=True)):
+        with pytest.raises(ng.UnitRangeError) as raised:
+            query.run(prep, outputs=opts)
+        assert raised.value.path == ("meshes", "gold", "sources", "a", "tail", "t")
+        assert raised.value.units == count * ask
+        assert "bound of 9223372036854775807 units" in raised.value.reason
+
+
+@pytest.mark.parametrize("names", [("m[2]", "m[10]", "t"), ("m[10]", "m[2]", "t")])
+@pytest.mark.parametrize("admission", ["none", "controlled"])
+def test_mesh_head_remainder_uses_typed_rank_in_both_node_orders(names, admission):
+    first, second, tail = (names.index(name) for name in ("m[2]", "m[10]", "t"))
+    net = Network(names, (first, second), (tail, tail), (1, 1), (1, 1))
+    mesh = ng.Mesh("m", 1, ng.CentralizedTE("equal"), admission=admission)
+    flows = ng.Flow((first, second), (tail,)), ng.Flow((first,), (tail,))
+    rows = (
+        Demand("senior", 1, flows[0], mesh, 0),
+        Demand("junior", 1, flows[1], ng.ForwardingModel(ng.ShortestPaths()), 1),
+    )
+    prepared = ng_prepare(net, demands={"d": rows}, units=UnitsSettings(1))
+    result = PlacementQuery("d").run(
+        prepared, outputs=ng.Outputs(edge_flows=True, by_source=True, forwarding=True)
+    )
+    (installed,) = result.outputs.forwarding
+    replay = installed._run(outputs=ng.Outputs(edge_flows=True, by_source=True))
+    for answer in (result, replay):
+        assert answer.delivered.tolist() == [[1, 0]]
+        assert answer.outputs.edge_flows.links[0, 0, :, 0].tolist() == [1, 0]
+        used = [
+            reading.source
+            for reading in answer.outputs.by_source[0, 0]
+            if reading.delivered
+        ]
+        assert used == [first]
+        assert tuple(row.flow for row in answer.rows) == flows
