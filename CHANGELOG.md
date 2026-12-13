@@ -3,7 +3,7 @@
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.28.0] - 2026-12-13
 
 **BREAKING** NetGraph now reads NetLab-Model documents. Convert scenarios to models and workflow steps to named questions. Start with the [two-link example](README.md#how-much-can-two-links-carry).
 
@@ -19,7 +19,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- **Dependencies**: **BREAKING** NetGraph requires `netlab-model>=0.3.0.dev1,<0.4`.
+- **Dependencies**: **BREAKING** NetGraph requires `netlab-model>=0.3.0,<0.4` and `netgraph-core>=0.14.0,<0.15`.
 - **Results**: **BREAKING** Read `netlab-answers/2` with `netlab_model.read_answers`. The default filename is `<model_stem>.answers.json`. Use `-r -` for stdout.
 - **Placement**: **BREAKING** Controlled demands at the same priority take turns in whole units. Later priorities use the remaining service and reservable bandwidth.
 - **Rounding**: **BREAKING** Capacities round down after reductions. Offers, design amounts and minimum unreserved bandwidth round up. Choose a finer resolution for positive capacities below one unit.

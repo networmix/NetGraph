@@ -32,8 +32,8 @@ classifiers = [
 # Runtime deps
 dependencies = [
     "numpy>=1.23.2",
-    "netgraph-core>=0.13.0,<0.14",
-    "netlab-model>=0.3.0.dev1,<0.4",
+    "netgraph-core>=0.14.0,<0.15",
+    "netlab-model>=0.3.0,<0.4",
 ]
 
 [project.urls]
