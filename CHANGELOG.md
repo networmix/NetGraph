@@ -3,6 +3,13 @@
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- A recorded-table utilization bound now identifies the first eligible direction in typed address order when no traffic is carried.
+- A recorded-table replay now reports a sub-quantum circuit cut in the target base at the affected link's capacity.
+
 ## [0.28.0] - 2026-12-13
 
 **BREAKING** NetGraph now reads NetLab-Model documents. Convert scenarios to models and workflow steps to named questions. Start with the [two-path example](README.md#run-the-two-path-model).

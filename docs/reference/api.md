@@ -128,6 +128,13 @@ The target uses the capture's injections. You can read loads and directional
 flows. The original solver's residuals, per-source flows, forwarding
 program and cost readings are unavailable.
 
+With `max_utilization`, replay ranks all directions with positive capacity
+in the target case by carried load divided by capacity. Both are in units
+of q, with capacity rounded down after circuit reductions. Ties follow
+typed addresses in link, sending-node and receiving-node order, even when
+every direction carries zero. `ResultStudy.fullest` keeps the witness with the
+default outputs. Its entry is `None` if no direction has positive capacity.
+
 To keep a computed installation in Python, use `Outputs(forwarding=True)`
 without publication evidence. Its `rows` identify the leaves or pairs and
 `programs` describe their forwarding in the source case. Each tunnel has

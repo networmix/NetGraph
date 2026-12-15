@@ -2,7 +2,7 @@
 
 from bisect import bisect_left
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import replace
 from fractions import Fraction
 from itertools import groupby
@@ -16,6 +16,7 @@ from netlab_model import (
     Fullest,
     InstalledBefore,
     Place,
+    ReferenceColumn,
     Refusal,
     Refused,
     ReplayAmounts,
@@ -112,51 +113,100 @@ def _reduced_units(
     return units
 
 
-def _capacities(
+def _direction_capacities(
     request: Request,
-    plan: TableWalks,
-    report: UnitsReport,
-    causes: Sequence[tuple[str, str]] = (),
-    capture: BoundTable | None = None,
-) -> dict[int, int]:
-    network = request.network
-    reduced = _reduced_units(request, plan.case, report, causes, capture)
-    columns = network.capacity.from_a, network.capacity.from_b
-    capacities = {}
-    for wire in plan.live_directions:
-        index, side = divmod(wire, 2)
-        capacities[wire] = (
-            reduced[wire]
-            if wire in reduced
-            else _capacity_units(
-                columns[side].value_at(index),
-                report.q,
-                ("network", "link_capacity", index, side),
+    directions: Iterable[int],
+    q: Fraction,
+    reduced: dict[int, int],
+) -> Iterator[tuple[int, int]]:
+    columns = request.network.capacity.from_a, request.network.capacity.from_b
+    for wire in directions:
+        if wire in reduced:
+            yield wire, reduced[wire]
+        else:
+            index, side = divmod(wire, 2)
+            yield (
+                wire,
+                _capacity_units(
+                    columns[side].value_at(index),
+                    q,
+                    ("network", "link_capacity", index, side),
+                ),
             )
-        )
-    return capacities
 
 
-def _fullest(request: Request, left, right, capacities) -> Fullest | None:
+def _fullest(
+    request: Request,
+    capacities: dict[int, int],
+    residual: dict[int, int],
+    *,
+    case: CaseRows,
+    state: int,
+    q: Fraction,
+    reduced: dict[int, int],
+) -> Fullest | None:
     network = request.network
-    candidates = (
-        Fullest((int(network.link_rows[i]), int(senders[i])), loads[i], capacity)
-        for wire, capacity in capacities.items()
-        if capacity > 0
-        for i, side in (divmod(wire, 2),)
-        for loads, senders in (((left, right)[side], (network.a, network.b)[side]),)
-    )
     model = request.model
+    senders = network.a, network.b
 
-    def rank(item: Fullest):
+    def edge(direction: int) -> tuple[int, int]:
+        index, side = divmod(direction, 2)
+        return int(network.link_rows[index]), int(senders[side][index])
+
+    def address(item: Fullest):
         wire, sender = item.edge
         return (
-            -Fraction(item.load, item.capacity),
             _address(model.links.addresses[wire]),
             _address(model.nodes.addresses[sender]),
         )
 
-    return min(candidates, key=rank, default=None)
+    loaded = (
+        Fullest(edge(wire), capacity - residual[wire], capacity)
+        for wire, capacity in capacities.items()
+        if capacity > residual[wire]
+    )
+    winner = min(
+        loaded,
+        key=lambda item: (-Fraction(item.load, item.capacity), address(item)),
+        default=None,
+    )
+    if winner is not None:
+        return winner
+
+    # All surviving directions tie at zero, including those outside the walks.
+    hard = request.states[state].exclude
+    nodes = set(case.nodes).union(case.drop_nodes, hard.nodes)
+    links = set(case.links).union(case.drop_links, hard.links)
+    edges = set(case.edges).union(case.drop_edges, hard.edges)
+
+    def available(wires) -> Iterator[int]:
+        for index, wire, a, b in wires:
+            if wire in links or a in nodes or b in nodes:
+                continue
+            for side, sender in enumerate((a, b)):
+                if (wire, sender) not in edges:
+                    yield 2 * index + side
+
+    member = model.links.column("member")
+    assert isinstance(member, ReferenceColumn)
+    members = member.targets
+    physical = zip(
+        range(len(network.link_rows)), network.link_rows, *senders, strict=True
+    )
+    # Model orders wires by member address and then by canonical endpoints.
+    # For one sender, wire order is receiver address order.
+    for _, wires in groupby(physical, key=lambda row: members[row[1]]):
+        unloaded = (
+            Fullest(edge(wire), 0, capacity)
+            for wire, capacity in _direction_capacities(
+                request, available(wires), q, reduced
+            )
+            if capacity > 0
+        )
+        winner = min(unloaded, key=lambda item: item.edge[1], default=None)
+        if winner is not None:
+            return winner
+    return None
 
 
 def _counts(
@@ -298,7 +348,10 @@ def replay(
             return offers.units
         plan = item.capture
         assert plan is not None
-        residual = _capacities(request, plan, report, capture=item.table)
+        reduced = _reduced_units(request, plan.case, report, (), item.table)
+        residual = dict(
+            _direction_capacities(request, plan.live_directions, q, reduced)
+        )
         result = [0] * len(asks)
         for group in groups:
             entries = group_rows(plan, group)
@@ -363,13 +416,14 @@ def replay(
                 result[i] = amount
         return tuple(result)
 
-    def evaluate(item, causes):
+    def evaluate(item, causes, state):
         if item.table.name not in injected:
             injected[item.table.name] = inject(item)
         injection = injected[item.table.name]
         plan = item.target
-        capacities = _capacities(
-            request, plan, report, causes, None if causes else item.table
+        reduced = _reduced_units(request, plan.case, report, causes, None)
+        capacities = dict(
+            _direction_capacities(request, plan.live_directions, q, reduced)
         )
         residual = capacities.copy()
         amounts = {key: [0] * len(asks) for key in _QUANTITIES}
@@ -417,7 +471,15 @@ def replay(
             for side in range(2)
         ]
         fullest = (
-            _fullest(request, left, right, capacities)
+            _fullest(
+                request,
+                capacities,
+                residual,
+                case=plan.case,
+                state=state,
+                q=q,
+                reduced=reduced,
+            )
             if request.max_utilization is not None
             else None
         )
@@ -441,7 +503,7 @@ def replay(
         for item, causes in zip(cases, study.cases.causes, strict=True):
             # A counted results declaration states several tables; name the one replayed.
             with item.table.selected():
-                computed.append(evaluate(item, causes))
+                computed.append(evaluate(item, causes, study.state))
 
         def amount(name: str):
             return _counts(tuple(value[0].demand[name] for value in computed))
