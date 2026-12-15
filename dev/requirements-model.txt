@@ -1,1 +1,1 @@
-netlab-model @ git+https://github.com/networmix/NetLab-Model.git@37eeed66d43934f68fc5db176c4eeec0bed652ab
+netlab-model @ git+https://github.com/networmix/NetLab-Model.git@fd83789454a2c3826a6a0792332d9321cab4c35d
