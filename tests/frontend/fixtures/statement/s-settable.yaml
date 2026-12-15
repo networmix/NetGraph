@@ -1,5 +1,4 @@
-
-# in every section.
+# Rule targets for requirements, questions and components.
 network:
   nodes: {A: {}, B: {}}
   links: {ab: {ends: [A, B], capacity: 10}}

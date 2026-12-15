@@ -140,8 +140,8 @@ def combined_mesh(
         by_source=delivery.by_source,
         by_tunnel=delivery.by_tunnel,
     )
-    # The combined plan is already a physical typed reading. Do not pass it
-    # to the native pool adapter's plan conversion.
+    # The combined plan already uses physical costs. Keep it separate
+    # so physical_result cannot subtract pool hops a second time.
     values.plan = None
     values = physical_result(
         topology, values, mask, sources, selected, pooled=pool is not None

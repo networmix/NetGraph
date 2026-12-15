@@ -53,7 +53,7 @@ question.
 | To see | Use |
 | --- | --- |
 | Directed traffic for each placement row or capacity pair | `--edge-flows` |
-| Aggregate placement loads | `--loads`. For `max_flow` or `max_scale`, use `--edge-flows` instead. |
+| Placement loads by domain or mesh | `--loads`. For `max_flow` or `max_scale`, use `--edge-flows` instead. |
 | Delivered units by path cost, or marginal costs for capacity | `--cost-distribution` |
 | Delivered units by one-way delay | `--delay-distribution` |
 
@@ -73,7 +73,7 @@ alone could be checked.
 
 `--workers N` limits the engine to a positive number of worker threads.
 The default uses the CPU count. `--profile time` writes wall time, process
-CPU time and the busiest Python functions per question to stderr.
+CPU time and the busiest functions on the calling thread per question to stderr.
 `--profile memory` also reports peak traced Python memory.
 `-v` or `--verbose` selects debug logging, and `--quiet` selects warnings
 and errors. Diagnostics go to stderr.

@@ -12,13 +12,10 @@ can carry 1. A local bound selects `q = 2^-10` and admits 3,024 units
 (2.953125) against a fluid capacity of 3. The [static count](#the-selector)
 gives `q = 2^-17` and 393,172 units (about 2.99966).
 
-### Tried and rejected
-
-- **Finest in-range unit.** Finer units can increase the error at a [tunnel setup threshold](PROOFS.md#counterexamples).
-- **Per-link counts.** A tighter count for one route graph can become invalid when a failure changes the routes.
-- **Per-case recount.** Propagating split bounds through every case and search probe dominated computation on DC-BB and leaf-spine workloads.
-- **Exact fractions.** Successive splits can grow denominators without bound and require rational arithmetic throughout the flow engine.
-- **Certified floating point.** Near a tie, routing and admission still require interval refinement or exact arithmetic.
+The count depends on the network and the demands. A count for only
+the healthy routes could miss splits after a failure. A smaller unit
+alone does not guarantee a closer result at a
+[tunnel setup threshold](PROOFS.md#counterexamples).
 
 ## The selector
 
@@ -58,9 +55,13 @@ also needs the [assumptions of the proof](PROOFS.md).
 
 ## Selector checks
 
-The [independent reference](reference.py) uses the same count with the
-0.26.0 fixture's binary64 inputs and half-up rounding. Its conversion
-error is at most `q/2`, so its input bound is `2p × v_min`. In
+The [independent reference](reference.py) tests the count on a separate
+mathematical model with binary64 inputs and half-up rounding. The YAML
+files in `scenarios/` are fixtures for that comparison. For runnable
+NetLab-Model input, see the [tutorial](../../getting-started/tutorial.md).
+
+The half-up conversion error is at most `q/2`, so the reference uses an
+input bound of `2p × v_min`. In
 [current models](../../concepts.md#what-gets-rounded), rounding capacity
 down and required amounts up can move an input by nearly `q`.
 
@@ -117,11 +118,15 @@ and checks that a case detects it. Each mode exits nonzero on a mismatch.
 See [examples.py](examples.py) for the network cases and
 [boundaries.py](boundaries.py) for the [counterexamples](PROOFS.md#counterexamples).
 
-The DC-BB case has two inputs. The native solver reads the compressed
-[scenario](scenarios/dcbb12.yml.gz). The independent calculation reads
-the [expanded graph](fixtures/dcbb12.graph.json.gz) so that it does not
-depend on the scenario reader. If the scenario changes, verify the
-expanded node and link order, capacities and costs before updating the
-digests in `examples.py`. Hash the decompressed YAML and the compressed
-graph. The optional native comparison requires this directory in a
-NetGraph 0.26.0 checkout with NetGraph-Core 0.12.0 installed.
+The independent DC-BB calculation reads the
+[expanded graph](fixtures/dcbb12.graph.json.gz). If the
+[compressed fixture](scenarios/dcbb12.yml.gz) changes, verify the expanded
+node and link order, capacities and costs before updating the digests in
+`examples.py`. Hash the decompressed YAML and the compressed graph.
+
+For the optional `ngraph` comparison, put this directory under
+`docs/design/static-q/` in a NetGraph 0.26.0 checkout. From the checkout
+root, activate a virtual environment and run
+`python -m pip install -e . 'netgraph-core==0.12.0'`. Then run
+`python -B docs/design/static-q/examples.py ngraph`. This mode checks the
+half-up fixtures.

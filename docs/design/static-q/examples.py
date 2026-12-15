@@ -1,10 +1,11 @@
 """Executable examples for the static-q rule and its proof boundaries.
 
-Usage (from this directory, with NetGraph's environment for the native mode):
-    python -B examples.py reference   expected values (derived by hand, written below) against reference.py
-    python -B examples.py plants      plant wrong values into every expected value: each must fail
-    python -B examples.py mutants     break one rule of the reference at a time: some example must disagree
-    python -B examples.py ngraph      expected values against the current NetGraph checkout
+Run the independent checks from this directory with Python:
+    python -B examples.py reference   # compare hand-derived values with reference.py
+    python -B examples.py plants      # check that each wrong expectation fails
+    python -B examples.py mutants     # check that examples detect each changed rule
+
+See the README for the pinned environment and command for the optional `ngraph` mode.
 
 One line per checked value, plant or example, then a SUMMARY line. Exit status 1 on any failure. The expected values
 below are literals derived by hand (README.md and PROOFS.md give the derivations); the reference never imports
@@ -71,7 +72,7 @@ EXPECTED: dict[str, dict[str, Any]] = {
         "target_met": True,
         "delivered_units": 393172,
         "fluid_delivered": F(3),
-        "reading_local_split_bound_delivered_units": 3024,  # 0.25's q = 2^-10
+        "reading_local_split_bound_delivered_units": 3024,  # local split bound: q = 2^-10
         "msd_alpha": F(491, 16384),
         "fluid_msd_alpha": F(3, 100),
     },
@@ -84,7 +85,7 @@ EXPECTED: dict[str, dict[str, Any]] = {
         "target_met": True,
         "delivered_units": 32769,
         "fluid_delivered": F(8),
-        "reading_local_split_bound_delivered_units": 2049,  # 0.25's q = 2^-8
+        "reading_local_split_bound_delivered_units": 2049,  # local split bound: q = 2^-8
     },
     "docs_paths_q1": {  # declared q = 1
         "q_exponent": 0,
@@ -238,7 +239,7 @@ def paths_net():
 
 
 def msd_search(feasible, tolerance, start=F(1), growth=F(2)):
-    """NetGraph's documented search driven by an exact feasibility function (bracket, then exact midpoints)."""
+    """Bracket the half-up fixture's threshold and bisect it with exact midpoints."""
     a = start
     if feasible(a):
         lo = a
@@ -761,7 +762,7 @@ def show(v):
 
 
 def check_ngraph():
-    """Compare hand-derived expectations with this checkout and its native engine."""
+    """Compare the half-up fixtures with the pinned solver and engine."""
     import hashlib
     import importlib.metadata
     import signal

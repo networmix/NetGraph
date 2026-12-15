@@ -1,6 +1,6 @@
 """Hand-derived counterexamples and independent computations for the precision domain.
 
-Only native_values imports NetGraph and its native engine. All native scenarios are constructed here from literal inputs.
+Only native_values uses the pinned solver. It builds its inputs from literals.
 """
 
 from fractions import Fraction as F

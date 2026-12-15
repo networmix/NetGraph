@@ -608,7 +608,7 @@ The public names in each module are listed in its `__all__` and documented in it
 
     doc += """## Errors
 
-Typed constructors identify invalid fields in their exceptions. The model reader in NetLab-Model reports invalid model documents. Each entry's Raises section describes its own errors.
+Typed constructors identify invalid fields in their exceptions. The model reader in NetLab-Model reports invalid model documents. See [frontend.run](#ngraphfrontendrun) for errors when computing a question.
 """
 
     if output_to_file:
@@ -631,8 +631,8 @@ if __name__ == "__main__":
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  python generate_api_docs.py                # Output to stdout
-  python generate_api_docs.py --write-file   # Write to docs/reference/api-full.md
+  python dev/generate_api_docs.py                # Output to stdout
+  python dev/generate_api_docs.py --write-file   # Write to docs/reference/api-full.md
         """,
     )
     parser.add_argument(

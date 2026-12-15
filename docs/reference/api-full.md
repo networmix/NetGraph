@@ -686,4 +686,4 @@ has not yet run.
 
 ## Errors
 
-Typed constructors identify invalid fields in their exceptions. The model reader in NetLab-Model reports invalid model documents. Each entry's Raises section describes its own errors.
+Typed constructors identify invalid fields in their exceptions. The model reader in NetLab-Model reports invalid model documents. See [frontend.run](#ngraphfrontendrun) for errors when computing a question.

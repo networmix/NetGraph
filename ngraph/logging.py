@@ -44,7 +44,7 @@ def setup_root_logger(
     if format_string is None:
         format_string = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 
-    # Default to stderr so machine-readable stdout (e.g. `ngraph run -r -`)
+    # Default to stderr so machine-readable stdout (e.g. `ngraph run model.yaml -r -`)
     # stays free of log lines.
     if handler is None:
         handler = logging.StreamHandler(sys.stderr)

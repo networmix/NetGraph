@@ -1,1 +1,1 @@
-"""Implementation of CLI step profiling."""
+"""Implementation of per-question CLI profiling."""

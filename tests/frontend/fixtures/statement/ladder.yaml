@@ -1,6 +1,6 @@
-
-# libraries), joined from the 19 parts the examples are cut from (ladder-3 with statement/ in place of its files);
-# its blueprints and components are in its library, statement/ladder-library.yaml.
+# Input for test_ladder_bare_places_every_demand_in_full. The test selects
+# the bare placement and supplies ladder-library.yaml. The complete fixture
+# includes fields that are not accepted as a standalone model.
 network:
   nodes:
     DC1:

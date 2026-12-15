@@ -92,7 +92,7 @@ _Scalar = TypeVar("_Scalar", bound=np.generic)
 def _read_only(array: NDArray[_Scalar]) -> NDArray[_Scalar]:
     """Publish a private array through a read-only buffer that retains its storage."""
     array.setflags(write=False)
-    return np.asarray(memoryview(array).toreadonly())
+    return np.asarray(array.data.toreadonly())
 
 
 def _owned(values, name, length, dtype, check, lower=None, upper=None) -> NDArray[Any]:

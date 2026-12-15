@@ -1,4 +1,4 @@
-"""NetLab-Model L-3 requests use the same forwarding as the Python API."""
+"""Compare forwarding on NetLab-Model requests and directly prepared networks."""
 
 from pathlib import Path
 
@@ -14,7 +14,6 @@ from ngraph.model._typed_network import Network
 from ngraph.model.demand import Demand
 from tests.prepared import prepare as ng_prepare
 
-# Copied verbatim from NetLab-Model dd24410, tests/data/directions.yaml.
 _DIRECTIONS = Path(__file__).with_name("fixtures") / "directions.yaml"
 
 

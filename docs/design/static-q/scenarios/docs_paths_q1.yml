@@ -1,4 +1,4 @@
-# The same routes with q declared as 1.
+# The routes in docs_paths.yml with q fixed at 1.
 units: {resolution: 1}
 network:
   nodes: {A: {}, B: {}, C: {}, X: {}, Y: {}, D: {}}

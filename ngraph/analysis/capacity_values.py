@@ -168,7 +168,7 @@ def publish_capacity(
                         for value in field
                     )
                 elif name == "plan" and field is not None:
-                    # The CLI's physical adapter has already subtracted pool hops.
+                    # The physical plan already excludes pool hops from its cost.
                     field = _plan(topology, field, None)
                 elif name == "plan":
                     field = row._mesh_plan

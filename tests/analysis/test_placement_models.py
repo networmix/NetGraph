@@ -52,7 +52,8 @@ class TestCombineModeOrigination:
             unequal_sources, (demand(("S1", "S2"), "T", 110, preset),), by_source=True
         )
         (row,) = state.rows
-        # Integer RR21 is11/10. RR22 would put11 on the ten-unit source.
+        # Controlled admission splits 21 as 11 and 10. A 22nd unit would
+        # overload S2. Without admission each sends 55 and S2 delivers 10.
         assert row.reference_request_units == 110
         assert row.result.delivered == state.totals.delivered_units == expected
         assert [source.delivered for source in row.result.by_source] == (

@@ -1,4 +1,4 @@
-"""The owner's reference figures, re-derived on the port at the q its recipe chooses.
+"""Controller delivery on parallel planes and grouped next hops.
 
 Fluid figures are derived by hand (each first hop's chain minimum, the fixed plane
 caps); integer lossless bounds are checked against the independent no-drop oracle.

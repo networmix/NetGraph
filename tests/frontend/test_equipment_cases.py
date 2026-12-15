@@ -1,4 +1,4 @@
-"""Check L-3 equipment and cost values across the NetGraph delivery boundary."""
+"""Check equipment and cost values reported by NetLab-Model."""
 
 from fractions import Fraction
 from pathlib import Path

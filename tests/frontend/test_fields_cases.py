@@ -1,4 +1,4 @@
-"""Run the statement-derived field cases through the public model API."""
+"""Check model fields and answer composition through the public API."""
 
 from __future__ import annotations
 
@@ -514,8 +514,8 @@ def _link_name(model: Model, row: int) -> str | list[str]:
 
 
 def _given_answer(model: Model, question: str, supplied: object) -> Answer:
-    # The producer's max-scale solver is T7. Exercise composition with a
-    # hand-computed capacity/offer factor and this model's real provenance.
+    # Use a hand-computed scale and the model's provenance to check
+    # the dependent placement independently of the scale search.
     if supplied is not None:
         fit = ask(model, question)
         assert fit.type == "max_scale"

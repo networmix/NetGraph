@@ -5,34 +5,42 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-**BREAKING** NetGraph now reads NetLab-Model documents. Convert scenarios to models and workflow steps to named questions. Start with the [two-link example](README.md#how-much-can-two-links-carry).
+### Fixed
+
+- A recorded-table utilization bound now identifies the first eligible direction in typed address order when no traffic is carried.
+- A recorded-table replay now reports a sub-quantum circuit cut in the target base at the affected link's capacity.
+
+## [0.28.0] - 2026-12-13
+
+**BREAKING** NetGraph now reads NetLab-Model documents. Convert scenarios to models and workflow steps to named questions. Start with the [two-path example](README.md#run-the-two-path-model).
 
 ### Added
 
 - **Python**: Resolve a question with `netlab_model.ask`, run it with `ngraph.frontend.run` and read the studies with `netlab_model.attach`.
-- **CLI**: Select questions and their prerequisites with repeated `--question` options. Use `ngraph inspect --detail` to check resolved endpoints.
+- **CLI**: Select questions with repeated `--question` options. NetGraph runs their prerequisites first. Use `ngraph inspect --detail` to check resolved endpoints.
 - **Exclusions**: Keep individual demands off selected nodes, links or directions. A `max_flow` exclusion also applies to the healthy reference.
 - **Replay**: Test installed forwarding or a recorded table under failures and drains without computing new routes.
-- **Path costs**: Request delivered units by path cost with `--cost-distribution` or the minimum path cost for each placement leaf on the healthy network with `Outputs(reference_cost=True)`.
+- **Path costs**: Request the least healthy path cost of each computed placement leaf with `Outputs(reference_cost=True)`. Use `--cost-distribution` to see delivered units by path cost.
 - **Delay**: Check a one-way `max_delay` bound or request a histogram with `--delay-distribution` or `Outputs(delay_distribution=True)`.
 - **Bounds**: Read the verdict and all violations for each bounded placement in the [answers file](docs/reference/answers.md).
 
 ### Changed
 
-- **Dependencies**: **BREAKING** NetGraph requires `netlab-model>=0.3.0.dev1,<0.4`.
-- **Results**: **BREAKING** Read `netlab-answers/2` with `netlab_model.read_answers`. The default filename is `<model_stem>.answers.json`. Use `-r -` for stdout.
+- **Dependencies**: **BREAKING** NetGraph requires `netlab-model>=0.3.0,<0.4` and `netgraph-core>=0.14.0,<0.15`.
+- **Results**: **BREAKING** Read `netlab-answers/2` with `netlab_model.read_answers`. The default filename is `<model_stem>.answers.json`. Use `-r -` for stdout and `-r FILE` for a path. These replace `--stdout` and the `--output` directory. Select questions with `--question` instead of filtering workflow steps with `--keys`.
 - **Placement**: **BREAKING** Controlled demands at the same priority take turns in whole units. Later priorities use the remaining service and reservable bandwidth.
 - **Rounding**: **BREAKING** Capacities round down after reductions. Offers, design amounts and minimum unreserved bandwidth round up. Choose a finer resolution for positive capacities below one unit.
 - **Scaling**: **BREAKING** Replace maximum-supported-demand searches with `max_scale`. Set the grid step in `resolution` and an optional limit in `up_to`. Dependent placements reuse the factor and quantum.
 - **Forwarding**: Mesh demands can share tunnels while keeping separate traffic claims. For `DistributedTE.max_stretch`, use an integer or `Fraction`.
 - **Native results**: **BREAKING** Read admission as `controlled` or `none`. Use `entry_id` for tunnel identity and `total_edge_drops` for tunnel losses.
 - **Ordering**: Ties in equal splits follow model address order. Counted indices sort numerically, so `hop[2]` precedes `hop[10]`.
-- **Profiling**: **BREAKING** Use `--profile time` or `--profile memory` for per-question reports.
+- **Profiling**: **BREAKING** Use `--profile time` or `--profile memory` for per-question reports. The separate `--profile-memory` flag is gone.
 
 ### Removed
 
 - **Scenarios**: **BREAKING** The scenario DSL, bundled scenarios, workflow API and legacy results schema are gone. Use model questions and `ngraph inspect` for network and equipment summaries.
-- **Python**: **BREAKING** The standalone analysis functions, `run(prepare(scenario))` and Python profiling reports are gone. See the [Python API](docs/reference/api.md).
+- **Python**: **BREAKING** The standalone queries and analysis functions, `run(prepare(scenario))`, `NetworkExplorer`, custom workflow steps, result exporters and Python profiling reports are gone. See the [Python API](docs/reference/api.md).
+- **Analyses**: **BREAKING** Model questions cover placement, maximum flow and maximum scale. There are no standalone path, edge-sensitivity or tunnel-count questions.
 
 ### Fixed
 
