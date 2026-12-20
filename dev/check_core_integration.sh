@@ -53,7 +53,7 @@ if [[ -n "${NETGRAPH_CORE_COMMIT:-}" ]]; then
 fi
 wheels=("$run_dir"/wheels/netgraph_core-*.whl)
 [[ ${#wheels[@]} -eq 1 && -f "${wheels[0]}" ]] || { echo 'Expected one Core wheel.' >&2; exit 1; }
-python -m pip install -e '.[dev]' "${wheels[0]}"
+python -m pip install -r dev/requirements-model.txt -e '.[dev]' "${wheels[0]}"
 python -m pip check
 {
     echo "NetGraph: $(git rev-parse HEAD)"

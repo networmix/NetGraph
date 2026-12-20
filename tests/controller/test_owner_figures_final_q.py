@@ -1,4 +1,4 @@
-"""The owner's figures at the q the recipe chooses, against independent oracles.
+"""Compare automatic resolution with fixed units on the same controller networks.
 
 Every question is prepared with automatic q (precision 0.001), as declared. The
 oracles share no code with the product: round robin over a source's members in

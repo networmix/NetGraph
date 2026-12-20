@@ -50,7 +50,7 @@ Check for a failure diagnostic before reading measurements.
 
 | Question or mode | Where to look in a measured case |
 | --- | --- |
-| Computed `placement` | `demands` for totals per demand, `rows` for individual flows, `scopes` for losses by domain or mesh. |
+| Computed `placement` | `demands` for totals per demand, `rows` for individual flows, `scopes` for losses and requested loads by domain or mesh. |
 | `max_flow` | `pairs` for independent endpoint pairs. |
 | `max_scale` | `scale` and `history`, plus `rows` and `totals` for the winning placement, if any. |
 | Recorded table | `table`, `digest_check`, `pairs`, `most_loaded_wires` and `edge_flows`. |
@@ -67,12 +67,19 @@ as `"3/2"`. Use `Fraction` from Python's `fractions` module to read either.
 Fields ending in `_units` and the directional counts in `edge_flows` and
 `residual` count quanta. The `loads` maps already give rates. A direction
 identifies the link and sending node, with the receiving node when a link
-address represents several wires. Case residuals show capacity left after
-all rows have run.
+address represents several wires. For placement, the case's `residual`
+shows capacity left after all rows have run. Each independent maximum-flow
+pair has its own residual.
+
+For example, with `resolution: auto` in the tutorial, `q` is 1/2048 Gb/s.
+With `--edge-flows --loads` on `ecmp`, each link carries 4096 units
+from A in `edge_flows`. The same traffic appears as 2 Gb/s per link
+in the `loads` map of the `net` domain under `scopes`.
 
 For computed answers, `units_report.limited_by` explains the
 [choice of quantum](../concepts.md#precision-and-the-choice-of-q).
-Compare `input_bound` and `split_bound` with `q`. When range forces a
+Compare `q` with the `q_upper_bound` in each available bound
+(`input_bound` and `split_bound`). When range forces a
 coarser quantum, `range_limit` describes the failed finer choice.
 `target_met` checks the precision bounds on inputs and splits. It does
 not measure delivery error. In the tutorial it is false because the model

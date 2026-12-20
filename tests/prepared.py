@@ -33,7 +33,7 @@ def link_columns(rows):
 
 
 def direction_name(network, ref):
-    """Render a typed edge in fixtures that assert the old wire sides."""
+    """Label a direction as forward or reverse relative to the link endpoints."""
     assert ref.from_ in (network.link_source[ref.link], network.link_target[ref.link])
     return "forward" if ref.from_ == network.link_source[ref.link] else "reverse"
 

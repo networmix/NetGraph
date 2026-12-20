@@ -1,4 +1,4 @@
-# The routes of the concepts section "Routing models and admission", with the automatic q.
+# Equal-cost routes from A to D split at A and again at C. The fixture selects q automatically.
 network:
   nodes: {A: {}, B: {}, C: {}, X: {}, Y: {}, D: {}}
   links:

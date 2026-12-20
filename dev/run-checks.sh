@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run pre-commit (fix pass, then verify pass), schema validation, and all tests.
+# Run pre-commit (fix pass, then verify pass), a CLI answers round trip, and all tests.
 
 set -e
 

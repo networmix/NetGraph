@@ -6,6 +6,7 @@ from typing import Any
 import numpy as np
 import pytest
 from netlab_model import (
+    Fullest,
     Refused,
     TimeCaseResolver,
     ask,
@@ -503,6 +504,76 @@ def test_a_gate_records_a_recorded_table_refused_while_preparing_the_network():
     }
 
 
+@pytest.mark.parametrize("capacity", [9, 10])
+def test_a_gate_reports_a_circuit_cut_in_its_target_base(capacity):
+    doc = _circuit_network(1)
+    doc["units"].update(rate="Gb/s", time="s")
+    for node in doc["network"]["nodes"].values():
+        node["detection_time"] = 0
+    doc["domains"]["one"]["forwarding"]["admission"] = "none"
+    doc["network"]["links"]["st"].update(capacity=capacity, via={"cut": 9, "spare": 1})
+    del doc["questions"]["replay"]["failures"]
+    doc["questions"]["timed"] = {
+        "type": "loss_over_time",
+        "demands": "traffic",
+        "horizon": 1,
+        "failures": "outage",
+    }
+    _seal(doc)
+    model = build_model(doc)
+    resolver = TimeCaseResolver(model)
+    healthy = ask(model, "replay", base=resolver.resolve(()))
+    result = frontend.run(healthy, workers=1)
+    assert result.studies[0].fullest == (_witness(model, "st", "s", 1, capacity),)
+    (initial,) = (
+        run.initial
+        for study in ask(model, "timed").studies
+        for run in study.time_runs
+        if run.initial.causes
+    )
+    base = resolver.resolve((initial,))
+    request = ask(model, "replay", base=base)
+    (item,) = request.replays[0]
+    assert item.table.capture.down.circuits == ()
+    assert item.target.case.circuits == base.failures.circuits != ()
+    assert request.studies[0].cases.causes == ((),)
+
+    if capacity == 10:
+        result = frontend.run(request, workers=1)
+        assert result.q == 1
+        assert result.studies[0].fullest == (_witness(model, "st", "s", 1, 1),)
+        answer = attach(model, request, result)
+        assert (answer.verdict, answer.violating) == ("held", ())
+    else:
+        with pytest.raises(Refused) as refused:
+            frontend.run(request, workers=1)
+        (issue,) = refused.value.refusals
+        message = (
+            "the circuit cut leaves 0.9 on 'st' (1 of 10 circuits of 9), "
+            "below one unit of the quantum 1 (units.resolution); "
+            "write resolution: 0.5 (1/2) or finer, or use auto; "
+            "at resolution 0.5 this capacity reads as 0.5"
+        )
+        path = ("network", "links", "st", "capacity")
+        gate = gate_refusal_reason("replay", refused.value)
+        assert (
+            issue.rule,
+            issue.message,
+            tuple(p.key_path for p in issue.places),
+            gate,
+        ) == (
+            "engine-refused",
+            message,
+            (path,),
+            {
+                "kind": "gate_refused",
+                "question": "replay",
+                "message": message,
+                "places": [list(path)],
+            },
+        )
+
+
 @pytest.mark.parametrize("admission", ["none", "controlled"])
 @pytest.mark.parametrize(
     ("priorities", "capacity", "shares"),
@@ -831,6 +902,225 @@ def _seal(document: dict[str, Any]) -> None:
     digest = view_digest(build_model(base))
     for record in document["results"].values():
         record["model"]["digest"] = digest
+
+
+def _witness(model, link, sender, load, capacity):
+    (wire,) = model.links.rows((link,))
+    (node,) = model.nodes.rows((sender,))
+    return Fullest((int(wire), int(node)), load, capacity)
+
+
+@pytest.mark.parametrize(
+    ("rate", "action", "sender", "load", "limit", "verdict"),
+    [
+        (0, "route", "s", 0, 0, "held"),
+        (0, "drop", "s", 0, 0, "held"),
+        (2, "drop", "s", 0, 0, "held"),
+        (2, "route", "t", 2, 0, "violated"),
+        (2, "route", "t", 2, 0.25, "held"),
+    ],
+)
+def test_recorded_fullest_compares_both_directions(
+    rate, action, sender, load, limit, verdict
+):
+    doc = _network(8, rate, 1)
+    doc["demands"]["traffic"].update(source="t", destination="s")
+    doc["questions"]["replay"]["max_utilization"] = limit
+    _snapshot(doc)
+    first = (
+        _row("t", "s", "st")
+        if action == "route"
+        else {"node": "t", "domain": "one", "destination": "s", "action": "drop"}
+    )
+    doc["results"]["installed"]["forwarding"] = [first, _row("s", "s")]
+    _seal(doc)
+    model = build_model(doc)
+    request = ask(model, "replay")
+    for options in ({}, {"outputs": Outputs(loads=True)}):
+        result = frontend.run(request, workers=1, **options)
+        expected = _witness(model, "st", sender, load, 8)
+        assert result.q == 1
+        assert result.studies[0].fullest == (expected,)
+        answer = attach(model, request, result)
+        assert answer.studies[0].value("delivered", 0) == [load]
+        assert answer.verdict == verdict
+        assert [
+            (v.case, v.bound, v.edge, v.value, v.limit) for v in answer.violating
+        ] == (
+            [(0, "max_utilization", expected.edge, Fraction(1, 4), 0)]
+            if verdict == "violated"
+            else []
+        )
+
+
+@pytest.mark.parametrize(("capacity", "bounded"), [(8, True), (0, True), (8, False)])
+def test_recorded_fullest_with_no_walks(capacity, bounded):
+    doc = _network(capacity, 2, 1)
+    doc["demands"]["traffic"]["destination"] = "s"
+    if bounded:
+        doc["questions"]["replay"]["max_utilization"] = 0
+    _snapshot(doc)
+    _seal(doc)
+    model = build_model(doc)
+    request = ask(model, "replay")
+    assert request.replays[0][0].target.walks == ()
+    result = frontend.run(request, workers=1)
+    expected = _witness(model, "st", "s", 0, 8) if capacity else None
+    assert result.studies[0].fullest == ((expected,) if bounded else None)
+    answer = attach(model, request, result)
+    assert (answer.verdict, answer.violating) == ("held" if bounded else None, ())
+
+
+def test_recorded_zero_witness_uses_typed_link_and_sender_order():
+    doc = _network(25, 0, 1)
+    doc["network"]["nodes"]["u"] = {"count": 10}
+    doc["network"]["links"]["hop"] = {
+        "count": 10,
+        "ends": ["u[10]", "u[2]"],
+        "capacity": 7,
+    }
+    doc["failures"] = {"first": {"links": "hop[1]"}}
+    doc["questions"]["replay"].update(failures="first", max_utilization=0)
+    _snapshot(doc)
+    _seal(doc)
+    model = build_model(doc)
+    request = ask(model, "replay")
+    result = frontend.run(request, workers=1)
+    assert result.studies[0].fullest == (
+        _witness(model, "hop[1]", "u[2]", 0, 7),
+        _witness(model, "hop[2]", "u[2]", 0, 7),
+    )
+    answer = attach(model, request, result)
+    assert (answer.verdict, answer.violating) == ("held", ())
+
+
+def test_recorded_zero_witness_orders_the_wires_of_one_member():
+    doc = _network(8, 0, 1)
+    doc["network"]["nodes"].update(x={"count": 2}, y={"count": 2})
+    doc["network"]["links"]["fan"] = {
+        "ends": ["x", "y"],
+        "capacity": {"x[1]": 0, "x[2]": 7, "y": 19},
+    }
+    doc["failures"] = {"outage": {"nodes": "x[2]"}}
+    doc["questions"]["replay"].update(failures="outage", max_utilization=0)
+    _snapshot(doc)
+    _seal(doc)
+    model = build_model(doc)
+    request = ask(model, "replay")
+    result = frontend.run(request, workers=1)
+    first, second = model.links.link_rows(
+        (("fan", "x[2]", "y[1]"), ("fan", "x[1]", "y[1]"))
+    )
+    x2, y1 = model.nodes.rows(("x[2]", "y[1]"))
+    assert result.studies[0].fullest == (
+        Fullest((int(first), int(x2)), 0, 7),
+        Fullest((int(second), int(y1)), 0, 19),
+    )
+    answer = attach(model, request, result)
+    assert (answer.verdict, answer.violating) == ("held", ())
+
+
+@pytest.mark.parametrize(
+    ("first_extra", "link", "sender"),
+    [(1, "zz", "m"), (0, "aa", "s")],
+    ids=["distinct-exact-ratios", "equal-ratios"],
+)
+def test_recorded_fullest_compares_positive_ratios_exactly(first_extra, link, sender):
+    capacity = 2**55
+    doc = _fixture(
+        {"aa": ("s", "m", capacity + first_extra), "zz": ("m", "t", capacity)},
+        {"traffic": ("s", "t", 3)},
+        [_row("s", "t", "aa"), _row("m", "t", "zz"), _row("t", "t")],
+    )
+    doc["questions"]["replay"]["max_utilization"] = 0
+    model = build_model(doc)
+    request = ask(model, "replay")
+    result = frontend.run(request, workers=1)
+    # Both hops carry three units. Equal exact ratios favor aa over zz.
+    assert result.q == 1
+    expected = _witness(model, link, sender, 3, capacity)
+    assert result.studies[0].fullest == (expected,)
+    answer = attach(model, request, result)
+    assert answer.verdict == "violated"
+    (violation,) = answer.violating
+    assert (violation.bound, violation.edge, violation.value, violation.limit) == (
+        "max_utilization",
+        expected.edge,
+        Fraction(3, capacity),
+        0,
+    )
+
+
+@pytest.mark.parametrize(
+    ("failure", "target"),
+    [
+        pytest.param({"physical": "cut"}, ("st", "s", 5), id="circuit"),
+        pytest.param({"links": "st", "from": "s"}, ("st", "t", 10), id="direction"),
+        pytest.param(
+            {"links": "st", "from": "s", "effect": "drop"},
+            ("st", "t", 10),
+            id="drop-direction",
+        ),
+        pytest.param({"links": "st"}, ("z-spare", "y", 4), id="link"),
+        pytest.param(
+            {"links": "st", "effect": "drop"}, ("z-spare", "y", 4), id="drop-link"
+        ),
+        pytest.param({"nodes": "s"}, ("z-spare", "y", 4), id="node"),
+        pytest.param(
+            {"nodes": "s", "effect": "drop"}, ("z-spare", "y", 4), id="drop-node"
+        ),
+        pytest.param({"links": "**", "any": "all"}, None, id="all-links"),
+    ],
+)
+def test_recorded_zero_witness_uses_target_capacities(failure, target):
+    doc = _circuit_network(0)
+    doc["units"]["resolution"] = 2
+    doc["network"]["nodes"].update(x={}, y={})
+    doc["network"]["links"]["st"]["capacity"] = {"s": 15, "t": 21}
+    doc["network"]["links"]["st"]["via"] = {"cut": 1, "spare": 3}
+    doc["network"]["links"]["z-spare"] = {
+        "ends": ["x", "y"],
+        "capacity": {"x": 0, "y": 8},
+    }
+    doc["failures"] = {"outage": failure}
+    doc["questions"]["replay"]["max_utilization"] = 0
+    doc["results"]["installed"]["forwarding"][0] = {
+        "node": "s",
+        "domain": "one",
+        "destination": "t",
+        "action": "drop",
+    }
+    _seal(doc)
+    model = build_model(doc)
+    request = ask(model, "replay")
+    result = frontend.run(request, workers=1)
+    expected = None
+    if target is not None:
+        link, sender, capacity = target
+        expected = _witness(model, link, sender, 0, capacity)
+    assert result.q == 2
+    assert result.studies[0].fullest == (_witness(model, "st", "s", 0, 7), expected)
+    answer = attach(model, request, result)
+    assert (answer.verdict, answer.violating) == ("held", ())
+
+
+def test_recorded_zero_witness_uses_the_target_hard_drain():
+    doc = _network(8, 0, 1)
+    doc["domains"]["one"]["drain"] = {"hard": "exclude"}
+    doc["maintenance"] = {
+        "work": {"select": {"links": "st", "from": "s"}, "drain": "hard"}
+    }
+    doc["questions"]["replay"].update(maintenance=["work"], max_utilization=0)
+    _snapshot(doc)
+    _seal(doc)
+    model = build_model(doc)
+    request = ask(model, "replay")
+    result = frontend.run(request, workers=1)
+    healthy, maintained = result.studies
+    assert healthy.fullest == (_witness(model, "st", "s", 0, 8),)
+    assert maintained.fullest == (_witness(model, "st", "t", 0, 8),)
+    answer = attach(model, request, result)
+    assert (answer.verdict, answer.violating) == ("held", ())
 
 
 @pytest.mark.parametrize(

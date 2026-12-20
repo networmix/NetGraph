@@ -11,11 +11,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-# Generated from the source: their Python fences are declarations, not examples.
+# Generated API pages contain declarations in Python fences.
 GENERATED = ("docs/reference/api-full.md", "docs/reference/results.md")
 MARKER = re.compile(r"<!-- example: (.*?) -->\s*$")
 OPENING = re.compile(r"^([ \t]*)(`{3,}|~{3,})(.*)$")
-YAML_NAME = re.compile(r"`([\w.-]+\.ya?ml)`:\s*$")
+YAML_NAME = re.compile(r"`([\w.-]+\.ya?ml)`[.:]\s*$")
 
 
 @dataclass(frozen=True)
@@ -36,7 +36,7 @@ def pages() -> tuple[str, ...]:
 
 
 def example_pages() -> tuple[str, ...]:
-    """Current user pages, excluding generated declarations and historical designs."""
+    """Pages with user examples, excluding generated declarations and design fixtures."""
     return tuple(
         page
         for page in pages()

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from ngraph import logging as _logging  # noqa: F401  (attaches the NullHandler)
 
-__version__ = "0.28.0.dev2"
+__version__ = "0.28.0"
 
 if TYPE_CHECKING:
     from netlab_model import ForwardingFailure

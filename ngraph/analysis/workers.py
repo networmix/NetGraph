@@ -35,7 +35,7 @@ def schedule_cases(
     *,
     executor: ThreadPoolExecutor | None = None,
 ) -> tuple[_Result, ...]:
-    """Publish in case order; all worker cleanup completes before an error leaves."""
+    """Return results in case order. The caller owns any supplied executor."""
     if workers == 1 or len(cases) < 2:
         return tuple(solve(case) for case in cases)
     if executor is not None:
