@@ -1,2 +1,2 @@
 -r requirements-model.txt
-netgraph-core @ git+https://github.com/networmix/NetGraph-Core.git@f58897d553887c6c74a7ad577f2fab2efafab588
+netgraph-core==0.14.0
