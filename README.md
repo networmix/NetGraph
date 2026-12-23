@@ -60,7 +60,7 @@ as case 0 and the cut as case 1. Each unit is 1 Gb/s in this model.
 
 For `capacity`, read `pairs[].result.delivered_units` in each case.
 For `delivery`, read `demands[].delivered_units` and the DC1 directions
-in `rows[].edge_flows.links`. See the [answers file guide](https://github.com/networmix/NetGraph/blob/v0.28.0/docs/reference/answers.md).
+in `rows[].edge_flows.links`. See the [answers file guide](https://github.com/networmix/NetGraph/blob/v0.29.0/docs/reference/answers.md).
 
 Maximum flow finds the most traffic the links can carry between the endpoints
 by splitting it in whatever proportions fit. Placement follows the routing
@@ -68,7 +68,7 @@ policy for the offered traffic. Here equal-cost multipath routing (ECMP)
 splits the 80 Gb/s evenly before the cut and uses the surviving path after
 convergence.
 
-The [two-link tutorial](https://github.com/networmix/NetGraph/blob/v0.28.0/docs/getting-started/tutorial.md)
+The [two-link tutorial](https://github.com/networmix/NetGraph/blob/v0.29.0/docs/getting-started/tutorial.md)
 shows why equal splitting can leave capacity unused when links have different
 capacities.
 
@@ -78,12 +78,12 @@ If both fibres share a duct for the first 3 km out of DC1, one excavation
 can cut both paths. Delivery falls to 0 Gb/s even if every link is upgraded
 to 200 Gb/s. With the PoP2 fibre in a separate duct, the same excavation
 leaves a path that can carry the full 80 Gb/s after convergence.
-Use [NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.3.0/README.md)
+Use [NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.4.0/README.md)
 to describe the physical routes and their shared failure.
 
 ## Go further
 
-- [Select questions and report link loads or delay](https://github.com/networmix/NetGraph/blob/v0.28.0/docs/reference/cli.md) from the command line.
-- [Run questions in Python](https://github.com/networmix/NetGraph/blob/v0.28.0/docs/reference/questions.md) to test demand growth or replay a recorded forwarding table.
-- Use [NetLab](https://github.com/networmix/NetLab/blob/v0.8.0/README.md) to run sets of models or add [NetLab-Sim](https://github.com/networmix/NetLab-Sim/blob/v0.2.0/README.md) to study traffic loss during convergence.
-- See [installation options](https://github.com/networmix/NetGraph/blob/v0.28.0/docs/getting-started/installation.md) for a checkout and [development](https://github.com/networmix/NetGraph/blob/v0.28.0/dev/dev.md) for setup and checks.
+- [Select questions and report link loads or delay](https://github.com/networmix/NetGraph/blob/v0.29.0/docs/reference/cli.md) from the command line.
+- [Run questions in Python](https://github.com/networmix/NetGraph/blob/v0.29.0/docs/reference/questions.md) to test demand growth or replay a recorded forwarding table.
+- Use [NetLab](https://github.com/networmix/NetLab/blob/v0.9.0/README.md) to run sets of models or add [NetLab-Sim](https://github.com/networmix/NetLab-Sim/blob/v0.3.0/README.md) to study traffic loss during convergence.
+- See [installation options](https://github.com/networmix/NetGraph/blob/v0.29.0/docs/getting-started/installation.md) for a checkout and [development](https://github.com/networmix/NetGraph/blob/v0.29.0/dev/dev.md) for setup and checks.

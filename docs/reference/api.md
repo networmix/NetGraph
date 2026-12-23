@@ -82,7 +82,7 @@ A capacity reduction applies before [rounding](../concepts.md).
 To read `saturated_boundary_edges`, start at the row's sources and follow
 directions with spare capacity. The boundary consists of eligible,
 positive-capacity directions leaving the reachable set. It uses the row's
-snapshot in the delivery case. A [minimum cut](https://github.com/networmix/NetGraph-Core/blob/v0.14.0/docs/semantics.md#the-result)
+snapshot in the delivery case. A [minimum cut](https://github.com/networmix/NetGraph-Core/blob/v0.15.0/docs/semantics.md#the-result)
 instead uses the residual network of a maximum flow, including the option
 to undo flow. Its boundary can include directions with zero capacity.
 
@@ -120,9 +120,9 @@ Demands at the same priority must use the same admission mode.
   grant and `a` the offer. Ties follow demand address and branch order.
   Two offers of 10 on a link of capacity 9 get 5 and 4. The controller
   releases unused capacity between rounds and retries short requests.
-  See [Placing one controlled priority](https://github.com/networmix/NetGraph-Core/blob/v0.14.0/docs/semantics.md#placing-one-controlled-priority).
+  See [Placing one controlled priority](https://github.com/networmix/NetGraph-Core/blob/v0.15.0/docs/semantics.md#placing-one-controlled-priority).
 - With **`admission: none`**, forwarding sends the full offers. A congested
-  direction shares its capacity by [highest averages](https://github.com/networmix/NetGraph-Core/blob/v0.14.0/docs/semantics.md#losses-on-shared-edges).
+  direction shares its capacity by [highest averages](https://github.com/networmix/NetGraph-Core/blob/v0.15.0/docs/semantics.md#losses-on-shared-edges).
   The next unit goes to the demand with the largest
   `arriving_units / (granted_units + 1)`. If sharing cycles or reaches the iteration
   limit, the case has a forwarding failure and no loss measurement.
