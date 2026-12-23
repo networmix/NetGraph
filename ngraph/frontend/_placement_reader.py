@@ -29,6 +29,7 @@ from netlab_model import (
 )
 
 from ngraph._errors import (
+    _MissingWeightRefusal,
     _PlacementCostRefusal,
     _PlacementDelayRefusal,
     _SubQuantumCapacityError,
@@ -275,7 +276,7 @@ def _projection(request, bound, query, outputs, workers):
                             ),
                             workers=workers,
                         )
-                    except _PlacementCostRefusal as error:
+                    except (_MissingWeightRefusal, _PlacementCostRefusal) as error:
                         raise error.located(offset=i, study=study_index) from error
                 source = seen[plan]
                 f = source.outputs.forwarding[0]
@@ -328,7 +329,11 @@ def _projection(request, bound, query, outputs, workers):
                             outputs=options,
                             workers=workers,
                         )
-                    except (_PlacementCostRefusal, _PlacementDelayRefusal) as error:
+                    except (
+                        _MissingWeightRefusal,
+                        _PlacementCostRefusal,
+                        _PlacementDelayRefusal,
+                    ) as error:
                         raise error.located(offset=i, study=study_index) from error
                 batches.append((i, j, result, None))
                 if first is None:
@@ -733,12 +738,14 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
             )
         )
     if healthy is None:
-        healthy = query.run(
+        # The question has no healthy case, so its weights need not cover one.
+        healthy = _place(
             bound,
-            outputs=replace(
-                _placement_options(request, outputs), delay_distribution=False
-            ),
-            workers=workers,
+            query,
+            (Case(),),
+            replace(_placement_options(request, outputs), delay_distribution=False),
+            workers,
+            check_weights=False,
         )
     if outputs.reference_cost:
         healthy = replace(

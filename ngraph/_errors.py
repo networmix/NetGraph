@@ -60,6 +60,61 @@ class _ForwardingRestrictionRefusal(InputError):
     """A forwarding declaration contradicts a hard routing restriction."""
 
 
+class _MissingWeightRefusal(InputError):
+    """A router splits over a next hop that its weight table does not list.
+
+    A case and a study locate the refusal where the next hop depends on them.
+    """
+
+    def __init__(
+        self,
+        path: InputPath,
+        router: str,
+        link: str,
+        value: object,
+        case: int | None = None,
+        study: int | None = None,
+    ):
+        self.router = router
+        self.link = link
+        self.case = case
+        self.study = study
+        where = "" if study is None else f"study {study}, "
+        where += "" if case is None else f"case {case}: "
+        super().__init__(
+            path,
+            f"{where}router {router!r} has weights but none for its next hop "
+            f"{link!r}; write one, or 0",
+            value,
+        )
+
+    def under(self, path: InputPath) -> "_MissingWeightRefusal":
+        return _MissingWeightRefusal(
+            (*path, *self.path),
+            self.router,
+            self.link,
+            self.value,
+            self.case,
+            self.study,
+        )
+
+    def located(self, *, offset: int = 0, study: int | None = None):
+        case = None if self.case is None else self.case + offset
+        return _MissingWeightRefusal(
+            self.path, self.router, self.link, self.value, case, study
+        )
+
+    def __reduce__(self) -> tuple[type[InputError], tuple[object, ...]]:
+        return type(self), (
+            self.path,
+            self.router,
+            self.link,
+            self.value,
+            self.case,
+            self.study,
+        )
+
+
 class _PlacementCostRefusal(InputError):
     """A cost reading refused at a case position in its caller's batch."""
 

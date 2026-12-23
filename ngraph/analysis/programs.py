@@ -14,9 +14,11 @@ from ngraph._errors import (
     InputTypeError,
     UnitRangeError,
     _ForwardingRestrictionRefusal,
+    _MissingWeightRefusal,
     shown,
 )
 from ngraph.analysis.topology import NamedRoutes, _Topology
+from ngraph.analysis.weights import WeightTable, check_support
 from ngraph.model._typed_network import DirectedLink
 from ngraph.model.demand import (
     CentralizedTE,
@@ -89,6 +91,8 @@ def node_id(topology: _Topology, ref: int, label: str, *, path: InputPath = ()) 
 
 def forwarding_failure(exc: InputError, path: InputPath) -> InputError:
     """Attach the owning declaration to a structured input refusal."""
+    if isinstance(exc, _MissingWeightRefusal):
+        return exc.under(path)
     at = (*path, *exc.path)
     if isinstance(exc, UnitRangeError):
         return type(exc)(at, exc.reason, exc.value, exc.q, exc.units)
@@ -193,8 +197,17 @@ def domain_dag(
 def explicit_weights(
     topology: _Topology, spec: Sequence[tuple[DirectedLink, int]], label: str
 ) -> tuple[int, ...]:
-    """Unlisted edges have weight zero; duplicates are errors, never summed."""
-    values = [0] * topology.graph.num_edges()
+    """Read a table: a router that lists no weight splits equally.
+
+    The unlisted edges of a router that does list weights get zero here. They
+    carry nothing, because `ngraph.analysis.weights` refuses such an edge
+    wherever it is a next hop. Duplicates are errors, never summed.
+    """
+    listed = {ref.from_ for ref, _ in spec if isinstance(ref, DirectedLink)}
+    values = [
+        int(not isinstance(ref, DirectedLink) or ref.from_ not in listed)
+        for ref in topology.edge_refs
+    ]
     seen = set()
     for i, (ref, weight) in enumerate(spec):
         edge = edge_id(topology, ref, label, path=(i, 0))
@@ -356,6 +369,9 @@ def compile_named(topology, *, routes=None, supports=None, weights=None, path=()
         ),
         compiled_supports,
         compiled_weights,
+        MappingProxyType(
+            {name: WeightTable(dict(spec)) for name, spec in (weights or {}).items()}
+        ),
     )
 
 
@@ -608,7 +624,18 @@ def pinned_config(
         if declaration.allocation is None
         else ngc.RouteAllocation.__members__[declaration.allocation.upper()]
     )
+    table = declaration.edge_weights
     if isinstance(declaration, PinnedDAG):
+        if table is not None:
+            for source in sources:
+                check_support(
+                    topology,
+                    named.tables[table],
+                    table,
+                    source,
+                    targets,
+                    named.supports[declaration.support],
+                )
         program = ngc.ForwardingProgram.from_dag(
             topology.graph,
             sources,
@@ -622,6 +649,16 @@ def pinned_config(
     else:
         for name in declaration.routes:
             _route_ends(topology, named, name, sources, targets)
+            support = named.route_specs[name].support
+            if table is not None and support is not None:
+                check_support(
+                    topology,
+                    named.tables[table],
+                    table,
+                    named.routes[name].head,
+                    targets,
+                    named.supports[support],
+                )
         program = ngc.ForwardingProgram.from_routes(
             topology.graph,
             sources,

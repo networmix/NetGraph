@@ -225,6 +225,29 @@ class ShortestRoutes:
                             chosen[node] = [edge]
         return chosen
 
+    def _install(self, model, scores):
+        choices = {}
+        for tier in reversed(self.tiers):
+            choices.update(self._choose(tier, model, scores))
+        return choices
+
+    def candidates(self):
+        """Every hop on a route of equal metric, in the tier that a router uses."""
+        rows = {}
+        for _, tier, _ in reversed(self.tiers):
+            rows.update(tier)
+        return rows
+
+    def next_hops(self, model):
+        """Every next hop a router can have.
+
+        A choice by capacity or load depends on the whole path, or on the
+        traffic. All the routes it can choose from count then.
+        """
+        if model.tie_break == ngc.RouteTieBreak.FEWER_HOPS:
+            return self._install(model, None)
+        return self.candidates()
+
     def _costs(self, sources, selected, terminal_cost):
         metric = self.graph.edge_costs()
         distance = {
@@ -254,10 +277,7 @@ class ShortestRoutes:
         """Install the router's own clear hops, or its ordinary hops if unreachable."""
         model = config.routing
         assert isinstance(model, ngc.ShortestPaths)
-        scores = self._scores(model, available)
-        choices = {}
-        for tier in reversed(self.tiers):
-            choices.update(self._choose(tier, model, scores))
+        choices = self._install(model, self._scores(model, available))
 
         seen = set(sources)
         frontier = list(sources)

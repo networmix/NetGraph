@@ -14,8 +14,9 @@ from netlab_model import (
     ValueColumn,
 )
 
-from ngraph._errors import _SubQuantumCapacityError
+from ngraph._errors import _MissingWeightRefusal, _SubQuantumCapacityError
 from ngraph.analysis.units import RESOLUTIONS
+from ngraph.model._typed_network import DirectedLink
 from ngraph.utils.values import Number, as_fraction
 
 
@@ -114,6 +115,46 @@ def written_capacity_refusal(
     return Refused((Refusal("engine-refused", message, (place,), (element,)),))
 
 
+def _failures(
+    request: Request, causes: Sequence[tuple[str, str]]
+) -> tuple[tuple[str, ...], tuple[Place, ...]]:
+    """Name the failures behind a case and where the model writes them."""
+    model = request.model
+    names = tuple(dict.fromkeys(name.partition("/modes/[")[0] for name, _ in causes))
+    if not names:
+        return (), ()
+    marks = model.failures.column("address").place
+    return names, tuple(model.place(int(marks[i])) for i in model.failures.rows(names))
+
+
+def missing_weight_refusal(
+    request: Request, error: _MissingWeightRefusal, table: Place
+) -> Refused:
+    """Name the router, the link and the case that makes it a next hop."""
+    case, places = "", (table,)
+    if error.case is not None:
+        assert error.study is not None
+        study = request.studies[error.study]
+        causes = study.cases.causes[error.case]
+        _, failures = _failures(request, causes)
+        places = (table, *failures)
+        down = ", ".join(repr(element) for _, element in causes[:3])
+        if len(causes) > 3:
+            down += f" and {len(causes) - 3} more"
+        tasks = ", ".join(
+            f"{plan}: {target if isinstance(target, str) else target['link']}"
+            for plan, _, target in request.states[study.state].tasks
+        )
+        case = f" with {down} failed" if down else " without failures"
+        case += f" during {tasks}" if tasks else ""
+    element, link = _link(request, cast(DirectedLink, error.value).link)
+    message = (
+        f"router {error.router!r} has weights but none for its next hop "
+        f"{link!r}{case}. Write one, or 0"
+    )
+    return Refused((Refusal("rule-refused", message, places, (error.router, element)),))
+
+
 def reduced_capacity_refusal(
     request: Request,
     error: _SubQuantumCapacityError,
@@ -133,15 +174,8 @@ def reduced_capacity_refusal(
         case = f"capture {capture.name!r} leaves"
         places = (capture.circuit_place(),)
     else:
-        names = tuple(
-            dict.fromkeys(name.partition("/modes/[")[0] for name, _ in causes)
-        )
-        marks = model.failures.column("address").place
-        places = (
-            tuple(model.place(int(marks[i])) for i in model.failures.rows(names))
-            if names
-            else (place,)
-        )
+        names, failures = _failures(request, causes)
+        places = failures or (place,)
         if len(names) == 1:
             case = f"failure {names[0]!r} leaves"
         elif names:

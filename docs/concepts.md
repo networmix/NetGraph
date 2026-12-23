@@ -74,6 +74,26 @@ When constructing native Python records directly, use an integer or
 float denotes its stored binary value. Integers and fractions retain their
 exact values, and NumPy floating scalars retain their own precision.
 
+## Weight tables
+
+`edge_weights` names a table of directed links and integer weights in the
+forwarding's `weights`. A router that the table does not list splits equally
+over its next hops. A router that it lists needs a weight for every next hop
+to which it sends traffic of the question; 0 sends nothing. A missing weight
+raises `InputError` with the router, the link and the first case, in caller
+order, in which the link is a next hop. All cases are checked before any is
+solved. A model question reports the same refusal with the failed elements.
+
+Routing decides what a next hop is: metrics, drains, `multipath`,
+`parallel_edges` and `tie_break`, not the offer. When one link is picked by
+capacity or load, that is, with a `tie_break` other than `fewer_hops`, every
+link it can be picked from needs a weight. For a pinned support, the next hops
+are its edges on a way from the head to a destination, in every case.
+
+If all next hops of a router have weight 0, no traffic goes through it. Traffic
+moves to another route with weight if an earlier router has one, and is lost
+otherwise. Without `edge_weights`, `allocation="weighted"` uses the capacities.
+
 ## Weight approximation
 
 The weighted equal-cost multipath (WCMP) controller reduces exact shares to

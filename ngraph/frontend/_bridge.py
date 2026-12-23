@@ -31,6 +31,7 @@ from ngraph._errors import InputError as _InputError
 from ngraph._errors import InputTypeError as _InputTypeError
 from ngraph._errors import (
     _ForwardingRestrictionRefusal,
+    _MissingWeightRefusal,
     _PlacementCostRefusal,
     _SubQuantumCapacityError,
 )
@@ -45,6 +46,7 @@ from ngraph.analysis.placement import PlacementQuery as _PlacementQuery
 from ngraph.analysis.preparation import _prepare_columns as _bind_columns
 from ngraph.analysis.topology import _ColumnInput
 from ngraph.analysis.units import UnitsSettings as _UnitsSettings
+from ngraph.frontend._capacity_refusal import missing_weight_refusal
 from ngraph.frontend._capacity_refusal import (
     written_capacity_refusal as _written_capacity_refusal,
 )
@@ -610,6 +612,8 @@ def _placement_failure_error(request: _Request, error: _InputError) -> Exception
             tail = (tail[0], group, *tail[2:])
         if isinstance(error, _ForwardingRestrictionRefusal) and tail[:1] == ("routes",):
             tail = ("routes", str(error.value))
+        if isinstance(error, _MissingWeightRefusal):
+            return missing_weight_refusal(request, error, declaration.place(tail))
         return _engine_refusal(
             error,
             declaration.place(tail),
@@ -817,7 +821,7 @@ def _max_scale_result(request, bound, query, outputs, workers, *, evidence=False
                     for _, delivery, _ in conditions
                 ),
             )
-        except _PlacementCostRefusal as error:
+        except (_MissingWeightRefusal, _PlacementCostRefusal) as error:
             raise error.located(study=study_index) from error
         native.extend(values)
         failures = {

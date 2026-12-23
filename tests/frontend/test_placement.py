@@ -1443,7 +1443,12 @@ def test_directed_link_definitions_use_address_order_for_both_end_spellings(defi
             "allocation": "weighted",
             "edge_weights": "w",
             "weights": {
-                "w": {"entries": [{"router": "X1", "link": "chosen", "value": 1}]}
+                "w": {
+                    "entries": [
+                        {"router": "X1", "link": "chosen", "value": 1},
+                        {"router": "X1", "link": "other", "value": 0},
+                    ]
+                }
             },
         }
     for ends in (("X1", "T"), ("T", "X1")):

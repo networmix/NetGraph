@@ -29,6 +29,7 @@ __all__: tuple[str, ...] = ()
 
 
 if TYPE_CHECKING:
+    from ngraph.analysis.weights import WeightTable
     from ngraph.model.demand import RouteSpec
     from ngraph.results import Roster, UnitsReport
 
@@ -261,6 +262,7 @@ class NamedRoutes:
     routes: Mapping[str, ngc.RouteDefinition] = field(default_factory=_empty)
     supports: Mapping[str, ngc.PredecessorDAG] = field(default_factory=_empty)
     weights: Mapping[str, tuple[int, ...]] = field(default_factory=_empty)
+    tables: Mapping[str, WeightTable] = field(default_factory=_empty)
 
     def vector(self, name: str) -> tuple[int, ...]:
         """The named explicit edge weights."""

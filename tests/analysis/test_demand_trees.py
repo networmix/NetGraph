@@ -270,7 +270,12 @@ def test_shortest_paths_weight_names_are_local_to_each_model():
             1,
             flow(),
             forwarding=ForwardingModel(
-                routing, weights={"chosen": ((DirectedLink(index, 0), 1),)}
+                routing,
+                weights={
+                    "chosen": tuple(
+                        (DirectedLink(link, 0), int(link == index)) for link in range(2)
+                    )
+                },
             ),
         )
         for index in range(2)

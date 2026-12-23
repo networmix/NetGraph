@@ -12,6 +12,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Weight tables**: **BREAKING** With `edge_weights`, a router that the table does not list now splits equally over its next hops. A router that it lists needs a weight for every next hop in every case, 0 included, or the question is refused with the router, the link and the first such case. Before, a missing weight meant 0 and the traffic was lost without a message. This applies to `PlacementQuery`, `CapacityQuery`, scale searches and pinned supports. See [Weight tables](docs/concepts.md#weight-tables).
 - **Repair at a tunnel head**: **BREAKING** `local_repair` now covers an LSP that fails on the head's own link, and `switchover` only an LSP that fails further along. Before, `switchover` covered both and `local_repair` neither. This changes replay answers where a head has one setting on and the other off. A head splits 40 over two LSPs with `local_repair: true` and `switchover: false`, and the first link of one fails: 20 of 40 arrived, now 40 of 40. With `local_repair: false` and `switchover: true` it goes the other way, from 40 to 20. With both on or both off the delivered amounts do not change. If every LSP of a head leaves over a failed link, the loss is now counted on those links and not at the head, and no setting is asked for. A replay with many LSPs takes up to about twice as long in cases where the settings act differently on different LSPs of a head.
 
 ### Fixed

@@ -175,7 +175,9 @@ class ShortestPaths:
     """Route on shortest paths with equal, weighted or optimized allocation.
 
     Equal splitting is the default. Weighted splitting uses link capacities
-    or a named set of edge weights.
+    or a named set of edge weights. A router that the set does not list
+    splits equally. A router that it lists needs a weight for every next hop,
+    0 included.
     """
 
     allocation: Literal["equal", "weighted", "optimized"] = "equal"

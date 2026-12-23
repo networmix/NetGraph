@@ -32,6 +32,7 @@ from ngraph.analysis.last_resort import (
     te_config,
     te_destinations,
 )
+from ngraph.analysis.next_hops import WeightedFlow, check_next_hops, named_table
 from ngraph.analysis.outputs import physical_result, required_outputs
 from ngraph.analysis.states import _LossIteration, native_forwarding
 from ngraph.analysis.topology import (
@@ -47,6 +48,7 @@ from ngraph.analysis.validation import (
     check_config,
     validate_model,
 )
+from ngraph.analysis.weights import WeightTable
 from ngraph.analysis.workers import (
     Workers,
     schedule_cases,
@@ -683,6 +685,20 @@ def _collect_capacity(
         template = evaluation_options(
             base, config, offer, query.design_demand, None, outputs
         )
+        if (name := named_table(query.forwarding)) is not None:
+            assert isinstance(query.forwarding, ForwardingModel)
+            routing = config.routing
+            assert isinstance(routing, ngc.ShortestPaths)
+            table = WeightTable(dict(query.forwarding.weights[name]))
+            path = ("query", "forwarding", "weights", name)
+            check_next_hops(
+                base,
+                cases,
+                (
+                    WeightedFlow(path, table, routing, pair[0], pair[1], nodes, ())
+                    for pair, nodes in zip(pairs, barred, strict=True)
+                ),
+            )
         terminal_pools = _terminal_pools(query, pairs)
         for current, jobs in case_groups(base, cases, terminal_pools):
             bound = (

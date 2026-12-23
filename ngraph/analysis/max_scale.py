@@ -20,6 +20,7 @@ from ngraph._errors import (
 from ngraph.analysis.cases import Case, check_case_sequence
 from ngraph.analysis.demands import _SearchRosters, query_roster, roster_reference
 from ngraph.analysis.flow_results import _DEFAULT_OUTPUTS, Outputs, PlacementAnalysis
+from ngraph.analysis.next_hops import check_next_hops, roster_flows
 from ngraph.analysis.placement import (
     Forwarding,
     PlacementQuery,
@@ -75,9 +76,12 @@ def _run_searches(
     _check_delay_column(prepared, outputs.delay_distribution)
     # Check every case on the fixed capacity floor before probing. Only the
     # extra ingress capacity from a probe's rounded offer waits for that probe.
-    jobs = _placement_cases(roster._topology, cases, roster, use_ingress_offers=False)
+    topology = roster._topology
+    assert topology is not None
+    jobs = _placement_cases(topology, cases, roster, use_ingress_offers=False)
     if not jobs:
         return ()
+    check_next_hops(topology, jobs, roster_flows(roster))
     workers = resolve_workers(checked_workers(workers))
     search_rosters = _SearchRosters(prepared, roster)
     step = Fraction(resolution)
@@ -288,6 +292,7 @@ def _search(
             1,
             locate_scale=False,
             search_rosters=search_rosters,
+            check_weights=False,
         )
         if delivery is None:
             return placed, False

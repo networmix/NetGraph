@@ -60,6 +60,7 @@ from ngraph.analysis.meshes import (
 from ngraph.analysis.meshes import (
     place as _place_mesh,
 )
+from ngraph.analysis.next_hops import check_next_hops, roster_flows
 from ngraph.analysis.placement_values import _Draw, _Evaluation, _program, _publish
 from ngraph.analysis.states import _LossIteration, native_forwarding
 from ngraph.analysis.topology import (
@@ -416,6 +417,7 @@ def _place(
     locate_scale=True,
     search_rosters=None,
     delay_groups: _DelayGroups | None = None,
+    check_weights=True,
 ):
     workers = _run_options(outputs, workers)
     check_case_sequence(cases)
@@ -456,6 +458,8 @@ def _place(
     )
     terminal_pools = _terminal_pools(roster)
     jobs = _placement_cases(topology, cases, roster, terminal_pools)
+    if check_weights:
+        check_next_hops(topology, jobs, roster_flows(roster))
 
     def evaluated(executor):
         for variant, group in case_groups(
