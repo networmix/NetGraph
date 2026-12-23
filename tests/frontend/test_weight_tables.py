@@ -10,8 +10,10 @@ DIAMOND = {"sa": ("S", "A"), "sb": ("S", "B"), "at": ("A", "T"), "bt": ("B", "T"
 PARALLEL = {"x": ("S", "T"), "y": ("S", "T")}
 
 
-def answer(entries, *, links=DIAMOND, metrics=None, workers=1, **fields):
-    """Ask for S to T at rate 8 over links of 10; `entries` maps a link to a weight."""
+def answer(
+    entries, *, links=DIAMOND, metrics=None, capacities=None, workers=1, **fields
+):
+    """Ask for S to T at rate 8; `entries` maps a router and link to a weight."""
     question = {"type": "placement", "demands": "d", **fields.pop("question", {})}
     forwarding = {
         "routing": "shortest_paths",
@@ -35,7 +37,7 @@ def answer(entries, *, links=DIAMOND, metrics=None, workers=1, **fields):
                 "links": {
                     name: {
                         "ends": list(ends),
-                        "capacity": 10,
+                        "capacity": (capacities or {}).get(name, 10),
                         "metric": (metrics or {}).get(name, 1),
                     }
                     for name, ends in links.items()
@@ -127,9 +129,48 @@ def test_downstream_zero_keeps_earlier_weights(admission, expected):
     carried = (study.from_a[0] + study.from_b[0])[rows] * result.q
     assert carried.tolist() == expected
     assert delivered(result) == [expected[2]]
-    if admission == "none":
-        assert study.lost_path.tolist() == [[2]]
-        assert study.lost_capacity.tolist() == [[0]]
+    assert study.lost_path.tolist() == [[8 - expected[2]]]
+    assert study.lost_capacity.tolist() == [[0]]
+
+
+@pytest.mark.parametrize(
+    ("weights", "capacity", "arrived", "lost_capacity", "lost_path"),
+    [
+        ({("S", "sa"): 0, ("S", "sb"): 0}, 10, 0, 0, 8),
+        ({("S", "sa"): 3, ("S", "sb"): 1, ("B", "bt"): 0}, 1, 1, 2, 5),
+        ({("S", "sa"): 1, ("S", "sb"): 0}, 2, 2, 6, 0),
+    ],
+)
+def test_controlled_separates_path_refusal_from_capacity(
+    weights, capacity, arrived, lost_capacity, lost_path
+):
+    _, result = answer(
+        weights,
+        capacities={"at": capacity},
+        forwarding={"admission": "controlled"},
+        units={"resolution": 1},
+    )
+    (study,) = result.studies
+    assert delivered(result) == [arrived]
+    assert study.lost_capacity.tolist() == [[lost_capacity]]
+    assert study.lost_path.tolist() == [[lost_path]]
+
+
+def test_installed_before_preserves_the_controlled_path_refusal():
+    placement = {"type": "placement", "demands": "d"}
+    _, result = answer(
+        {("B", "bt"): 0},
+        forwarding={"admission": "controlled"},
+        units={"resolution": 1},
+        questions={
+            "normal": placement,
+            "q": {**placement, "forwarding": {"from": "normal"}},
+        },
+    )
+    (study,) = result.studies
+    assert delivered(result) == [1]
+    assert study.lost_path.tolist() == [[7]]
+    assert study.lost_capacity.tolist() == [[0]]
 
 
 @pytest.mark.parametrize("kind", ["placement", "max_scale"])

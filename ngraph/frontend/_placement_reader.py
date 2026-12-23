@@ -695,6 +695,10 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
                             path = int(result.source_drops[local, j]) + edge_path
                             if result.termination[local, j] == Termination.NO_ROUTE:
                                 path += reference - int(result.admitted[local, j])
+                            elif source is not None:
+                                path += int(source._path_refused[0, j])
+                            else:
+                                path += int(result._path_refused[local, j])
                         values = reference, arrived, lost - path, path, 0
                     leaf_values[:, i, leaf_positions[pos]] = values
                     totals[:, i, pos[0]] += values
