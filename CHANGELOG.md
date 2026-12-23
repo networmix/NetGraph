@@ -5,6 +5,10 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Static `routing: open_r` questions use equal shortest paths over Model's converged metrics.
+
 ### Fixed
 
 - A recorded-table utilization bound now identifies the first eligible direction in typed address order when no traffic is carried.

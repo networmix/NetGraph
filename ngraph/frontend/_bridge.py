@@ -295,7 +295,8 @@ def _forwarding(
         routing = build((), _CentralizedTE, **options)
     elif value.routing == "distributed_te":
         routing = build((), _DistributedTE, **options)
-    elif value.routing == "shortest_paths":
+    elif value.routing in {"shortest_paths", "open_r"}:
+        # Model supplies the symmetric costs of a settled Open/R network.
         routing = build((), _ShortestPaths, **options)
     elif value.routing == "pinned":
         routing = build((), _PinnedRoutes, tuple(value.routes), **options)

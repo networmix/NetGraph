@@ -5,6 +5,17 @@ a model that the next examples reuse. The [last example](#ties-follow-the-models
 uses a separate YAML file. For an existing model, see
 [reading a file in Python](api.md#netlab-model-questions).
 
+## Converged Open/R
+
+With a Model version that accepts `routing: open_r`, write
+`forwarding: {routing: open_r, admission: none}` in a single domain.
+Model supplies the larger of the two ends' metrics after applying soft
+drains on each end. NetGraph splits equally over all shortest paths,
+including parallel links. A drained receiver costs more on its last link
+without an extra charge at the address. For a cost of 1 in one direction
+and 9 in the other, both directions cost 9. `shortest_paths` keeps 1 and
+9. For convergence over time or BGP over Open/R, use NetLab-Sim.
+
 ## Ask, run and attach
 
 A offers 8 Gb/s to B over two links. The cheaper link can carry only 2 Gb/s.
