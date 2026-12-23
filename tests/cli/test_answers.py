@@ -361,11 +361,14 @@ def test_tutorial_round_trips_in_a_fresh_process(tmp_path):
         timeout=10,
     )
     document = json.loads(checked.stdout)
-    assert document["schema"] == "netlab-answers/2"
+    assert document["schema"] == "netlab-answers/6"
     assert document["provenance"]["versions"]["ngraph"] == __version__
     equal, free = document["answers"]
     assert equal["q"] == free["q"] == 1
     assert (equal["type"], free["type"]) == ("placement", "max_flow")
+    # Without failures the healthy case has the whole weight and no cause.
+    for answer in (equal, free):
+        assert _case(answer)["cause_weights"] == [{"causes": [], "weight": "1/1"}]
     assert _case(equal)["rows"][0]["result"]["delivered_units"] == 4
     assert _case(free)["pairs"][0]["result"]["delivered_units"] == 12
 
@@ -378,6 +381,43 @@ def test_tutorial_round_trips_in_a_fresh_process(tmp_path):
     assert report["input_bound"]["label"] == "network.links.b-large.capacity"
     assert report["input_bound"]["link"] == {"link": "b-large"}
     assert report["input_bound"]["amount"] == 10
+
+
+def test_case_weights_keep_the_failures_that_share_a_case(tmp_path):
+    path = _write(
+        tmp_path,
+        """\
+units: {resolution: 1}
+network:
+  nodes: {a: {}, b: {}}
+  links:
+    main: {ends: [a, b], capacity: 9}
+    spare: {ends: [a, b], capacity: 4}
+domains: {net: {nodes: "**", forwarding: {routing: shortest_paths}}}
+demands: {d: {source: a, destination: b, rate: 10}}
+failures:
+  mixed:
+    modes:
+      - {weight: 1, failures: [{links: main, probability: 0.5}]}
+      - {weight: 3, failures: [{links: main}]}
+questions: {fit: {type: placement, demands: d, failures: mixed}}
+""",
+    )
+    (study,) = _answers(path)["fit"]["result"]["studies"]
+    healthy, cut = study["cases"]
+    # The first mode has 1/4 of the weight and fails main half of the time.
+    assert healthy["chance"] == "1/8"
+    assert healthy["cause_weights"] == [{"causes": [], "weight": "1/8"}]
+    assert cut["chance"] == "7/8"
+    assert [cause["failure"] for cause in cut["causes"]] == [
+        "mixed/modes/[0]/failures/[0]",
+        "mixed/modes/[1]/failures/[0]",
+    ]
+    assert cut["cause_weights"] == [
+        {"causes": [0], "weight": "1/8"},
+        {"causes": [1], "weight": "3/4"},
+    ]
+    assert cut["rows"][0]["result"]["delivered_units"] == 4
 
 
 def test_scale_searches_publish_in_case_order_and_feed_placement(tmp_path):

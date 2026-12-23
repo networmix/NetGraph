@@ -78,7 +78,7 @@ If both fibres share a duct for the first 3 km out of DC1, one excavation
 can cut both paths. Delivery falls to 0 Gb/s even if every link is upgraded
 to 200 Gb/s. With the PoP2 fibre in a separate duct, the same excavation
 leaves a path that can carry the full 80 Gb/s after convergence.
-Use [NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.4.0/README.md)
+Use [NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.4.1/README.md)
 to describe the physical routes and their shared failure.
 
 ## Go further

@@ -119,7 +119,7 @@ def test_down_end_is_excused_from_offer():
     assert study.lost_path.tolist() == [[0], [0]]
 
 
-def test_cli_publishes_answers_v2_for_placement(tmp_path, capsys):
+def test_cli_publishes_answers_for_placement(tmp_path, capsys):
     import json
 
     from netlab_model import build_answers
@@ -140,9 +140,10 @@ questions: {fit: {type: placement, demands: "**"}}
 """)
     main(["run", str(model), "-r", "-", "--loads"])
     document = build_answers(json.loads(capsys.readouterr().out))
-    assert document["schema"] == "netlab-answers/2"
+    assert document["schema"] == "netlab-answers/6"
     (answer,) = document["answers"]
     state = answer["result"]["studies"][0]["cases"][0]
+    assert state["cause_weights"] == [{"causes": [], "weight": "1/1"}]
     assert [row["result"]["delivered_units"] for row in state["rows"]] == [5, 4]
     assert state["scopes"][0]["loads"] == {"ab": {"a": 9, "b": 0}}
     assert state["totals"]["unadmitted_units"] == 11

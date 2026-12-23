@@ -332,15 +332,18 @@ def test_bound_refusal_is_case_data_and_located_by_attach(
 
     # Preserve the measured case on the same axis, but give it no weight.
     (planned,) = request.studies
-    request = replace(
-        request,
-        studies=(replace(planned, cases=replace(planned.cases, chances=(F(1), F(0)))),),
+    cases = replace(
+        planned.cases, chances=(F(1), F(0)), cause_weights=((((), F(1)),), ())
     )
+    request = replace(request, studies=(replace(planned, cases=cases),))
     answer = n.attach(model, request, frontend.run(request, workers=1, evidence=True))
     assert answer.verdict == "held" and answer.violating == ()
     assert answer.studies[0].delay_within(1) == (entry,)
     (saved,) = n.project_answers(model, [answer], versions=VERSIONS)["answers"]
-    assert saved["result"]["studies"][0]["cases"][1]["delay_within"] == [
+    healthy, cut = saved["result"]["studies"][0]["cases"]
+    assert healthy["cause_weights"] == [{"causes": [], "weight": "1/1"}]
+    assert cut["chance"] == 0 and cut["cause_weights"] == []
+    assert cut["delay_within"] == [
         {"kind": kind, "demand": 1, "message": entry.message}
     ]
     doc["questions"]["placed"]["max_delay"] = {"group/later": limit}

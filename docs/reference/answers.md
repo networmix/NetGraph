@@ -1,7 +1,10 @@
 # Answers file
 
-`ngraph run` writes a `netlab-answers/2` JSON document. NetLab-Model's
-`read_answers` validates the file without loading the input model.
+`ngraph run` writes a JSON document in NetLab-Model's answers format. Its
+`read_answers` validates the file without loading the input model. With
+NetLab-Model 0.4.1 the `schema` is `netlab-answers/6` if a case has
+`cause_weights`, otherwise `netlab-answers/2`. NetLab-Model 0.4.0 writes
+only version 2 of these answers and cannot open version 6.
 
 ## Read the tutorial results
 
@@ -46,6 +49,9 @@ counts by the answer's `q` to get rates in `rate_unit`.
 Each answer names its `question`, `type` and `solver`. Under `result.studies`,
 choose a study by name and plan `state`, then a case by `index`.
 A case lists failures (`down` and `drop`), circuit losses and their causes.
+Different failures can leave the same network and share a case. `cause_weights`
+then gives the share of each combination of causes in the case's `chance` or
+`occurrences`. Its `causes` are indices into the case's list of causes.
 Check for a failure diagnostic before reading measurements.
 
 | Question or mode | Where to look in a measured case |

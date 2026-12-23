@@ -5,6 +5,10 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Answers file**: with NetLab-Model 0.4.1, `ngraph run` writes `netlab-answers/6` with the `cause_weights` of each case. NetLab-Model 0.4.0 cannot open these files. The other fields do not change. See [Find a case](docs/reference/answers.md#find-a-case).
+
 ## [0.29.0] - 2026-12-23
 
 ### Added
