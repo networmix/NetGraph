@@ -93,6 +93,41 @@ def test_last_resort_uses_each_routers_own_continuation():
     ).outputs.loads.tolist() == [[[3, 0], [0, 0], [5, 0], [0, 0]]]
 
 
+def test_last_resort_preserves_single_path_bottleneck_threshold():
+    cases = (
+        ng.Case(),
+        ng.Case(last_resort=ng.Elements(edges=(ng.DirectedLink(1, 3),))),
+        ng.Case(last_resort=ng.Elements(edges=(ng.DirectedLink(1, 1),))),
+    )
+    result = _placement(
+        ("S", "X", "Y", "T"),
+        ((0, 1, 10, 1), (1, 3, 20, 2), (1, 2, 100, 1), (2, 3, 100, 1)),
+        (("d", 0, 3, 8),),
+        cases,
+        ng.ShortestPaths(multipath=False, tie_break="higher_capacity"),
+    )
+    short = [[8, 0], [8, 0], [0, 0], [0, 0]]
+    wide = [[8, 0], [0, 0], [8, 0], [8, 0]]
+    assert result.outputs.loads.tolist() == [short, short, wide]
+
+
+def test_last_resort_collapses_parallel_links_by_capacity_on_a_single_path():
+    cases = (
+        ng.Case(),
+        ng.Case(last_resort=ng.Elements(edges=(ng.DirectedLink(1, 2),))),
+    )
+    result = _placement(
+        ("S", "X", "T"),
+        ((0, 1, 10, 1), (1, 2, 20, 1), (1, 2, 30, 1)),
+        (("d", 0, 2, 8),),
+        cases,
+        ng.ShortestPaths(
+            multipath=False, parallel_edges=False, tie_break="higher_capacity"
+        ),
+    )
+    assert result.outputs.loads.tolist() == [[[8, 0], [0, 0], [8, 0]]] * 2
+
+
 def test_te_last_resort_keeps_admission_then_avoids_the_mark():
     result = _placement(
         ("S", "T"),

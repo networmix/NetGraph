@@ -17,6 +17,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Single-path routing through a soft-drain case keeps the bottleneck threshold of the chosen path within each drain preference tier.
 - A recorded-table utilization bound now identifies the first eligible direction in typed address order when no traffic is carried.
 - A recorded-table replay now reports a sub-quantum circuit cut in the target base at the affected link's capacity.
 
