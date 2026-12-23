@@ -15,7 +15,7 @@ def test_public_module_exports_are_explicit_and_resolve_to_the_owned_types():
     import ngraph.profiling as profiling
     from ngraph.model._typed_network import DirectedLink
 
-    assert set(frontend.__all__) == {"run"}
+    assert set(frontend.__all__) == {"place_tunnels", "run"}
     assert set(logging.__all__) == {
         "get_logger",
         "setup_root_logger",

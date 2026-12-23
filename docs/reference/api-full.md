@@ -634,6 +634,17 @@ The version of the loaded NetGraph package, a string.
 
 ## ngraph.frontend
 
+### ngraph.frontend.place_tunnels
+
+`place_tunnels(request: netlab_model.Request, topology: collections.abc.Sequence[netlab_model.TopologyEdge], offers: collections.abc.Sequence[netlab_model.TunnelOffer]) -> tuple[netlab_model.Tunnel, ...]`
+
+Place the tunnels of every offer together, as a placement question does.
+
+``topology`` holds the directions the controller knows, with their metrics
+and capacities. As in an IGP, a link counts only if both directions are known.
+An offer of zero gets tunnels too. An offer whose tail cannot be reached gets
+none. Tunnels of one offer on the same path become one with their total weight.
+
 ### ngraph.frontend.run
 
 `run(request: netlab_model.Request, *, workers: int | None = None, outputs: ngraph.Outputs = Outputs(edge_flows=False, loads=False, residual=False, edge_reservations=False, drops_by_edge=False, calls=False, min_cut=False, saturated_boundary_edges=False, by_source=False, by_tunnel=False, plan=False, cost=False, cost_distribution=False, forwarding=False, delay_distribution=False, reference_cost=False), evidence: bool = False) -> netlab_model.Result[netlab_model.ResultStudy]`

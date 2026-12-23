@@ -47,6 +47,19 @@ publication mode. For `max_flow`, requesting `loads` raises `Refused`
 without evidence and `InputError` with evidence. Use `edge_flows`
 to read each pair separately.
 
+## Tunnels for a controller
+
+[`frontend.place_tunnels`](api-full.md#ngraphfrontendplace_tunnels) is the
+path computation of a centralized controller. A simulator calls it each time
+the controller reads the network. It takes a time question whose demands use
+meshes, the topology the controller sees (`TopologyEdge` per direction) and the
+traffic each head offers (`TunnelOffer`). It returns one `Tunnel` per strict
+path with its weight.
+
+The answer is that of a placement on the same topology. Meshes are placed in
+priority order, and later ones use the capacity the earlier ones leave. The
+metrics and capacities come from the given topology and not from the model.
+
 ## Capacity
 
 `max_flow` finds the maximum flow of each endpoint pair independently.
@@ -122,6 +135,18 @@ as path loss.
 Traffic turned away at admission for lack of capacity counts as capacity
 loss. Device settings can enable local repair or LSP switchover. If the
 outcome depends on a missing setting, NetGraph refuses the question.
+
+The two settings divide the failures of a tunnel head between them:
+
+| The LSP fails | Setting | On | Off |
+| --- | --- | --- | --- |
+| on the head's own link | `local_repair` | the head splits its traffic over the other LSPs, including any that failed further along | the traffic is lost on the link |
+| further along | `switchover` | the head splits its traffic over the live LSPs, and drops it if none is left | the traffic is lost at the break |
+
+A head sends 40 over two LSPs with `local_repair: true` and `switchover: false`.
+If the first link of one LSP fails, all 40 arrive. If its second link fails,
+20 arrive. If every LSP of a head leaves over a failed link, the traffic is lost
+on those links whatever the settings.
 
 Use `forwarding: {table: saved}` to [replay a recorded table](questions.md#replay-a-recorded-table).
 The target uses the capture's injections. You can read loads and directional

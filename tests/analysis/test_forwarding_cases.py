@@ -464,19 +464,19 @@ def test_t2_candidate_is_bounded_by_physical_cuts_not_unlimited_design(
 
 def test_two_heads_keep_their_own_injection_when_the_first_lsp_is_withdrawn():
     net = Network(
-        ("S0", "S1", "T"),
-        (0, 1),
-        (2, 2),
-        (5, 5),
-        (1, 1),
-        node_switchover=(True, False, False),
+        ("S0", "S1", "T", "M"),
+        (0, 1, 3),
+        (3, 2, 2),
+        (5, 5, 5),
+        (1, 1, 1),
+        node_switchover=(True, False, False, False),
     )
     mesh = ng.Mesh("m", 1, ng.CentralizedTE("equal"))
     row = Demand("d", 10, ng.Flow((0, 1), (2,)), mesh)
     p = ng_prepare(net, demands={"d": (row,)}, units=UnitsSettings(1))
     source = PlacementQuery("d").run(p, outputs=ng.Outputs(forwarding=True))
     kept = source.outputs.forwarding[0]._run(
-        cases=(ng.Case(links=(0,)),),
+        cases=(ng.Case(links=(2,)),),
         outputs=ng.Outputs(by_source=True, by_tunnel=True),
     )
     assert kept.delivered.tolist() == [[5]]
@@ -577,19 +577,19 @@ def test_dead_group_caps_belong_to_the_computed_case():
 
 def test_pooled_switched_head_cannot_move_an_injection_to_a_different_source():
     net = Network(
-        ("S0", "S1", "T"),
-        (0, 1),
-        (2, 2),
-        (10, 10),
-        (1, 1),
-        node_switchover=(True, True, False),
+        ("S0", "S1", "T", "M"),
+        (0, 1, 3),
+        (3, 2, 2),
+        (10, 10, 10),
+        (1, 1, 1),
+        node_switchover=(True, True, False, False),
     )
     mesh = ng.Mesh("m", 2, ng.CentralizedTE("optimized"))
     row = Demand("d", 16, ng.Flow((0, 1), (2,)), mesh)
     p = ng_prepare(net, demands={"d": (row,)}, units=UnitsSettings(1))
     q = PlacementQuery("d")
     a = q.run(p, outputs=ng.Outputs(forwarding=True))
-    cases = (ng.Case(links=(0,)),)
+    cases = (ng.Case(links=(2,)),)
     replayed = a.outputs.forwarding[0]._run(
         cases=cases, outputs=ng.Outputs(by_source=True)
     )

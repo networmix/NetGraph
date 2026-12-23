@@ -57,6 +57,7 @@ available until its row says so.
 | NG-17 | Publish exact delivered path delays and delay-bound counts on placement questions. | NetLab-Model:M-16 | [Python API](reference/api.md#netlab-model-questions) | implemented | [Typed delay readings](../tests/analysis/test_delay_distribution.py), [model answers and refusals](../tests/frontend/test_delay_publication.py). |
 | NG-19 | Resolve static Open/R over the settled link costs supplied by Model. | NetLab-Model:M-22 | [Model questions](reference/questions.md#converged-openr) | implemented | [Open/R receiver tests](../tests/frontend/test_open_r.py) |
 | NG-18 | Retain each placement leaf's least healthy path cost on request for stretch measurements. | NG-2, NG-16 | [Python API](reference/api.md#healthy-reference-path-cost) | implemented | [Reference path cost](../tests/frontend/test_model_api_boundary.py) |
+| NG-20 | Place the tunnels of a controller on the topology it sees, and let a tunnel head repair a failed link of its own by `local_repair` and a failure further along by `switchover`. | NG-8, NetLab-Model:M-23 | [Tunnels for a controller](reference/api.md#tunnels-for-a-controller), [Replay](reference/api.md#replay) | implemented | [Controller tunnels](../tests/frontend/test_place_tunnels.py), [head reactions](../tests/analysis/test_head_repair.py) |
 
 ## Deferred
 
