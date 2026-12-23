@@ -678,10 +678,9 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
                         values = 0, 0, 0, 0, reference
                     else:
                         routed = result.outputs.drops_by_edge[local, j]
-                        path = int(result.source_drops[local, j])
-                        if result.termination[local, j] == Termination.NO_ROUTE:
-                            path += reference - int(result.admitted[local, j])
-                        path += sum(
+                        arrived = int(result.delivered[local, j])
+                        lost = reference - arrived
+                        edge_path = sum(
                             item.units
                             for item in routed
                             if isinstance(item.edge, SyntheticIngress)
@@ -689,8 +688,14 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
                                 item.edge.link, bound._topology._link_side(item.edge)
                             ]
                         )
-                        arrived = int(result.delivered[local, j])
-                        values = reference, arrived, reference - arrived - path, path, 0
+                        if rows[j].forwarding.admission == "none":
+                            # Traffic without a weighted continuation has no edge drop.
+                            path = lost - sum(item.units for item in routed) + edge_path
+                        else:
+                            path = int(result.source_drops[local, j]) + edge_path
+                            if result.termination[local, j] == Termination.NO_ROUTE:
+                                path += reference - int(result.admitted[local, j])
+                        values = reference, arrived, lost - path, path, 0
                     leaf_values[:, i, leaf_positions[pos]] = values
                     totals[:, i, pos[0]] += values
             if result is not None:

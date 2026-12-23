@@ -86,8 +86,8 @@ ONE = {"question": {"failures": "one"}}
             [8, 0, 8, 0, 8],
         ),
         ({("S", "sa"): 0, ("S", "sb"): 0}, [0, 0, 0, 0, 0]),
-        # Traffic goes around B: S has another next hop that does deliver.
-        ({("B", "bt"): 0}, [8, 0, 8, 0, 8]),
+        # S sends B its share. B drops it when its own next-hop weight is zero.
+        ({("B", "bt"): 0}, [4, 0, 8, 0, 8]),
     ],
 )
 def test_a_router_without_entries_splits_equally_and_a_written_zero_carries_nothing(
@@ -107,6 +107,29 @@ def test_weights_split_where_written_and_equally_elsewhere():
     (study,) = result.studies
     carried = (study.from_a[0] + study.from_b[0])[rows] * result.q
     assert carried.tolist() == [4, 4, 4, 4]
+
+
+@pytest.mark.parametrize(
+    ("admission", "expected"),
+    [
+        ("none", [6, 2, 6, 0]),
+        ("controlled", [3, 0, 3, 0]),
+    ],
+)
+def test_downstream_zero_keeps_earlier_weights(admission, expected):
+    model, result = answer(
+        {("S", "sa"): 3, ("S", "sb"): 1, ("B", "bt"): 0},
+        forwarding={"admission": admission},
+        units={"resolution": 1},
+    )
+    (study,) = result.studies
+    rows = model.links.rows(("sa", "sb", "at", "bt"))
+    carried = (study.from_a[0] + study.from_b[0])[rows] * result.q
+    assert carried.tolist() == expected
+    assert delivered(result) == [expected[2]]
+    if admission == "none":
+        assert study.lost_path.tolist() == [[2]]
+        assert study.lost_capacity.tolist() == [[0]]
 
 
 @pytest.mark.parametrize("kind", ["placement", "max_scale"])
@@ -182,6 +205,16 @@ def test_scale_uses_the_same_table():
     )
     (study,) = result.studies
     assert [float(scale) for scale in study.scale] == [1.5, 1.25, 1.25, 1.25, 1.25]
+
+
+def test_scale_stops_before_a_share_falls_into_a_zero_weight_row():
+    _, result = answer(
+        {("B", "bt"): 0},
+        question={"type": "max_scale", "resolution": 0.125, "up_to": 2},
+        units={"resolution": 1},
+    )
+    (study,) = result.studies
+    assert tuple(study.scale) == (0.125,)
 
 
 def test_capacity_weights_need_no_entries():
