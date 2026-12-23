@@ -128,8 +128,9 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
   costs for small combined demands before choosing a phase to optimize.
 - **Optional WCMP weight recipes**: offer clearly named configured or advertised link-bandwidth and
   disjoint-chain-bottleneck recipes alongside controller-derived weights if a model needs them, without treating
-  independent next-hop maximum flows as jointly deliverable capacity; the existing controller and explicit-weight inputs
-  cover current uses, so no additional recipe is scheduled.
+  independent next-hop maximum flows as jointly deliverable capacity. A user who wants each router to split by the
+  long-haul capacity behind its next hops now computes and writes every weight. Start when NetLab-Model has a field that
+  names the recipe.
 - **Explain flattened whole-unit groups**: document that flattening nested forwarding-group shares is an approximation
   to nested whole-unit splitting, with an offer of 2 giving flat `[2,0,0]` instead of nested `[1,1,0]`; the
   implementation and regression already distinguish the answers, so the remaining change is an explanation beside the
