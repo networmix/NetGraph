@@ -248,14 +248,15 @@ def test_scale_uses_the_same_table():
     assert [float(scale) for scale in study.scale] == [1.5, 1.25, 1.25, 1.25, 1.25]
 
 
-def test_scale_stops_before_a_share_falls_into_a_zero_weight_row():
+@pytest.mark.parametrize(("resolution", "expected"), [(1, 0.125), ("auto", None)])
+def test_scale_stops_before_a_share_falls_into_a_zero_weight_row(resolution, expected):
     _, result = answer(
         {("B", "bt"): 0},
         question={"type": "max_scale", "resolution": 0.125, "up_to": 2},
-        units={"resolution": 1},
+        units={"resolution": resolution},
     )
     (study,) = result.studies
-    assert tuple(study.scale) == (0.125,)
+    assert tuple(study.scale) == (expected,)
 
 
 def test_capacity_weights_need_no_entries():
