@@ -382,7 +382,7 @@ def test_baseline_capture_failure_does_not_publish_partial_forwarding(
     prep = prepared()
     stopped = []
 
-    def fail_priority(value, programs):
+    def fail_priority(value, programs, *context):
         assert tuple(int(row.admitted) for row in value.rows.values()) == (4,)
         assert all(program is not None for program in programs)
         assert tuple(value.rows) == (0,)

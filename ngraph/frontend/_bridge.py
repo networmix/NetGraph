@@ -25,6 +25,7 @@ from netlab_model import Request as _Request
 from netlab_model import Result as _Result
 from netlab_model import ResultStudy as _ResultStudy
 from netlab_model import State as _State
+from netlab_model import TopologyEdge as _TopologyEdge
 
 from ngraph._errors import InputError as _InputError
 from ngraph._errors import InputTypeError as _InputTypeError
@@ -122,8 +123,18 @@ _CAPACITY_CHUNK = 128
 _CIRCUIT_CHUNK = 16
 
 
-def _columns(request: _Request, names: dict[int, str], *, delay: bool) -> _ColumnInput:
-    """Hand the model's leaves and link members to the engine in model row order."""
+def _columns(
+    request: _Request,
+    names: dict[int, str],
+    *,
+    delay: bool,
+    edges: _Mapping[tuple[int, int], _TopologyEdge] | None = None,
+) -> _ColumnInput:
+    """Hand the model's leaves and link members to the engine in model row order.
+
+    ``edges`` replaces the written metrics and capacities, by link and sending
+    node. A link without an edge keeps its row, for the caller to exclude.
+    """
     cols = request.network
     ordered_nodes = list(names)
     positions = {row: i for i, row in enumerate(ordered_nodes)}
@@ -135,8 +146,25 @@ def _columns(request: _Request, names: dict[int, str], *, delay: bool) -> _Colum
             return [convert(a.value_at(i)) for i in range(count)]
         return [(convert(a.value_at(i)), convert(b.value_at(i))) for i in range(count)]
 
-    amounts = directional(cols.capacity, lambda amount: amount)
-    metrics = directional(cols.metric, int)
+    if edges is None:
+        amounts = directional(cols.capacity, lambda amount: amount)
+        metrics = directional(cols.metric, int)
+    else:
+
+        def seen(read):
+            values = {key: read(edge) for key, edge in edges.items()}
+            return [
+                (values.get((link, a), 1), values.get((link, b), 1))
+                for link, a, b in zip(
+                    cols.link_rows.tolist(),
+                    cols.a.tolist(),
+                    cols.b.tolist(),
+                    strict=True,
+                )
+            ]
+
+        amounts = seen(lambda edge: edge.capacity)
+        metrics = seen(lambda edge: edge.metric)
     delays = None
     if delay:
         with request.answering():

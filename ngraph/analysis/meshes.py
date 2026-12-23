@@ -52,9 +52,12 @@ class _Entry:
 
 @dataclass(frozen=True)
 class MeshInstall:
-    """One leaf's attribution on its shared, graph-bound LSP sets."""
+    """One leaf's attribution on its shared, graph-bound LSP sets.
 
-    mesh: str
+    Without a mesh name, the entries are the LSPs of an ordinary program.
+    """
+
+    mesh: str | None
     destination_path: InputPath
     program: Program
     heads: tuple[int, ...]
@@ -62,8 +65,14 @@ class MeshInstall:
     entries: tuple[tuple[_Entry, ...], ...]
     pending: tuple[tuple[int, int], ...]
     injected: int
+    weighted: bool = False
+    """Heads split by the LSPs' own weights and not equally."""
 
-    def render(self, graph, allowed, switch, capacities, redirected):
+    @property
+    def where(self):
+        return "" if self.mesh is None else f"mesh {self.mesh}: "
+
+    def render(self, graph, allowed, capacities, redirected, withdrawn):
         active, states = [], []
         source_up = allowed.node_allowed()
         edge_up = allowed.edge_allowed()
@@ -72,8 +81,10 @@ class MeshInstall:
                 state = entry.tunnel.status
                 units = redirected.get(entry.tunnel.entry_id, entry.assigned)
                 if entry.path is not None:
-                    if not all(edge_up[edge] for edge in entry.edges):
-                        state = "failed" if entry.source in switch else "blackholed"
+                    if entry.tunnel.entry_id in withdrawn:
+                        state = "failed"
+                    elif not all(edge_up[edge] for edge in entry.edges):
+                        state = "blackholed"
                     elif any(not capacities[edge] for edge in entry.edges):
                         state = "blackholed"
                 states.append(state)
@@ -217,7 +228,7 @@ class _Rendered:
             tail, through = (topology.node_names[node] for node in self.crossing)
             raise InputError(
                 installed.destination_path,
-                f"mesh {installed.mesh}: an LSP to tail {tail} passes tail {through} "
+                f"{installed.where}an LSP to tail {tail} passes tail {through} "
                 "of the same combined destination. Core cannot replay it as one claim "
                 "on a congested direction. Ask for the tails as separate demands or "
                 "exclude the crossing",
@@ -277,15 +288,22 @@ def deliver(
 ):
     """Use one native loss-sharing batch while retaining each leaf's attribution."""
     graph = topology.graph
-    enabled = set(switch)
-    redirected = _redirect(replays, mask.edge_allowed(), enabled)
+    replays = tuple(
+        _bind(topology, row)
+        if HeadGroups(topology, (row,)).switches(mask, repair, switch) != ()
+        else row
+        for row in replays
+    )
+    redirected, withdrawn = _redirect(
+        replays, graph, mask.edge_allowed(), set(repair), set(switch)
+    )
     rendered = [
         row.render(
             graph,
             mask,
-            enabled,
             available if capacities is None else capacities,
             redirected[i],
+            withdrawn[i],
         )
         if isinstance(row, MeshInstall)
         else None
@@ -295,17 +313,20 @@ def deliver(
         piece
         for row, render in zip(replays, rendered, strict=True)
         for piece in (
-            (row,) if render is None else tuple(replay for replay, _ in render.pieces)
+            tuple(replay for replay, _ in render.pieces)
+            if render is not None
+            else (row,)
+            if isinstance(row, ngc.ForwardingReplay)
+            else ()
         )
     )
     deliveries = native_forwarding(
         ngc.replay_forwarding,
         graph,
-        tuple(row for row in native if row is not None),
+        native,
         down=mask,
         capacities=available,
         local_repair=repair,
-        switchover=switch,
     )
     carried_edges = (
         {edge for row in deliveries for edge, units in row.edge_flows if units}
@@ -321,11 +342,196 @@ def deliver(
     )
 
 
-def _redirect(replays, allowed, enabled):
-    """Split once on each surviving set, not once per claimant."""
+def _withdrawn(graph, allowed, repair, switch, entries):
+    """The LSPs one head takes out of its group, and those it leaves broken.
+
+    The head sees its own link go down, and local repair answers for that. An
+    LSP that breaks further along is a matter of switchover, which moves traffic
+    to live LSPs only. An LSP on a failed own link without repair keeps its share.
+    """
+    if not repair and not switch:
+        return set(), set()
+    sources = graph.edge_sources()
+    near, far = set(), set()
+    for j, entry in enumerate(entries):
+        down = [edge for edge in entry.edges if not allowed[edge]]
+        if any(int(sources[edge]) == entry.source for edge in down):
+            near.add(j)
+        elif down:
+            far.add(j)
+    out = set()
+    if repair and len(near) < len(entries):
+        out |= near
+    if switch:
+        out |= far
+    return out, near - out
+
+
+class HeadGroups:
+    """The LSP groups of every head, found by the links they use."""
+
+    def __init__(self, topology, rows):
+        self._graph = topology.graph
+        self._groups = []
+        self._by_edge = defaultdict(set)
+        for row in rows:
+            if not isinstance(row, MeshInstall):
+                if row is None or not row.program.tunnels:
+                    continue
+                row = _bind(topology, row)
+            for group in row.entries:
+                by_source = defaultdict(list)
+                for entry in group:
+                    if entry.path is not None:
+                        by_source[entry.source].append(entry)
+                for head, entries in by_source.items():
+                    for entry in entries:
+                        for edge in entry.edges:
+                            self._by_edge[edge].add(len(self._groups))
+                    self._groups.append((head, entries))
+
+    def switches(self, mask, repair, switch):
+        """The heads that withdraw every broken LSP they have.
+
+        None if some head withdraws only a part of them, which one flag per head
+        does not express.
+        """
+        allowed = mask.edge_allowed()
+        hit = set()
+        for edge in np.flatnonzero(~allowed):
+            hit |= self._by_edge.get(int(edge), set())
+        repairs, switches = set(repair), set(switch)
+        answers = {}
+        for index in hit:
+            head, entries = self._groups[index]
+            out, _ = _withdrawn(
+                self._graph, allowed, head in repairs, head in switches, entries
+            )
+            broken = sum(any(not allowed[e] for e in x.edges) for x in entries)
+            if out and len(out) < broken:
+                return None
+            if answers.setdefault(head, bool(out)) != bool(out):
+                return None
+        return tuple(sorted(head for head, answer in answers.items() if answer))
+
+
+def _bind(topology, replay):
+    """Express an ordinary LSP program with the units of every LSP."""
+    if isinstance(replay, MeshInstall):
+        return replay
+    program = replay.program
+    ends = topology.graph.edge_destinations()
+    pooled = bool(replay.synthetic_ingress)
+    injected = dict(replay.injections)
+    sources = [
+        int(ends[path.edges[0]]) if pooled and path.edges else path.head
+        for path in program.tunnels
+    ]
+    units = [0] * len(sources)
+    for source in dict.fromkeys(sources):
+        group = [
+            j
+            for j, path in enumerate(program.tunnels)
+            if sources[j] == source and path.edges
+        ]
+        weights = [program.tunnels[j].weight for j in group]
+        if any(weights):
+            shares = _shares(injected.pop(source, 0), weights)
+            for j, share in zip(group, shares, strict=True):
+                units[j] = share
+    return _install(
+        topology,
+        None,
+        program,
+        sources,
+        units,
+        tuple(injected.items()),
+        sum(count for _, count in replay.injections),
+        (0,) * len(sources),
+    )
+
+
+def bind_captured(topology, row, native, mesh, ingress):
+    """Express one claim of a controlled priority as an installation of its own.
+
+    A claim without LSPs keeps its program and its injections.
+    """
+    program = native.program
+    if program is None:
+        return None
+    if mesh is None or not program.tunnels:
+        return ngc.ForwardingReplay(
+            program,
+            tuple((item.source, int(item.admitted)) for item in native.by_source),
+            synthetic_ingress=ingress,
+        )
+    ends = topology.graph.edge_destinations()
+    synthetic = len(topology.node_names)
+    sources = [
+        int(ends[path.edges[0]]) if path.edges and path.head >= synthetic else path.head
+        for path in program.tunnels
+    ]
+    units = [int(flow.assigned) for flow in native.by_tunnel]
+    left = {item.source: int(item.admitted) for item in native.by_source}
+    for source, count in zip(sources, units, strict=True):
+        if count:
+            left[source] -= count
+    sets = {}
+    return _install(
+        topology,
+        mesh,
+        program,
+        sources,
+        units,
+        tuple((source, count) for source, count in left.items() if count),
+        int(native.admitted),
+        tuple(
+            sets.setdefault((path.head, path.destination), len(sets))
+            for path in program.tunnels
+        ),
+        ("demands", row.demand, *row.branch, "destinations"),
+    )
+
+
+def _install(
+    topology, mesh, program, sources, units, pending, injected, sets, place=("demands",)
+):
+    graph = topology.graph
+    public = _program(topology, program, by_set=mesh is not None)
+    groups = [[] for _ in range(max(sets, default=-1) + 1)]
+    for path, tunnel, source, count, group in zip(
+        program.tunnels, public.tunnels, sources, units, sets, strict=True
+    ):
+        edges = path.edges or ()
+        groups[group].append(
+            _Entry(
+                tunnel,
+                path.head,
+                source,
+                ngc.Path(graph, tuple((edge,) for edge in edges)) if edges else None,
+                edges,
+                count,
+            )
+        )
+    return MeshInstall(
+        mesh,
+        place,
+        public,
+        tuple(dict.fromkeys(path.head for path in program.tunnels)),
+        tuple(sorted({*sources, *(source for source, _ in pending)})),
+        tuple(map(tuple, groups)),
+        pending,
+        injected,
+        weighted=True,
+    )
+
+
+def _redirect(replays, graph, allowed, repairs, switches):
+    """Split the LSPs a head keeps once per set, not once per claimant."""
     amounts = [{} for _ in replays]
-    if not enabled:
-        return amounts
+    withdrawn = [set() for _ in replays]
+    if not repairs and not switches or allowed.all():
+        return amounts, withdrawn
     by_set = defaultdict(list)
     for i, row in enumerate(replays):
         if not isinstance(row, MeshInstall):
@@ -334,39 +540,46 @@ def _redirect(replays, allowed, enabled):
             if group:
                 first = group[0]
                 by_set[
-                    row.mesh,
+                    i if row.mesh is None else row.mesh,
                     first.head,
                     first.tunnel.destination,
-                    first.tunnel.entry_id,
                 ].append((i, group))
     for claims in by_set.values():
         per_source = defaultdict(list)
         for j, entry in enumerate(claims[0][1]):
-            if entry.path is not None and entry.source in enabled:
+            if entry.path is not None:
                 per_source[entry.source].append(j)
-        for positions in per_source.values():
-            live = [
-                j
-                for j in positions
-                if all(allowed[edge] for edge in claims[0][1][j].edges)
-            ]
-            if len(live) == len(positions):
+        for source, positions in per_source.items():
+            entries = [claims[0][1][j] for j in positions]
+            out, stuck = _withdrawn(
+                graph, allowed, source in repairs, source in switches, entries
+            )
+            if not out:
                 continue
+            withdrawn_here = [positions[k] for k in sorted(out)]
+            positions = [j for k, j in enumerate(positions) if k not in stuck]
+            live = [j for j in positions if j not in withdrawn_here]
             remaining = [
                 sum(group[j].assigned for j in positions) for _, group in claims
             ]
             for i, group in claims:
                 amounts[i].update((group[j].tunnel.entry_id, 0) for j in positions)
+                withdrawn[i].update(group[j].tunnel.entry_id for j in withdrawn_here)
             if live:
-                for j, total in zip(
-                    live, split_units(sum(remaining), len(live)), strict=True
-                ):
+                weights = [claims[0][1][j].tunnel.weight for j in live]
+                total = sum(remaining)
+                split = (
+                    _shares(total, weights)
+                    if replays[claims[0][0]].weighted and any(weights)
+                    else split_units(total, len(live))
+                )
+                for j, units in zip(live, split, strict=True):
                     for k, ((i, group), portion) in enumerate(
-                        zip(claims, _shares(total, remaining), strict=True)
+                        zip(claims, _shares(units, remaining), strict=True)
                     ):
                         amounts[i][group[j].tunnel.entry_id] = portion
                         remaining[k] -= portion
-    return amounts
+    return amounts, withdrawn
 
 
 def _shares(total, weights):

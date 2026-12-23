@@ -149,13 +149,6 @@ def test_repair_loses_traffic_for_want_of_a_path_when_every_route_fails(
     doc["questions"]["q"]["forwarding"] = {"from": "base"}
     model = build_model(doc)
     request = ask(model, "q")
-    if preset.startswith("TE_"):
-        with pytest.raises(
-            Refused, match="state whether node a switches over failed LSPs"
-        ) as error:
-            run(request)
-        assert error.value.refusals[0].elements == ("a",)
-        return
     (study,) = attach(model, request, run(request)).studies
     assert study.value("delivered", 0) == [10]
     assert [study.value(name, 1) for name in AMOUNTS] == [
@@ -1570,6 +1563,7 @@ def test_route_address_refusal_names_the_scope_and_the_bad_node():
 
 def test_optional_engine_module_public_names() -> None:
     assert {name for name in vars(frontend) if not name.startswith("_")} == {
+        "place_tunnels",
         "run",
     }
 

@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
-from functools import partial
+from functools import cached_property, partial
 from itertools import groupby
 from typing import TYPE_CHECKING, NamedTuple, cast
 
@@ -47,7 +47,9 @@ from ngraph.analysis.last_resort import (
     te_destinations,
 )
 from ngraph.analysis.meshes import (
+    HeadGroups,
     MeshInstall,
+    bind_captured,
     controlled_design_error,
     controlled_plan,
     controlled_sets,
@@ -132,6 +134,29 @@ class _Roster:
 class _CapturedPriority:
     placement: ngc.PriorityPlacement
     programs: tuple[ngc.ForwardingProgram | None, ...]
+    _topology: _Topology = field(repr=False)
+    _leaves: tuple[Leaf, ...] = field(repr=False)
+    _ingresses: tuple[tuple[int, ...], ...] = field(repr=False)
+
+    @cached_property
+    def installs(self) -> tuple[ngc.ForwardingReplay | MeshInstall | None, ...]:
+        """The claims with the units of every LSP, for heads that withdraw one."""
+        return tuple(
+            bind_captured(
+                self._topology,
+                leaf,
+                native,
+                leaf.forwarding.name if isinstance(leaf.forwarding, Mesh) else None,
+                ingress,
+            )
+            for leaf, native, ingress in zip(
+                self._leaves, self.placement.rows.values(), self._ingresses, strict=True
+            )
+        )
+
+    @cached_property
+    def heads(self) -> HeadGroups:
+        return HeadGroups(self._topology, self.installs)
 
 
 class _InstalledRow(NamedTuple):
@@ -772,7 +797,7 @@ def _compute_case(work, roster, topology, job, *, outputs, delay_groups=None):
                     if any(isinstance(row.forwarding, Mesh) for row in bound_rows)
                     else ({}, {}, {})
                 )
-                claims = {}
+                claims, ingresses = {}, []
                 for j, ((config, _, _), demand, allowed, ask) in enumerate(
                     zip(policies, bound_demands, eligible, requested, strict=True)
                 ):
@@ -800,6 +825,7 @@ def _compute_case(work, roster, topology, job, *, outputs, delay_groups=None):
                                 if isinstance(ref, SyntheticIngress)
                                 and (ref.owner, ref.tail) == owner
                             )
+                    ingresses.append(ingress)
                     claims[j] = ngc.Claim(
                         sources,
                         targets,
@@ -840,6 +866,9 @@ def _compute_case(work, roster, topology, job, *, outputs, delay_groups=None):
                         _CapturedPriority(
                             result,
                             tuple(row.program for row in native_rows),
+                            topology,
+                            bound_rows,
+                            tuple(ingresses),
                         )
                     )
                 plans = result.lsp_plans if outputs.plan and bindings else {}
@@ -945,7 +974,6 @@ def _compute_case(work, roster, topology, job, *, outputs, delay_groups=None):
                         capacities=available,
                         down=mask,
                         local_repair=devices,
-                        switchover=devices,
                     )
                     carried = np.zeros_like(available)
                     for delivery in delivered:
@@ -1076,20 +1104,28 @@ def _replay_reactions(
         else (set(), set())
     )
 
+    captured = isinstance(replays, _CapturedPriority)
+
     def deliver(repair, switch):
-        if isinstance(replays, _CapturedPriority):
-            return native_forwarding(
-                ngc.replay_forwarding,
-                graph,
-                replays.placement,
-                down=mask,
-                local_repair=repair,
-                switchover=switch,
-                capacities=available,
+        if captured:
+            switches = (
+                ()
+                if mask.edge_allowed().all()
+                else replays.heads.switches(mask, repair, switch)
             )
+            if switches is not None:
+                return native_forwarding(
+                    ngc.replay_forwarding,
+                    graph,
+                    replays.placement,
+                    down=mask,
+                    local_repair=repair,
+                    switchover=switches,
+                    capacities=available,
+                )
         return deliver_rows(
             topology,
-            replays,
+            replays.installs if captured else replays,
             mask,
             available,
             repair,
@@ -1100,9 +1136,7 @@ def _replay_reactions(
 
     results = deliver(*enabled)
     programs = (
-        replays.programs
-        if isinstance(replays, _CapturedPriority)
-        else tuple(replay.program for replay in replays)
+        replays.programs if captured else tuple(replay.program for replay in replays)
     )
     for k, (fact, options) in enumerate(zip(facts, candidates, strict=True)):
         if k == 1 and not any(
