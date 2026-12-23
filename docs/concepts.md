@@ -97,6 +97,9 @@ last amount whose split delivers every unit. Without `edge_weights`,
 `allocation="weighted"` uses the capacities. Controlled placement counts the
 offer beyond the fixed routes' zero-weight limit as path loss. A separate
 capacity limit can reduce the amount delivered below that path limit.
+If the WCMP controller assigns zero weight to every next hop at a router
+when allocating whole units, traffic blocked there counts as path loss
+(`lost_path`) because the router has no forwarding row for that destination.
 
 ## Weight approximation
 
