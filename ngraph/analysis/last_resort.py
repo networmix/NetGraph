@@ -186,44 +186,79 @@ class ShortestRoutes:
         _, rows, order = tree
         if model.multipath and model.parallel_edges:
             return rows
-        ends = self.ends
-        chosen = {}
         if model.multipath:
-            for node, edges in rows.items():
-                best = {}
-                for edge in edges:
-                    end = int(ends[edge])
-                    old = best.get(end)
-                    key = (0 if scores is None else scores[edge], -edge)
-                    if old is None or key > old[0]:
-                        best[end] = key, edge
-                chosen[node] = [edge for _, edge in best.values()]
-        else:
-            # Pick the maximum bottleneck first, then the minimum hop count
-            # at that threshold. A suffix's widest route need not be shortest
-            # once the bottleneck of the prefix is known.
-            threshold = {}
-            if scores is not None:
-                for node in order:
-                    threshold[node] = max(
-                        min(scores[e], threshold.get(int(ends[e]), scores[e]))
-                        for e in rows[node]
-                    )
-            for minimum in set(threshold.values()) if threshold else (None,):
-                hops = dict.fromkeys(self.targets, 0)
-                for node in order:
-                    candidates = (
-                        (hops[int(ends[e])] + 1, e)
-                        for e in rows[node]
-                        if int(ends[e]) in hops
-                        and (minimum is None or scores[e] >= minimum)
-                    )
-                    best = min(candidates, default=None)
-                    if best is not None:
-                        hops[node], edge = best
-                        if threshold.get(node) == minimum:
-                            chosen[node] = [edge]
+            return self._collapse_parallel(rows, scores)
+        return self._shortest_hops(rows, order, scores)
+
+    def _collapse_parallel(self, rows, scores):
+        chosen = {}
+        for node, edges in rows.items():
+            best = {}
+            for edge in edges:
+                end = int(self.ends[edge])
+                old = best.get(end)
+                key = (0 if scores is None else scores[edge], -edge)
+                if old is None or key > old[0]:
+                    best[end] = key, edge
+            chosen[node] = [edge for _, edge in best.values()]
         return chosen
+
+    def _shortest_hops(self, rows, order, scores, minimum=None):
+        hops = dict.fromkeys(self.targets, 0)
+        chosen = {}
+        for node in order:
+            best = min(
+                (
+                    (hops[int(self.ends[edge])] + 1, edge)
+                    for edge in rows[node]
+                    if int(self.ends[edge]) in hops
+                    and (minimum is None or scores[edge] >= minimum)
+                ),
+                default=None,
+            )
+            if best is not None:
+                hops[node], edge = best
+                chosen[node] = [edge]
+        return chosen
+
+    def _scored_path(self, sources, model, scores):
+        tier_at = {
+            node: i
+            for i, (_, rows, _) in reversed(tuple(enumerate(self.tiers)))
+            for node in rows
+        }
+        targets = set(self.targets)
+        bottlenecks = {}
+        selected = {}
+        for source in sources:
+            node = source
+            previous = None
+            shortest: dict[int, list[int]] = {}
+            while node not in targets and node in tier_at and node not in selected:
+                tier = tier_at[node]
+                if tier != previous:
+                    if tier not in bottlenecks:
+                        _, rows, order = self.tiers[tier]
+                        if not model.parallel_edges:
+                            rows = self._collapse_parallel(rows, scores)
+                        limits = {}
+                        for tail in order:
+                            limits[tail] = max(
+                                min(
+                                    scores[edge],
+                                    limits.get(int(self.ends[edge]), scores[edge]),
+                                )
+                                for edge in rows[tail]
+                            )
+                        bottlenecks[tier] = rows, order, limits
+                    rows, order, limits = bottlenecks[tier]
+                    # The bottleneck threshold belongs to the whole selected path.
+                    # A better drain tier starts a new continuation at this router.
+                    shortest = self._shortest_hops(rows, order, scores, limits[node])
+                    previous = tier
+                selected[node] = shortest[node]
+                node = int(self.ends[shortest[node][0]])
+        return selected
 
     def _install(self, model, scores):
         choices = {}
@@ -277,7 +312,12 @@ class ShortestRoutes:
         """Install the router's own clear hops, or its ordinary hops if unreachable."""
         model = config.routing
         assert isinstance(model, ngc.ShortestPaths)
-        choices = self._install(model, self._scores(model, available))
+        scores = self._scores(model, available)
+        choices = (
+            self._scored_path(sources, model, scores)
+            if not model.multipath and scores is not None
+            else self._install(model, scores)
+        )
 
         seen = set(sources)
         frontier = list(sources)

@@ -10,8 +10,10 @@ DIAMOND = {"sa": ("S", "A"), "sb": ("S", "B"), "at": ("A", "T"), "bt": ("B", "T"
 PARALLEL = {"x": ("S", "T"), "y": ("S", "T")}
 
 
-def answer(entries, *, links=DIAMOND, metrics=None, workers=1, **fields):
-    """Ask for S to T at rate 8 over links of 10; `entries` maps a link to a weight."""
+def answer(
+    entries, *, links=DIAMOND, metrics=None, capacities=None, workers=1, **fields
+):
+    """Ask for S to T at rate 8; `entries` maps a router and link to a weight."""
     question = {"type": "placement", "demands": "d", **fields.pop("question", {})}
     forwarding = {
         "routing": "shortest_paths",
@@ -35,7 +37,7 @@ def answer(entries, *, links=DIAMOND, metrics=None, workers=1, **fields):
                 "links": {
                     name: {
                         "ends": list(ends),
-                        "capacity": 10,
+                        "capacity": (capacities or {}).get(name, 10),
                         "metric": (metrics or {}).get(name, 1),
                     }
                     for name, ends in links.items()
@@ -86,8 +88,8 @@ ONE = {"question": {"failures": "one"}}
             [8, 0, 8, 0, 8],
         ),
         ({("S", "sa"): 0, ("S", "sb"): 0}, [0, 0, 0, 0, 0]),
-        # Traffic goes around B: S has another next hop that does deliver.
-        ({("B", "bt"): 0}, [8, 0, 8, 0, 8]),
+        # S sends B its share. B drops it when its own next-hop weight is zero.
+        ({("B", "bt"): 0}, [4, 0, 8, 0, 8]),
     ],
 )
 def test_a_router_without_entries_splits_equally_and_a_written_zero_carries_nothing(
@@ -107,6 +109,68 @@ def test_weights_split_where_written_and_equally_elsewhere():
     (study,) = result.studies
     carried = (study.from_a[0] + study.from_b[0])[rows] * result.q
     assert carried.tolist() == [4, 4, 4, 4]
+
+
+@pytest.mark.parametrize(
+    ("admission", "expected"),
+    [
+        ("none", [6, 2, 6, 0]),
+        ("controlled", [3, 0, 3, 0]),
+    ],
+)
+def test_downstream_zero_keeps_earlier_weights(admission, expected):
+    model, result = answer(
+        {("S", "sa"): 3, ("S", "sb"): 1, ("B", "bt"): 0},
+        forwarding={"admission": admission},
+        units={"resolution": 1},
+    )
+    (study,) = result.studies
+    rows = model.links.rows(("sa", "sb", "at", "bt"))
+    carried = (study.from_a[0] + study.from_b[0])[rows] * result.q
+    assert carried.tolist() == expected
+    assert delivered(result) == [expected[2]]
+    assert study.lost_path.tolist() == [[8 - expected[2]]]
+    assert study.lost_capacity.tolist() == [[0]]
+
+
+@pytest.mark.parametrize(
+    ("weights", "capacity", "arrived", "lost_capacity", "lost_path"),
+    [
+        ({("S", "sa"): 0, ("S", "sb"): 0}, 10, 0, 0, 8),
+        ({("S", "sa"): 3, ("S", "sb"): 1, ("B", "bt"): 0}, 1, 1, 2, 5),
+        ({("S", "sa"): 1, ("S", "sb"): 0}, 2, 2, 6, 0),
+    ],
+)
+def test_controlled_separates_path_refusal_from_capacity(
+    weights, capacity, arrived, lost_capacity, lost_path
+):
+    _, result = answer(
+        weights,
+        capacities={"at": capacity},
+        forwarding={"admission": "controlled"},
+        units={"resolution": 1},
+    )
+    (study,) = result.studies
+    assert delivered(result) == [arrived]
+    assert study.lost_capacity.tolist() == [[lost_capacity]]
+    assert study.lost_path.tolist() == [[lost_path]]
+
+
+def test_installed_before_preserves_the_controlled_path_refusal():
+    placement = {"type": "placement", "demands": "d"}
+    _, result = answer(
+        {("B", "bt"): 0},
+        forwarding={"admission": "controlled"},
+        units={"resolution": 1},
+        questions={
+            "normal": placement,
+            "q": {**placement, "forwarding": {"from": "normal"}},
+        },
+    )
+    (study,) = result.studies
+    assert delivered(result) == [1]
+    assert study.lost_path.tolist() == [[7]]
+    assert study.lost_capacity.tolist() == [[0]]
 
 
 @pytest.mark.parametrize("kind", ["placement", "max_scale"])
@@ -182,6 +246,17 @@ def test_scale_uses_the_same_table():
     )
     (study,) = result.studies
     assert [float(scale) for scale in study.scale] == [1.5, 1.25, 1.25, 1.25, 1.25]
+
+
+@pytest.mark.parametrize(("resolution", "expected"), [(1, 0.125), ("auto", None)])
+def test_scale_stops_before_a_share_falls_into_a_zero_weight_row(resolution, expected):
+    _, result = answer(
+        {("B", "bt"): 0},
+        question={"type": "max_scale", "resolution": 0.125, "up_to": 2},
+        units={"resolution": resolution},
+    )
+    (study,) = result.studies
+    assert tuple(study.scale) == (expected,)
 
 
 def test_capacity_weights_need_no_entries():

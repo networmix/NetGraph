@@ -284,6 +284,7 @@ def _publish(
     )
     shape = (c, r)
     amounts = np.zeros((5, *shape), dtype=np.int64)
+    path_refused = np.zeros(shape, dtype=np.int64)
     termination = np.full(shape, Termination.NOT_RUN, dtype=np.int8)
     dead_caps = _cells((c,))
     scope = (
@@ -395,6 +396,8 @@ def _publish(
                         leaf_masks[restrictions], boundary_mask
                     )
             result, native = draw.delivery, draw.native
+            if native is not None and draw.admitted < draw.requested:
+                path_refused[at] = getattr(native, "call_path_refused", 0)
             source_drops = result.source_drops + draw.unassigned
             dropped = tuple(
                 EdgeAmount(ref, units)
@@ -690,6 +693,7 @@ def _publish(
         scopes=work.scopes,
         scope_of=_read_only(np.array(scope_of, dtype=np.int64)),
         _prepared=work.prepared,
+        _path_refused=_read_only(path_refused),
         _delay_within=None if delay_within is None else tuple(delay_within),
     )
 

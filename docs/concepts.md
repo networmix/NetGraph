@@ -90,9 +90,13 @@ capacity or load, that is, with a `tie_break` other than `fewer_hops`, every
 link it can be picked from needs a weight. For a pinned support, the next hops
 are its edges on a way from the head to a destination, in every case.
 
-If all next hops of a router have weight 0, no traffic goes through it. Traffic
-moves to another route with weight if an earlier router has one, and is lost
-otherwise. Without `edge_weights`, `allocation="weighted"` uses the capacities.
+Weights affect only the split at the router where they are written. If all
+its next-hop weights are zero, traffic reaching it is lost with
+`admission="none"`. With controlled admission, the offer fits only up to the
+last amount whose split delivers every unit. Without `edge_weights`,
+`allocation="weighted"` uses the capacities. Controlled placement counts the
+offer beyond the fixed routes' zero-weight limit as path loss. A separate
+capacity limit can reduce the amount delivered below that path limit.
 
 ## Weight approximation
 

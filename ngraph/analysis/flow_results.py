@@ -290,6 +290,7 @@ class PlacementAnalysis(FlowAnalysis):
     scopes: tuple[ForwardingModel | Mesh, ...]
     scope_of: NDArray[np.int64]
     _prepared: Prepared
+    _path_refused: NDArray[np.int64]
     _case_residual: NDArray[np.int64] | None = None
     _delay_within: tuple[tuple[_GroupReading, ...] | None, ...] | None = _field(
         default=None, repr=False

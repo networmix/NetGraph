@@ -17,6 +17,10 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Placement losses**: controlled admission reports the units refused by explicit zero-weight rows as path loss, including when all weights at the source are zero.
+
+- Single-path routing through a soft-drain case keeps the bottleneck threshold of the chosen path within each drain preference tier.
+- Explicit next-hop weights have router-local effects. Traffic reaching an all-zero row is lost there. This requires NetGraph-Core with the corresponding forwarding fix.
 - A recorded-table utilization bound now identifies the first eligible direction in typed address order when no traffic is carried.
 - A recorded-table replay now reports a sub-quantum circuit cut in the target base at the affected link's capacity.
 

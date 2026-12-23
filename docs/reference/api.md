@@ -226,6 +226,11 @@ If forwarding fails during a counted search or the probe budget runs out,
 reuses the factor and quantum. Changing the demands or cases can change
 what fits.
 
+With an all-zero next-hop row, the maximum scale can depend on the
+bandwidth quantum. A branch leading to that row can receive zero units
+with a coarse quantum and a positive share with finer units. Use
+`units.resolution: auto` to check the scale at the automatic quantum.
+
 ## Network values
 
 Use the attached studies for model addresses and rates. Native arrays use
