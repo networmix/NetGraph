@@ -7,6 +7,7 @@ from typing import cast
 
 from netlab_model import (
     BoundTable,
+    Picked,
     Place,
     Refusal,
     Refused,
@@ -116,12 +117,8 @@ def written_capacity_refusal(
     return Refused((Refusal("engine-refused", message, (place,), (element,)),))
 
 
-_Causes = Sequence[tuple[object, tuple[str, str, object]]]
-"""What a case picks: an effect, then the failure, the kind and row of an element."""
-
-
 def _failures(
-    request: Request, causes: _Causes
+    request: Request, causes: Sequence[Picked]
 ) -> tuple[tuple[str, ...], tuple[Place, ...]]:
     """Name the failures behind a case and where the model writes them."""
     model = request.model
@@ -171,7 +168,7 @@ def reduced_capacity_refusal(
     index: int,
     side: int,
     circuits: Sequence[tuple[int, int, int]],
-    causes: _Causes,
+    causes: Sequence[Picked],
     capture: BoundTable | None = None,
     *,
     range_limited: bool,

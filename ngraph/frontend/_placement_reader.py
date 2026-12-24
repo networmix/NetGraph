@@ -97,12 +97,11 @@ def _conditions(request, bound, study, *, reference: Case = _BASE_CASE):
         down = node_ids(rows(failures.nodes, case))
         caps = {}
         circuits = failures.circuits[case]
-        for wire, amount in case_capacities(
+        for wire, pair in case_capacities(
             request.model, request.network, circuits
         ).items():
             link = wires[wire]
-            directional_amounts = amount if isinstance(amount, tuple) else (amount,)
-            for side, capacity in enumerate(directional_amounts):
+            for side, capacity in enumerate(pair):
                 try:
                     _check_capacity_quantum(
                         capacity, bound.q, ("network", "link_capacity", link, side)
@@ -117,12 +116,9 @@ def _conditions(request, bound, study, *, reference: Case = _BASE_CASE):
                         failures.causes[case],
                         range_limited=bound.units_report.limited_by == "range",
                     ) from error
-            if isinstance(amount, tuple):
-                a, b = amount
-                caps[DirectedLink(link, int(network.link_source[link]))] = a
-                caps[DirectedLink(link, int(network.link_target[link]))] = b
-            else:
-                caps[link] = amount
+            a, b = pair
+            caps[DirectedLink(link, int(network.link_source[link]))] = a
+            caps[DirectedLink(link, int(network.link_target[link]))] = b
         plan = Case(
             nodes=tuple(sorted(set(base.nodes) | set(down))),
             links=tuple(

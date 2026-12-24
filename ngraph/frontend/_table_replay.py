@@ -2,7 +2,7 @@
 
 from bisect import bisect_left
 from collections import defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import replace
 from fractions import Fraction
 from functools import partial
@@ -16,6 +16,7 @@ from netlab_model import (
     CaseRows,
     Fullest,
     InstalledBefore,
+    Picked,
     Place,
     ReferenceColumn,
     Refusal,
@@ -42,7 +43,7 @@ from ngraph.analysis._table_replay import (
 )
 from ngraph.analysis.units import _capacity_units
 from ngraph.frontend._capacities import load_rank, scope_keys
-from ngraph.frontend._capacity_refusal import _Causes, reduced_capacity_refusal
+from ngraph.frontend._capacity_refusal import reduced_capacity_refusal
 from ngraph.frontend._placement_reader import _unsupported_delay
 from ngraph.model._typed_network import _read_only
 from ngraph.results import UnitsReport
@@ -86,19 +87,18 @@ def _reduced_units(
     request: Request,
     case: CaseRows,
     report: UnitsReport,
-    causes: _Causes,
+    causes: Sequence[Picked],
     capture: BoundTable | None,
 ) -> dict[int, int]:
     # Validate the case's capacity inputs even if this table sends nothing
     # across a reduced direction.
     rows = request.network.link_rows
     units = {}
-    for row, amount in case_capacities(
+    for row, pair in case_capacities(
         request.model, request.network, case.circuits
     ).items():
         index = bisect_left(rows, row)
-        directions = amount if isinstance(amount, tuple) else (amount, amount)
-        for side, capacity in enumerate(directions):
+        for side, capacity in enumerate(pair):
             try:
                 units[2 * index + side] = _capacity_units(
                     capacity, report.q, ("network", "link_capacity", index, side)

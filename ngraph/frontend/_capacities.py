@@ -124,11 +124,10 @@ def available_capacities(
         ],
         dtype=np.int64,
     ).reshape(len(rows), 2)
-    for row, amount in case_capacities(
+    for row, pair in case_capacities(
         model, network, case.circuits, installed.items()
     ).items():
         index = positions[row]
-        pair = amount if isinstance(amount, tuple) else (amount, amount)
         left[index] = [units(value, index, side) for side, value in enumerate(pair)]
     withdraw(
         left,

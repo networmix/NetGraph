@@ -651,7 +651,7 @@ def test_fair_capture_and_kept_circuit_loss(monkeypatch):
     monkeypatch.setattr(_table_replay, "case_capacities", effective)
     result = frontend.run(request, outputs=Outputs(loads=True))
     (wire,) = model.links.rows(["st"])
-    assert reductions == [{int(wire): 6}]
+    assert reductions == [{int(wire): (6, 6)}]
     (study,) = attach(model, request, result).studies
     for kind, expected in {
         "offered": ([10, 10], [10, 10]),
