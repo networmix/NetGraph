@@ -829,3 +829,50 @@ def test_scale_publishes_the_winning_totals_without_reducing_its_rows_again(
     case = _case(_answers(_write(tmp_path, model), "--question", "worst")["worst"])
     assert case["totals"]["delivered_units"] == 6 * 2048
     assert case["totals"] == case["history"][case["best_probe"]]["totals"]
+
+
+@pytest.mark.parametrize(
+    ("rates", "failure", "delivered", "lost", "excused"),
+    [
+        # The link admits 4 of the 10 units, and a silent drop loses those.
+        ({"ab": 10}, {"links": "ab", "effect": "drop"}, 0, 10, 0),
+        # The source of one demand is down, so only the other counts.
+        ({"ab": 3, "cb": 4}, {"nodes": "a"}, 4, 0, 3),
+    ],
+)
+def test_answers_file_holds_a_case_with_lost_or_excused_traffic(
+    tmp_path, rates, failure, delivered, lost, excused
+):
+    model = tmp_path / "model.yaml"
+    document = {
+        "units": {"resolution": 1},
+        "network": {
+            "nodes": {"a": {}, "b": {}, "c": {}},
+            "links": {
+                name: {"ends": list(name), "capacity": 4} for name in ("ab", "cb")
+            },
+        },
+        "domains": {
+            "net": {"nodes": "**", "forwarding": {"routing": "shortest_paths"}}
+        },
+        "demands": {
+            name: {"source": name[0], "destination": name[1], "rate": rate}
+            for name, rate in rates.items()
+        },
+        "failures": {"broken": failure},
+        "questions": {
+            "fit": {"type": "placement", "demands": "**", "failures": "broken"}
+        },
+    }
+    model.write_text(json.dumps(document))
+    path = tmp_path / "answers.json"
+    main(["run", str(model), "-r", str(path), "--quiet"])
+    (answer,) = n.read_answers(path)["answers"]
+    case = answer["result"]["studies"][0]["cases"][1]
+
+    def total(*fields):
+        return sum(row[field] for row in case["demands"] for field in fields)
+
+    assert total("delivered_units") == case["totals"]["delivered_units"] == delivered
+    assert total("lost_capacity_units", "lost_path_units") == lost
+    assert total("excused_units") == excused
