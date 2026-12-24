@@ -1,16 +1,13 @@
 """Typed capacity questions, exact cuts and converged sensitivity."""
 
-import netgraph_core as ngc
 import pytest
 
 import ngraph as t3api
 from ngraph import Flow
-from ngraph.analysis.capacity import CapacityQuery
 from ngraph.analysis.units import UnitsSettings
 from tests.controller.helpers import labels
-from tests.forwarding_inputs import OPTIMIZED, declared
 from tests.placement_fixture import network_of
-from tests.prepared import direction_name, prepare
+from tests.prepared import MaxFlow, direction_name, prepare
 
 
 def _prepare(network):
@@ -28,8 +25,8 @@ def _pair(prepared, source, target):
     return Flow((indices[source],), (indices[target],))
 
 
-def _query(prepared, source="S", target="T", *, forwarding=OPTIMIZED, **kwargs):
-    return CapacityQuery((_pair(prepared, source, target),), forwarding, **kwargs)
+def _query(prepared, source="S", target="T"):
+    return MaxFlow((_pair(prepared, source, target),))
 
 
 NO_OUTPUTS = t3api.Outputs()
@@ -46,11 +43,9 @@ def test_capacity_combine_basic():
     row = _capacity(
         prepared, source="A", target="C", outputs=t3api.Outputs(cost_distribution=True)
     )
-    assert row.rows == (_pair(prepared, "A", "C"),)
     assert row.delivered[0, 0] == 2
     assert [
-        (bin.marginal_cost, bin.units)
-        for bin in row.outputs.cost_distribution[0, 0].bins
+        (bin.marginal_cost, bin.units) for bin in row.cost_distribution(0, 0).bins
     ] == [
         (1, 1),
         (2, 1),
@@ -63,20 +58,16 @@ def test_capacity_pairwise_disjoint_groups():
             [("S1", "X", 3, 1), ("S2", "X", 1, 1), ("X", "T1", 3, 1), ("X", "T2", 1, 1)]
         )
     )
-    query = CapacityQuery(
-        tuple(_pair(prepared, s, t) for s in ("S1", "S2") for t in ("T1", "T2")),
-        OPTIMIZED,
+    query = MaxFlow(
+        tuple(_pair(prepared, s, t) for s in ("S1", "S2") for t in ("T1", "T2"))
     )
     result = query.run(prepared, workers=2)
-    assert result.rows == tuple(
-        _pair(prepared, s, t) for s in ("S1", "S2") for t in ("T1", "T2")
-    )
     assert result.delivered.tolist() == [[3, 1, 1, 1]]
 
 
 def test_singleton_self_pair_is_zero():
     row = _capacity(_prepare(_simple_network()), target="S")
-    assert row.rows[0].sources == row.rows[0].destinations
+    assert row.rows == ((None,),)
     assert row.delivered.tolist() == [[0]]
 
 
@@ -84,17 +75,8 @@ def test_singleton_self_pair_is_zero():
 def test_empty_pair_end_raises(ends):
     prepared = _prepare(_simple_network())
     with pytest.raises(ValueError, match="nonempty distinct"):
-        CapacityQuery((Flow(*ends),), OPTIMIZED)
+        MaxFlow((Flow(*ends),))
     assert _capacity(prepared).delivered[0, 0] == 2
-
-
-def test_shortest_support_and_unrestricted_use_all_equal_cost_paths():
-    prepared = _prepare(_simple_network())
-    shortest = ngc.FlowPolicyConfig(
-        routing=ngc.ShortestPaths(allocation=ngc.RouteAllocation.OPTIMIZED)
-    )
-    assert _capacity(prepared).delivered[0, 0] == 2
-    assert _capacity(prepared, forwarding=declared(shortest)).delivered[0, 0] == 2
 
 
 def test_capacity_requested_details_total_matches():
@@ -103,16 +85,15 @@ def test_capacity_requested_details_total_matches():
     )
     assert row.delivered[0, 0] == 2
     assert [
-        (bin.marginal_cost, bin.units)
-        for bin in row.outputs.cost_distribution[0, 0].bins
+        (bin.marginal_cost, bin.units) for bin in row.cost_distribution(0, 0).bins
     ] == [(2, 2)]
 
 
 def test_capacity_true_minimum_cut_is_opt_in():
     prepared = _prepare(_simple_network())
-    assert _capacity(prepared).outputs.min_cut is None
+    assert _capacity(prepared).read("min_cut")[0, 0] is None
     row = _capacity(prepared, outputs=t3api.Outputs(min_cut=True))
-    cut = row.outputs.min_cut[0, 0]
+    cut = row.edges("min_cut")[0, 0]
     assert {
         (labels(prepared.network)[edge.link], direction_name(prepared.network, edge))
         for edge in cut
@@ -146,29 +127,8 @@ def test_network_dc_to_dc_reverse_edge_first_hop():
     )
     assert row.delivered[0, 0] == 10
     assert [
-        (bin.marginal_cost, bin.units)
-        for bin in row.outputs.cost_distribution[0, 0].bins
+        (bin.marginal_cost, bin.units) for bin in row.cost_distribution(0, 0).bins
     ] == [(3, 10)]
-
-
-def test_capacity_blind_shortest_model_and_unrestricted_controller():
-    prepared = _prepare(
-        network_of(
-            [
-                ("S", "A", 1, 1),
-                ("A", "T", 10, 1),
-                ("S", "B", 100, 2),
-                ("B", "T", 100, 2),
-            ]
-        )
-    )
-    shortest = ngc.FlowPolicyConfig(
-        routing=ngc.ShortestPaths(allocation=ngc.RouteAllocation.OPTIMIZED)
-    )
-    assert _capacity(prepared, forwarding=declared(shortest)).delivered[0, 0] == 1
-    assert _capacity(prepared).delivered[0, 0] == 101
-    with pytest.raises(TypeError, match="unexpected keyword argument"):
-        _query(prepared, require_capacity=True)
 
 
 def test_cost_and_augmented_capacity_bounds():
@@ -181,44 +141,18 @@ def test_cost_and_augmented_capacity_bounds():
     assert _capacity(prepared).delivered[0, 0] == 5_000_000_000_000_000
 
 
-def test_declared_unrestricted_capacity_matches_native_config():
-    import netgraph_core as ngc
-
-    from ngraph import Flow
-    from ngraph.analysis.units import UnitsSettings
-    from ngraph.model._typed_network import Network
-    from tests.prepared import prepare
-
-    network = Network(("A", "B", "C"), (0, 0, 2), (1, 2, 1), (10, 10, 10), (1, 1, 1))
-    model = ngc.FlowPolicyConfig(
-        routing=ngc.CentralizedTE(source_allocation=ngc.SourceAllocation.OPTIMIZED)
+def test_maximum_flow_leaves_the_shortest_path_when_it_is_full():
+    prepared = _prepare(
+        network_of([("A", "B", 10, 1), ("A", "C", 10, 1), ("C", "B", 10, 1)])
     )
-    pair = (Flow((0,), (1,)),)
-    questions = (
-        CapacityQuery(pair, t3api.ForwardingModel(t3api.CentralizedTE("optimized"))),
-        CapacityQuery(pair, declared(model)),
+    answer = _capacity(
+        prepared, source="A", target="B", outputs=t3api.Outputs(edge_flows=True)
     )
-    prepared = prepare(network, queries=questions, units=UnitsSettings(1))
-    for question in questions:
-        answer = question.run(
-            prepared, workers=1, outputs=t3api.Outputs(edge_flows=True)
-        )
-        assert answer.delivered.tolist() == [[20]]
-        assert answer.outputs.edge_flows.links[0, 0].tolist() == [[10, 0]] * 3
-
-    assert questions[0].forwarding == t3api.ForwardingModel(
-        t3api.CentralizedTE("optimized")
+    assert answer.delivered.tolist() == [[20]]
+    loads = dict(
+        zip(labels(prepared.network), answer.links("edge_flows")[0, 0], strict=True)
     )
-    for config in (
-        ngc.FlowPolicyConfig(
-            routing=ngc.CentralizedTE(source_allocation=ngc.SourceAllocation.OPTIMIZED)
-        ),
-        model,
-    ):
-        assert isinstance(config.routing, ngc.CentralizedTE)
-        assert config.routing.source_allocation == ngc.SourceAllocation.OPTIMIZED
-        assert config.routing.tunnel_count is None
-        assert config.admission == ngc.Admission.LOSSLESS
+    assert {name: max(load) for name, load in loads.items()} == dict.fromkeys(loads, 10)
 
 
 def test_declared_shortest_paths_keep_ecmp_admission():

@@ -5,8 +5,6 @@ from dataclasses import fields, is_dataclass
 
 import numpy as np
 
-from ngraph.analysis.outputs import _PhysicalPlan, _PhysicalResult
-
 
 def snapshot(value):
     """Copy the observed fields, keeping data values independent of object identity."""
@@ -29,9 +27,7 @@ def snapshot(value):
             if field.name not in {"prepared", "query"}
         )
     kind = type(value)
-    if isinstance(
-        value, (_PhysicalPlan, _PhysicalResult)
-    ) or kind.__module__.startswith(("_netgraph_core", "netgraph_core")):
+    if kind.__module__.startswith(("_netgraph_core", "netgraph_core")):
         if hasattr(kind, "__members__"):
             return kind, value.name
         members = [

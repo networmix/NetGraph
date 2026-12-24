@@ -34,7 +34,6 @@ from ngraph.analysis.demands import (
 )
 from ngraph.analysis.flow_results import (
     _DEFAULT_OUTPUTS,
-    CapacityAnalysis,
     DeadCap,
     Outputs,
     PlacementAnalysis,
@@ -246,7 +245,7 @@ class Forwarding:
         cases: Sequence[Case] = (Case(),),
         outputs: Outputs = _DEFAULT_OUTPUTS,
         workers: Workers = "auto",
-    ) -> PlacementAnalysis | CapacityAnalysis:
+    ) -> PlacementAnalysis:
         """Deliver the original injections using the installed programs."""
         workers = _run_options(outputs, workers)
         _check_delay_column(self._work.prepared, outputs.delay_distribution)
@@ -755,29 +754,6 @@ def policy_roster(
     except BaseException:
         remove_policies(owners)
         raise
-
-
-def replace_matrix(
-    ledger: ngc.FlowLedger,
-    policies: Sequence[ngc.FlowPolicy],
-    requests: Sequence[int],
-    outputs: ngc.OutputOptions | None = None,
-) -> tuple[ngc.PlacementResult, ...]:
-    """Remove the whole previous matrix, then submit full Replace requests once."""
-    if len(policies) != len(requests):
-        raise InputError(
-            ("requests",),
-            "requests must align with the stable policy roster",
-            len(requests),
-        )
-    remove_policies(policies)
-    actions = [
-        ngc.Replace(policy, request)
-        for policy, request in zip(policies, requests, strict=True)
-    ]
-    return tuple(
-        ngc.apply_actions(ledger, actions, mode=ngc.BatchMode.ORDERED, outputs=outputs)
-    )
 
 
 def _as_replay(topology, demand, native, requested):
@@ -1343,8 +1319,6 @@ def _replay_reactions(
     available,
     delivery_capacities,
     replays,
-    *,
-    deliver_rows=_deliver,
 ):
     graph = topology.graph
     changes = bool(job.nodes or job.edges)
@@ -1386,7 +1360,7 @@ def _replay_reactions(
                     switchover=switches,
                     capacities=available,
                 )
-        return deliver_rows(
+        return _deliver(
             topology,
             replays.installs if captured else replays,
             mask,

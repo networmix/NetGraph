@@ -133,19 +133,6 @@ class _Topology:
         return sum(self.graph.edge_costs().tolist())
 
     @cached_property
-    def _graph_amounts(self):
-        """One physical graph's exact units, costs and directional headroom."""
-        physical = self.link_edges.ravel()
-        caps = self.graph.edge_capacity_units()[physical].tolist()
-        costs = self.graph.edge_costs()[physical].tolist()
-        outgoing = [0] * len(self.node_names)
-        for node, cap in zip(
-            self.graph.edge_sources()[physical].tolist(), caps, strict=True
-        ):
-            outgoing[self._public_nodes[node]] += cap
-        return sum(caps), sum(costs), outgoing
-
-    @cached_property
     def _domain_memberships(self) -> dict[int, set[int]]:
         memberships: dict[int, set[int]] = {}
         for i, domain in enumerate(self._routing_domains):

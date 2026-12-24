@@ -17,7 +17,6 @@ if TYPE_CHECKING:
     from ngraph.analysis.cases import Case, Elements
     from ngraph.analysis.flow_results import (
         CallValues,
-        CapacityAnalysis,
         Cells,
         DeadCap,
         EdgeAmount,
@@ -70,7 +69,7 @@ _MODULES = {
     "netlab_model": "ForwardingFailure",
     "ngraph.analysis.cases": "Case Elements",
     "ngraph.analysis.flow_results": (
-        "CallValues CapacityAnalysis Cells DeadCap EdgeAmount EdgeValues FlowAnalysis NodeRef Outputs OutputValues "
+        "CallValues Cells DeadCap EdgeAmount EdgeValues FlowAnalysis NodeRef Outputs OutputValues "
         "PlacementAnalysis Program SourceFlow Tunnel TunnelFlow TunnelPlan Unavailable"
     ),
     "ngraph.analysis.placement": "Forwarding",
@@ -122,7 +121,6 @@ __all__ = [
     "TunnelFlow",
     "TunnelPlan",
     "Unavailable",
-    "CapacityAnalysis",
     "Case",
     "CentralizedTE",
     "DistributedTE",

@@ -3,11 +3,10 @@
 import pytest
 
 import ngraph as ng
-from ngraph.analysis.capacity import CapacityQuery, _run_capacity
 from ngraph.analysis.max_scale import MaxScaleQuery
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
-from ngraph.model._typed_network import Network, RoutingDomain
+from ngraph.model._typed_network import Network
 from ngraph.model.demand import Demand, Split, Unplaced
 from tests.prepared import prepare as ng_prepare
 from tests.prepared import run_scale
@@ -439,35 +438,6 @@ def test_te_pooled_tails_ignore_prefix_metric_but_honor_address_mark(routing):
     ]
 
 
-@pytest.mark.parametrize(
-    ("routing", "chosen", "cost"),
-    [(ng.ShortestPaths(), 1, 2), (ng.ShortestPaths(allocation="optimized"), 0, 1)],
-)
-def test_capacity_prices_prefix_only_for_hop_by_hop_shortest_paths(
-    routing, chosen, cost
-):
-    net = Network(("A", "B", "C"), (0, 0), (1, 2), (10, 10), (1, 2))
-    prep = ng_prepare(net, units=UnitsSettings(1))
-    query = CapacityQuery(
-        (ng.Flow((0,), (1, 2)),),
-        ng.ForwardingModel(routing),
-        offer=8,
-    )
-    result = query.run(
-        prep,
-        workers=1,
-        cases=(ng.Case(prefix_metrics={1: 10}),),
-        outputs=ng.Outputs(edge_flows=True, cost_distribution=True),
-    )
-    assert result.delivered.tolist() == [[8]]
-    loads = [0, 0]
-    loads[chosen] = 8
-    assert result.outputs.edge_flows.links[0, 0, :, 0].tolist() == loads
-    assert [
-        (b.cost, b.delivered_units) for b in result.outputs.cost_distribution[0, 0].bins
-    ] == [(cost, 8)]
-
-
 def test_te_accepts_overflow_to_a_marked_tail_when_clear_capacity_is_short():
     cases = (
         ng.Case(),
@@ -571,69 +541,6 @@ def test_te_admits_over_both_tails_and_replays_one_installed_program(routing):
     assert (source.admitted, source.delivered, source.edge_drops) == (8, 2, 6)
 
 
-@pytest.mark.parametrize(
-    "routing", [ng.CentralizedTE("optimized"), ng.Mesh("m", 1, ng.DistributedTE())]
-)
-def test_te_capacity_reports_one_solve_with_residual_capacity(routing):
-    net = Network(("A", "B", "C", "X"), (0, 3, 3), (3, 1, 2), (8, 10, 6), (1, 1, 2))
-    prep = ng_prepare(net, units=UnitsSettings(1))
-    query = CapacityQuery(
-        (ng.Flow((0,), (1, 2)),),
-        routing if isinstance(routing, ng.Mesh) else ng.ForwardingModel(routing),
-        offer=10,
-        design_demand=8 if isinstance(routing, ng.Mesh) else None,
-    )
-    plan = ng.Case(last_resort=ng.Elements(nodes=(1,)))
-    result = query.run(
-        prep,
-        workers=1,
-        cases=(plan,),
-        outputs=ng.Outputs(
-            edge_flows=True,
-            residual=True,
-            min_cut=True,
-            cost_distribution=True,
-            forwarding=True,
-        ),
-    )
-    assert result.requested.tolist() == [[10]]
-    assert result.admitted.tolist() == result.delivered.tolist() == [[8]]
-    assert result.outputs.edge_flows.links[0, 0, :, 0].tolist() == [8, 2, 6]
-    assert result.outputs.residual.links[0, 0, :, 0].tolist() == [0, 8, 0]
-    cut = (
-        ng.Unavailable("inapplicable")
-        if isinstance(routing, ng.Mesh)
-        else (ng.DirectedLink(0, 0),)
-    )
-    assert result.outputs.min_cut[0, 0] == cut
-    _assert_tail_costs(result.outputs.cost_distribution[0, 0], routing)
-    after = _run_capacity(
-        prep,
-        query,
-        (plan,),
-        ng.Outputs(edge_flows=True),
-        1,
-        deliveries=(ng.Case(capacities={2: 0}),),
-    )
-    assert after.requested.tolist() == [[8]]
-    assert after.delivered.tolist() == [[2]]
-    assert after.edge_drops.tolist() == [[6]]
-    assert after.outputs.edge_flows.links[0, 0, :, 0].tolist() == [8, 2, 0]
-
-
-def _assert_tail_costs(costs, routing):
-    if isinstance(routing, ng.Mesh):
-        assert [(item.cost, item.delivered_units) for item in costs.bins] == [
-            (2, 2),
-            (3, 6),
-        ]
-    else:
-        assert [(item.marginal_cost, item.units) for item in costs.bins] == [
-            (3, 6),
-            (2, 2),
-        ]
-
-
 def test_lossy_te_replays_both_tails_without_duplicate_injections():
     result = _placement(
         ("A", "B", "C"),
@@ -653,113 +560,6 @@ def test_lossy_te_replays_both_tails_without_duplicate_injections():
     rerun = result.outputs.forwarding[0]._run(outputs=ng.Outputs(loads=True), workers=1)
     assert rerun.requested.tolist() == rerun.delivered.tolist() == [[10]]
     assert rerun.outputs.loads.tolist() == [[[4, 0], [6, 0]]]
-
-
-def test_counted_te_source_pool_keeps_distinct_ingress_for_each_tail():
-    net = Network(
-        ("A0", "A1", "B", "C", "X"),
-        (0, 1, 4, 4),
-        (4, 4, 2, 3),
-        (10, 10, 10, 6),
-        (1, 1, 1, 2),
-    )
-    demand = Demand(
-        "d", 10, ng.Flow((0, 1), (2, 3)), ng.Mesh("m", 1, ng.CentralizedTE("optimized"))
-    )
-    prepared = ng_prepare(net, demands={"d": (demand,)}, units=UnitsSettings(1))
-    result = PlacementQuery("d").run(
-        prepared,
-        cases=(ng.Case(last_resort=ng.Elements(nodes=(2,))),),
-        outputs=ng.Outputs(loads=True, edge_flows=True, forwarding=True),
-        workers=1,
-    )
-    assert result.ingress == (
-        ng.SyntheticIngress(0, 0, 2),
-        ng.SyntheticIngress(0, 0, 3),
-        ng.SyntheticIngress(0, 1, 2),
-        ng.SyntheticIngress(0, 1, 3),
-    )
-    assert result.outputs.edge_flows.ingress.tolist() == [[[4, 6, 0, 0]]]
-    replay = result.outputs.forwarding[0]._run(
-        outputs=ng.Outputs(loads=True), workers=1
-    )
-    assert result.delivered.tolist() == replay.delivered.tolist() == [[10]]
-    assert (
-        result.outputs.loads.tolist()
-        == replay.outputs.loads.tolist()
-        == [[[10, 0], [0, 0], [4, 0], [6, 0]]]
-    )
-    query = CapacityQuery((demand.flows,), demand.forwarding, offer=10)
-    plan = ng.Case(last_resort=ng.Elements(nodes=(2,)))
-    independent = query.run(
-        prepared,
-        cases=(plan,),
-        outputs=ng.Outputs(edge_flows=True, forwarding=True),
-        workers=1,
-    )
-    assert independent.ingress == result.ingress
-    assert independent.outputs.edge_flows.ingress.tolist() == [[[4, 6, 0, 0]]]
-    after = _run_capacity(
-        prepared,
-        query,
-        (plan,),
-        ng.Outputs(edge_flows=True),
-        1,
-        deliveries=(ng.Case(capacities={3: 0}),),
-    )
-    assert after.requested.tolist() == [[10]]
-    assert after.delivered.tolist() == [[4]]
-    assert after.edge_drops.tolist() == [[6]]
-
-
-@pytest.mark.parametrize(
-    "routing",
-    [
-        ng.ForwardingModel(ng.ShortestPaths()),
-        ng.ForwardingModel(ng.CentralizedTE("optimized")),
-        ng.Mesh("m", 1, ng.DistributedTE()),
-    ],
-)
-def test_drain_cannot_reopen_a_nontransit_router(routing):
-    net = Network(
-        ("A", "B", "C", "D", "X"),
-        (0, 0, 4, 0, 3),
-        (1, 4, 2, 3, 2),
-        (10,) * 5,
-        (1, 1, 1, 3, 3),
-        routing_domains=(RoutingDomain((4,), transit=False),),
-    )
-    pair = ng.Flow((0,), (1, 2))
-    demand = Demand("d", 8, pair, routing)
-    prep = ng_prepare(net, demands={"d": (demand,)}, units=UnitsSettings(1))
-    case = ng.Case(last_resort=ng.Elements(nodes=(1,)))
-    result = PlacementQuery("d").run(
-        prep,
-        cases=(case,),
-        outputs=ng.Outputs(loads=True, forwarding=True),
-        workers=1,
-    )
-    expected = [[[0, 0], [0, 0], [0, 0], [8, 0], [8, 0]]]
-    assert result.delivered.tolist() == [[8]]
-    assert result.outputs.loads.tolist() == expected
-    replay = result.outputs.forwarding[0]._run(
-        outputs=ng.Outputs(loads=True), workers=1
-    )
-    assert replay.outputs.loads.tolist() == expected
-    query = CapacityQuery(
-        (pair,),
-        routing,
-        offer=8,
-        design_demand=8 if isinstance(routing, ng.Mesh) else None,
-    )
-    measured = query.run(
-        prep,
-        workers=1,
-        cases=(case,),
-        outputs=ng.Outputs(edge_flows=True),
-    )
-    assert measured.delivered.tolist() == [[8]]
-    assert measured.outputs.edge_flows.links[0].tolist() == expected
 
 
 def test_mixed_and_marked_only_claims_share_one_fallback_lsp():
@@ -899,58 +699,6 @@ def test_pinned_node_walk_does_not_change_physical_links_on_a_soft_metric_change
         [[8, 0], [0, 0]],
         [[8, 0], [0, 0]],
         [[0, 0], [0, 0]],
-    ]
-
-
-@pytest.mark.parametrize("offer", [8, None])
-def test_tied_ordinary_next_hops_stay_installed_when_continuations_differ(offer):
-    net = Network(
-        ("S", "X", "Y", "T"),
-        (0, 1, 1, 0, 2),
-        (1, 3, 3, 2, 3),
-        (10, 10, 10, 10, 10),
-        (1, 1, 20, 1, 1),
-    )
-    prepared = ng_prepare(net, units=UnitsSettings(1))
-    query = CapacityQuery(
-        (ng.Flow((0,), (3,)),),
-        ng.ForwardingModel(ng.ShortestPaths(), admission="none"),
-        offer=offer,
-    )
-    plan = ng.Case(last_resort=ng.Elements(links=(0, 1, 3)))
-    result = query.run(
-        prepared,
-        workers=1,
-        cases=(plan,),
-        outputs=ng.Outputs(edge_flows=True, cost_distribution=True, forwarding=True),
-    )
-    units = 4 if offer is not None else 10
-    assert result.delivered.tolist() == [[2 * units]]
-    assert result.outputs.edge_flows.links[0, 0, :, 0].tolist() == [
-        units,
-        0,
-        units,
-        units,
-        units,
-    ]
-    assert result.outputs.edge_flows.links[0, 0, :, 1].tolist() == [0] * 5
-    assert result.outputs.cost_distribution[0, 0] == ng.Unavailable("mixed_cost_dag")
-    after = _run_capacity(
-        prepared,
-        query,
-        (plan,),
-        ng.Outputs(edge_flows=True),
-        1,
-        deliveries=(ng.Case(capacities={2: 0}),),
-    )
-    assert after.requested.tolist() == [[2 * units]]
-    assert after.delivered.tolist() == [[units]]
-    assert after.outputs.edge_flows.links[0, 0, :, 0].tolist() == [
-        units,
-        0,
-        0,
-        units,
-        units,
     ]
 
 

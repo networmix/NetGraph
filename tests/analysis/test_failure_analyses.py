@@ -5,13 +5,11 @@ import pytest
 
 import ngraph as t3api
 from ngraph import Case, Flow
-from ngraph.analysis.capacity import CapacityQuery
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model.demand import Demand, Split
-from tests.forwarding_inputs import OPTIMIZED
 from tests.placement_fixture import network_of
-from tests.prepared import prepare
+from tests.prepared import MaxFlow, prepare
 
 
 def _network():
@@ -31,22 +29,17 @@ def _prepare(network=None, specs=()):
 
 
 def _capacity(prepared, cases=HEALTHY, *, workers=1):
-    return CapacityQuery((Flow((0,), (2,)),), OPTIMIZED).run(
-        prepared, cases=cases, workers=workers
-    )
+    return MaxFlow((Flow((0,), (2,)),)).run(prepared, cases=cases, workers=workers)
 
 
 class TestFailureCapacity:
     def test_no_failure_policy_runs_one_baseline(self):
         value = _capacity(_prepare())
-        assert len(value.cases) == 1
-        assert value.delivered[0, 0] == 15
+        assert value.delivered.tolist() == [[15]]
 
     @pytest.mark.parametrize("workers", [1, 2])
     def test_explicit_capacity_under_each_single_link_failure(self, workers):
         value = _capacity(_prepare(), CASES, workers=workers)
-        assert value.workers == workers
-        assert value.cases == CASES
         assert value.delivered[:, 0].tolist() == [15, 5, 10, 5]
 
     def test_both_links_down_delivers_zero(self):
@@ -61,17 +54,14 @@ class TestFailureCapacity:
         )
         prepared = _prepare(network)
         cases = (Case(), *(Case(links=pair) for pair in combinations(range(6), 2)))
-        query = CapacityQuery(
-            tuple(Flow((s,), (t,)) for s in (3, 4) for t in (0, 1, 2)), OPTIMIZED
-        )
+        query = MaxFlow(tuple(Flow((s,), (t,)) for s in (3, 4) for t in (0, 1, 2)))
         value = query.run(prepared, cases=cases, workers=2)
-        assert value.rows == tuple(query.pairs)
         assert value.delivered[0].tolist() == [20] * 6
         names = network.node_names.tolist()
-        for c, case in enumerate(value.cases[1:], 1):
+        for c, case in enumerate(cases[1:], 1):
             excluded = set(case.links)
             assert len(excluded) == 2
-            for r, pair in enumerate(value.rows):
+            for r, pair in enumerate(value.pairs):
                 (source,), (target,) = pair.sources, pair.destinations
                 # Enumerate all cuts of the five-node physical graph independently.
                 cut_values = []
@@ -99,16 +89,16 @@ class TestFailureCapacity:
         self, monkeypatch, workers
     ):
         prepared = _prepare()
-        original = ngc.evaluate_demand
+        original = ngc.evaluate_pairs
 
         def fail(*args, **kwargs):
             raise MemoryError("native result boundary")
 
         with monkeypatch.context() as patch:
-            patch.setattr(ngc, "evaluate_demand", fail)
+            patch.setattr(ngc, "evaluate_pairs", fail)
             with pytest.raises(MemoryError, match="native result boundary"):
                 _capacity(prepared, CASES, workers=workers)
-        assert ngc.evaluate_demand is original
+        assert ngc.evaluate_pairs is original
         assert _capacity(prepared, CASES, workers=workers).delivered[0, 0] == 15
 
 

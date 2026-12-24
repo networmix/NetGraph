@@ -4,7 +4,6 @@ import netgraph_core as core
 import pytest
 
 import ngraph as ng
-from ngraph.analysis.capacity import CapacityQuery, _run_capacity
 from ngraph.analysis.controller import ControllerSetup
 from ngraph.analysis.max_scale import MaxScaleQuery
 from ngraph.analysis.placement import PlacementQuery, policy_roster, remove_policies
@@ -104,89 +103,6 @@ def test_expanded_demand_uses_each_leafs_own_endpoints(grouped):
     assert answer.outputs.edge_flows.links[0].tolist() == [
         [[5, 0], [5, 0], [0, 0], [0, 0]],
         [[0, 0], [0, 0], [0, 0], [5, 0]],
-    ]
-
-
-def test_membership_is_a_union_not_a_global_node_failure():
-    for domains, delivered in (
-        (middle(), 4),
-        (middle(False, RoutingDomain((1,), True)), 10),
-        (middle(False, RoutingDomain((0, 1))), 10),
-        (middle(False, RoutingDomain((1, 2))), 10),
-        ((), 10),
-    ):
-        query = CapacityQuery((AB,), forwarding=SP)
-        result = query.run(ng_prepare(triangle(domains), units=UNITS))
-        assert result.delivered.tolist() == [[delivered]]
-
-
-def test_capacity_pairs_keep_distinct_masks_costs_and_cases():
-    # Both pairs end at B. X is open to X→B but barred to A→B.
-    xb = ng.Flow((1,), (2,))
-    prepared = ng_prepare(triangle(), units=UNITS)
-    result = CapacityQuery((AB, xb), forwarding=SP).run(
-        prepared,
-        outputs=ng.Outputs(cost_distribution=True, residual=True),
-        cases=(ng.Case(), ng.Case(edges=(AB_EDGE,)), ng.Case(capacities={2: 2})),
-        workers=2,
-    )
-    assert result.delivered.tolist() == [[4, 10], [0, 10], [2, 10]]
-    for i, ab in enumerate((4, 0, 2)):
-        a, x = result.outputs.cost_distribution[i]
-        assert [(b.cost, b.delivered_units) for b in a.bins] == (
-            [(10, ab)] if ab else []
-        )
-        assert [(b.cost, b.delivered_units) for b in x.bins] == [(1, 10)]
-    assert result.outputs.residual.links[0, 0, :2].tolist() == [[0, 0], [0, 0]]
-    assert result.outputs.residual.links[0, 1, :2].tolist() == [[10, 10], [0, 10]]
-    zero = CapacityQuery((AB,), forwarding=SP, offer=0).run(prepared)
-    assert zero.delivered.tolist() == [[0]]
-
-
-def test_retaining_first_hops_keeps_each_pairs_transit_mask():
-    xb = ng.Flow((1,), (2,))
-    prepared = ng_prepare(triangle(), units=UNITS)
-    query = CapacityQuery(
-        (AB, xb), forwarding=ng.ForwardingModel(ng.ShortestPaths(), admission="none")
-    )
-    expected = [[4, 10]]
-    assert query.run(prepared, workers=1).delivered.tolist() == expected
-    result = query.run(prepared, outputs=ng.Outputs(forwarding=True), workers=2)
-    assert result.delivered.tolist() == expected
-    replay = _run_capacity(
-        prepared,
-        query,
-        (ng.Case(),),
-        ng.Outputs(residual=True),
-        1,
-        deliveries=(ng.Case(),),
-    )
-    assert replay.delivered.tolist() == expected
-    assert replay.outputs.residual.links[0, 0, :2].tolist() == [[0, 0], [0, 0]]
-    assert replay.outputs.residual.links[0, 1, :2].tolist() == [[10, 10], [0, 10]]
-
-
-@pytest.mark.parametrize(("transit", "amount"), [(True, 14), (False, 4)])
-def test_combined_mesh_capacity_does_not_open_a_barred_router(transit, amount):
-    network = Network(
-        ("A", "X", "T", "U"),
-        (0, 1, 0),
-        (1, 2, 3),
-        (10, 10, 4),
-        (1, 1, 1),
-        routing_domains=(RoutingDomain((1,), transit),),
-    )
-    query = CapacityQuery(
-        (ng.Flow((0,), (2, 3)),),
-        ng.Mesh("te", 1, ng.CentralizedTE("optimized")),
-    )
-    prepared = ng_prepare(network, queries=(query,), units=UNITS)
-    result = query.run(prepared, outputs=ng.Outputs(forwarding=True, edge_flows=True))
-    assert result.delivered.tolist() == [[amount]]
-    assert result.outputs.edge_flows.links[0, 0, :, 0].tolist() == [
-        10 if transit else 0,
-        10 if transit else 0,
-        4,
     ]
 
 
@@ -303,35 +219,6 @@ def test_authored_routes_and_used_supports_refuse_barred_router(kind):
     )
 
 
-def test_pooled_leaf_uses_physical_sources_for_transit():
-    # Y contributes 2 directly. A contributes 8 only if it owns X's domain.
-    flow = ng.Flow((0, 3), (2,))
-    routing = ng.Mesh("te", 5, ng.CentralizedTE("optimized"), up_to=True)
-    for members, via_x in (((0, 1), 8), ((1,), 0)):
-        net = Network(
-            ("A", "X", "B", "Y"),
-            (0, 1, 3),
-            (1, 2, 2),
-            (8, 8, 2),
-            (1, 1, 1),
-            routing_domains=(RoutingDomain(members),),
-        )
-        prepared = roster(net, Demand("pooled", 10, flow, routing))
-        capacity = CapacityQuery((flow,), forwarding=routing).run(prepared)
-        assert capacity.delivered.tolist() == [[via_x + 2]]
-        assert capacity.ingress == (
-            ng.SyntheticIngress(0, 0),
-            ng.SyntheticIngress(0, 3),
-        )
-        answer = PlacementQuery("d").run(prepared, outputs=ng.Outputs(edge_flows=True))
-        assert answer.delivered.tolist() == [[via_x + 2]]
-        assert answer.outputs.edge_flows.links[0, 0].tolist() == [
-            [via_x, 0],
-            [via_x, 0],
-            [2, 0],
-        ]
-
-
 def test_shared_mesh_sets_keep_transit_and_distinct_claims():
     mesh = ng.Mesh("te", 1, ng.CentralizedTE("optimized"))
     prepared = roster(
@@ -406,18 +293,3 @@ def test_fair_placement_preserves_distinct_masks_when_offers_do_not_fit():
         [[0, 10], [10, 10], [0, 4]],
     ]
     assert answer.outputs.saturated_boundary_edges[0, 0] == (AB_EDGE,)
-
-
-def test_pinned_capacity_has_the_same_refusal_as_placement():
-    forwarding = ng.ForwardingModel(
-        ng.PinnedRoutes(("fast",)), routes={"fast": ng.RouteSpec(nodes=(0, 1, 2))}
-    )
-    query = CapacityQuery((AB,), forwarding=forwarding)
-    assert query.run(
-        ng_prepare(triangle(middle(True)), units=UNITS)
-    ).delivered.tolist() == [[10]]
-    with pytest.raises(
-        ng.InputError, match="route 'fast' traverses barred router 'X'"
-    ) as error:
-        query.run(ng_prepare(triangle()))
-    assert error.value.path == ("query", "forwarding", "routing", "routes", 0)

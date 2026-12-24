@@ -104,7 +104,6 @@ result = frontend.run(request)
 (study,) = attach(restricted, request, result).studies
 assert study.value("flow", 0) == [10]
 assert study.value("flow", 1) == [0]
-assert result.native.delivered.tolist() == [[10]]  # q = 1
 ```
 
 To restrict only one demand in a placement, put

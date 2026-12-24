@@ -70,8 +70,6 @@ def test_unseen_failure_delivers_the_installed_maximum_flow():
     request = ask(model, "flow")
     result = frontend.run(request, outputs=ng.Outputs(drops_by_edge=True), workers=1)
     assert result.studies[0].flow.tolist() == [[4], [0]]
-    assert result.native.requested.tolist() == [[-1]]
-    assert result.native.edge_drops.tolist() == [[0]]
     study = attach(model, request, result).studies[0]
     (row,) = study.output("drops_by_edge", 1)
     assert row.value[0][1] == 4

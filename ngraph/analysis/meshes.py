@@ -188,7 +188,7 @@ class _Rendered:
     states: tuple[str, ...]
     crossing: tuple[int, int] | None
 
-    def read(self, results, installed, lossy, replaying, topology, carried_edges):
+    def read(self, results, installed, replaying, topology, carried_edges):
         carried: dict[int, int] = defaultdict(int)
         drops: dict[int, int] = defaultdict(int)
         readings = {}
@@ -243,7 +243,7 @@ class _Rendered:
         sources = tuple(
             _Source(
                 source,
-                units if lossy else None,
+                units,
                 units,
                 carried[source],
                 units - carried[source] - drops[source],
@@ -282,7 +282,6 @@ def deliver(
     repair,
     switch,
     *,
-    lossy=True,
     capacities=None,
     replaying=False,
 ):
@@ -335,7 +334,7 @@ def deliver(
     )
     results = iter(deliveries)
     return tuple(
-        render.read(results, row, lossy, replaying, topology, carried_edges)
+        render.read(results, row, replaying, topology, carried_edges)
         if render is not None
         else next(results)
         for row, render in zip(replays, rendered, strict=True)
@@ -751,16 +750,12 @@ def _widest(graph, mask, available, sources, targets):
     return 0
 
 
-def _native_setup(spec, ledger, mask, amount, reserve, design=None):
+def _native_setup(spec, ledger, mask, amount, reserve):
     owner = spec.policy(ledger, mask)
     if reserve:
-        return owner, native_forwarding(
-            owner.replace, amount, design_demand=design, outputs=_SETUP
-        )
+        return owner, native_forwarding(owner.replace, amount, outputs=_SETUP)
     try:
-        return None, native_forwarding(
-            owner.evaluate, amount, design_demand=design, outputs=_SETUP
-        )
+        return None, native_forwarding(owner.evaluate, amount, outputs=_SETUP)
     finally:
         owner.remove()
 
@@ -771,10 +766,7 @@ def _attributed(
     setup,
     allocations,
     count,
-    lossy,
     want_plan,
-    *,
-    separate_design=False,
 ):
     per_row = [[] for _ in range(count)]
     plans = [[] for _ in range(count)]
@@ -795,7 +787,7 @@ def _attributed(
         total_planned = [0] * len(amounts)
         paths = native.program.tunnels
         volume = sum(amounts)
-        wide = lossy and not spec.reserving and volume >= LIMIT
+        wide = not spec.reserving and volume >= LIMIT
         weights = tuple(path.weight if path.edges is not None else 0 for path in paths)
         assigned = (
             _shares(volume, weights)
@@ -810,7 +802,7 @@ def _attributed(
                 if edges and path.head >= len(topology.node_names)
                 else path.head
             )
-            if lossy and spec.reserving and not separate_design:
+            if spec.reserving:
                 parts = _shares(path.requested_bandwidth, remaining)
             else:
                 parts = _shares(units, remaining)
@@ -856,12 +848,8 @@ def _attributed(
                 plans[i].append(
                     replace(
                         design,
-                        design_demand=design.design_demand
-                        if separate_design
-                        else amounts[j],
-                        design_by_head=design.design_by_head
-                        if separate_design
-                        else tuple(
+                        design_demand=amounts[j],
+                        design_by_head=tuple(
                             (node, amounts[j]) for node, _ in design.design_by_head
                         ),
                         total_reserved_bandwidth=total_reserved[j],
@@ -968,12 +956,11 @@ def place(
     remove_policies,
     *,
     keep_holds,
-    capacity_design=None,
     marks=None,
     marked_nodes=(),
     laid=frozenset(),
 ):
-    """Install uncontrolled offers or evaluate one separately sized capacity pair.
+    """Install the uncontrolled offers of one priority.
 
     `laid` positions already have their LSPs, so they are placed like ordinary rows.
     """
@@ -985,14 +972,10 @@ def place(
         topology._routing_mask(eligible, *excluded)
         for (_, eligible, _), excluded in zip(entries, restrictions, strict=True)
     )
-    lossy = rows[0].forwarding.admission == "none"
     ordinary = [i for i in range(len(rows)) if i not in choices]
     plans_around_mesh = bool(ordinary) and any(
         not spec.reserving for spec in sets.values()
     )
-    diagnostics = {}
-    limits = None
-    layouts = {}
     marked_tails = {topology._public_nodes[node] for node in marked_nodes}
     marked_edges = None if marks is None else ~marks.edge_allowed()
     clear_masks = {}
@@ -1060,15 +1043,17 @@ def place(
             clear_caps[key] = low
         return clear_caps[key]
 
-    def allocation(vector, order):
-        nonlocal limits
+    limits = (
+        {}
+        if any(len(group) > 1 for value in choices.values() for group in value)
+        else None
+    )
+
+    def allocation():
         allocations = {key: {} for key in sets}
-        if limits is None and any(
-            len(group) > 1 for value in choices.values() for group in value
-        ):
+        if limits is not None:
             # Combined destinations remain one claim. Prefer a tail that can
             # fit the outstanding share, otherwise spill to the remaining tails.
-            limits = {}
             entry = ngc.FlowLedger(graph, available, reservation_baseline=unreserved)
             for key, spec in sets.items():
                 routing = spec.config.routing
@@ -1100,10 +1085,10 @@ def place(
         free = None if limits is None else limits.copy()
         requests = [
             (i, group, units)
-            for i in order
+            for i, asked in enumerate(asks)
             if i in choices
             for group, units in zip(
-                choices[i], split_units(vector[i], len(choices[i])), strict=True
+                choices[i], split_units(asked, len(choices[i])), strict=True
             )
         ]
         for i, group, rest in sorted(requests, key=lambda row: len(row[1])):
@@ -1161,28 +1146,15 @@ def place(
             free[candidates[0]] -= rest
         return allocations
 
-    def trial(vector, order, *, retain=False):
+    def install():
         entry = ngc.FlowLedger(graph, available, reservation_baseline=unreserved)
         ledger = ngc.FlowLedger(graph, available, reservation_baseline=unreserved)
         owners = []
         try:
-            allocations = allocation(vector, order)
-            designs = (
-                allocation((capacity_design,), order)
-                if capacity_design is not None and capacity_design != float("inf")
-                else None
-            )
+            allocations = allocation()
             setup = {}
-            loads = defaultdict(int)
             for key, spec in sets.items():
                 amount = sum(allocations[key].values())
-                design = (
-                    capacity_design if designs is None else sum(designs[key].values())
-                )
-                if not lossy and amount >= LIMIT:
-                    # Every admitted unit needs at least one physical hop and
-                    # the whole graph's directed capacities sum to less.
-                    return None
                 if spec.reserving and amount >= LIMIT:
                     name, sources, tail = key
                     nodes = topology._public_names
@@ -1202,13 +1174,12 @@ def place(
                         q,
                         amount,
                     )
-                cached, native = layouts.get(key, (-1, None))
                 if spec.reserving:
                     owner, native = _native_setup(
-                        spec, ledger, set_masks[key], amount, True, design
+                        spec, ledger, set_masks[key], amount, True
                     )
                     owners.append(owner)
-                elif cached != amount:
+                else:
                     # The widest possible layout is already reached below
                     # the native scalar bound. Split a wider original offer
                     # over that layout at attribution time.
@@ -1218,40 +1189,15 @@ def place(
                         set_masks[key],
                         min(amount, LIMIT - 1),
                         False,
-                        design,
                     )
-                    layouts[key] = amount, native
                 setup[key] = native
-                if not lossy and (
-                    native.admitted != amount
-                    or (
-                        spec.reserving
-                        and capacity_design is None
-                        and sum(t.reserved_bandwidth for t in native.program.tunnels)
-                        != amount
-                    )
-                ):
-                    for i, units in allocations[key].items():
-                        if units:
-                            diagnostics[i] = native.termination
-                    return None
-                if not lossy:
-                    for tunnel, traffic in zip(
-                        native.program.tunnels, native.by_tunnel, strict=True
-                    ):
-                        for edge in tunnel.edges or ():
-                            loads[edge] += traffic.assigned
-                            if loads[edge] > available[edge]:
-                                return None
             fragments, plans, pending, holds = _attributed(
                 topology,
                 sets,
                 setup,
                 allocations,
                 len(rows),
-                lossy,
-                retain and outputs.plan,
-                separate_design=capacity_design is not None,
+                outputs.plan,
             )
             mesh_programs = {}
             for i, groups in enumerate(fragments):
@@ -1287,52 +1233,39 @@ def place(
                     ),
                     tuple(groups),
                     tuple(pending[i].items()),
-                    vector[i],
+                    asks[i],
                 )
             ordinary_ledger = ledger
             if plans_around_mesh:
                 # Account for the mesh traffic without turning T2 plans into holds.
                 # The final lossy delivery still shares links across all rows.
                 left = available.copy()
-                if lossy:
-                    mesh_delivery = deliver(
-                        topology,
-                        tuple(mesh_programs.values()),
-                        mask,
-                        available,
-                        range(graph.num_nodes()),
-                        (),
-                    )
-                    for reading in mesh_delivery:
-                        for edge, units in reading.edge_flows:
-                            left[edge] -= units
-                else:
-                    for edge, units in loads.items():
+                for reading in deliver(
+                    topology,
+                    tuple(mesh_programs.values()),
+                    mask,
+                    available,
+                    range(graph.num_nodes()),
+                    (),
+                ):
+                    for edge, units in reading.edge_flows:
                         left[edge] -= units
                 ordinary_ledger = ngc.FlowLedger(
                     graph, left, reservation_baseline=ledger.unreserved()
                 )
             normal = {}
-            for i in order:
-                if i not in ordinary:
-                    continue
+            for i in ordinary:
                 config, _, _ = entries[i]
                 sources, targets = demands[i]._native_endpoints
                 owner = ngc.FlowPolicy(
                     ordinary_ledger, sources, targets, config, row_masks[i]
                 )
                 owners.append(owner)
-                native = (owner.evaluate if lossy else owner.replace)(
-                    vector[i], outputs=opts
-                )
-                if not lossy and native.admitted != vector[i]:
-                    diagnostics[i] = native.termination
-                    return None
-                normal[i] = native
+                normal[i] = owner.evaluate(asks[i], outputs=opts)
             replays = tuple(
                 mesh_programs[i]
                 if i in mesh_programs
-                else as_replay(i, normal[i], vector[i])
+                else as_replay(i, normal[i], asks[i])
                 for i in range(len(rows))
             )
             results = deliver(
@@ -1342,12 +1275,7 @@ def place(
                 available,
                 range(graph.num_nodes()),
                 (),
-                lossy=lossy,
             )
-            if not lossy and any(
-                result.delivered != vector[i] for i, result in enumerate(results)
-            ):
-                return None
             return (
                 replays,
                 results,
@@ -1359,30 +1287,7 @@ def place(
         finally:
             remove_policies(owners)
 
-    order = tuple(range(len(rows)))
-    if lossy:
-        accepted = asks
-        installed = trial(asks, order, retain=True)
-    else:
-        # Only an independent capacity pair uses a design separate from the
-        # traffic amount. Keep its scalar fit query out of priority admission.
-        assert capacity_design is not None and len(asks) == 1
-        low, high = 0, asks[0] + 1
-        installed = trial(asks, order, retain=True)
-        if installed is None:
-            installed = trial((0,), order, retain=True)
-            while low + 1 < high:
-                middle = (low + high) // 2
-                fitting = trial((middle,), order, retain=True)
-                if fitting is None:
-                    high = middle
-                else:
-                    low, installed = middle, fitting
-            accepted = (low,)
-        else:
-            accepted = asks
-    assert installed is not None
-    replays, results, normal, plans, holds, reserved = installed
+    replays, results, normal, plans, holds, reserved = install()
     carried = np.zeros_like(available)
     for result in results:
         for edge, units in result.edge_flows:
@@ -1391,17 +1296,12 @@ def place(
     draws = []
     for i, result in enumerate(results):
         native = normal.get(i)
-        pending = 0 if i in choices else unassigned_units(replays[i], accepted[i])
-        termination = (
-            Termination.COMPLETE
-            if accepted[i] == asks[i]
-            else diagnostics.get(i, Termination.EXHAUSTED)
-        )
+        pending = 0 if i in choices else unassigned_units(replays[i], asks[i])
         draws.append(
             _Draw(
                 asks[i],
-                accepted[i],
-                int(termination),
+                asks[i],
+                int(Termination.COMPLETE),
                 native,
                 result,
                 pending,

@@ -278,7 +278,6 @@ def resolve_cases(
     cases: Sequence[Case],
     *,
     replay: bool = False,
-    include_masked_changes: bool = False,
     pinned_residuals: Sequence[tuple[str, Sequence[Sequence[int]]]] = (),
     root: InputPath = ("cases",),
     case_graphs: Sequence[tuple[_Topology, Sequence[tuple[int, ...]]]] | None = None,
@@ -331,8 +330,7 @@ def resolve_cases(
                                 raw,
                             )
                     if units != healthy[edge] and (
-                        include_masked_changes
-                        or bool(topology.pool_heads)
+                        bool(topology.pool_heads)
                         or (
                             allowed[edge]
                             and edge not in blocked
@@ -429,15 +427,3 @@ def resolve_cases(
             job = finish_replay_case(index, job)
         resolved.append(job)
     return tuple(resolved)
-
-
-def has_exclusions(cases: Sequence[Case]) -> bool:
-    """Whether the question asks for failure states on a nonempty exclusion."""
-    return _is_sequence(cases) and any(
-        isinstance(case, Case)
-        and any(
-            _is_sequence(entries) and len(entries) > 0
-            for entries in (case.nodes, case.links, case.edges)
-        )
-        for case in cases
-    )

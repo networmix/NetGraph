@@ -8,12 +8,10 @@ import pytest
 
 from ngraph import CentralizedTE, Flow, Mesh, Outputs
 from ngraph.analysis.cases import resolve_cases
-from ngraph.analysis.outputs import physical_result
 from ngraph.analysis.placement import (
     PlacementQuery,
     policy_roster,
     remove_policies,
-    replace_matrix,
 )
 from ngraph.analysis.topology import _intersect_exclusions
 from ngraph.analysis.units import UnitsSettings
@@ -21,6 +19,7 @@ from ngraph.model._typed_network import Network, SyntheticIngress
 from ngraph.model.demand import Demand
 from tests.controller.helpers import physical_case
 from tests.forwarding_inputs import declared
+from tests.placement_fixture import replace_matrix
 from tests.prepared import prepare
 
 FIXED = Mesh("fixed", 16, CentralizedTE("optimized", prefer_headroom=True))
@@ -105,7 +104,8 @@ def verify(topology, demand, native, expected, count, design, cheap, wide):
     assert plan.tunnels_per_head == count
     assert plan.total_reserved_bandwidth == 0
     assert plan.total_planned_bandwidth == count * working
-    assert plan.total_tunnel_cost == vector[0] + 3 * vector[1]
+    # Core counts the one-unit ingress hop of each tunnel as well.
+    assert plan.total_tunnel_cost == 2 * vector[0] + 4 * vector[1]
     penalty = sum(
         ((1 << 32) * (baseline - available + slot * working)) // baseline
         for baseline, available, copies in (
@@ -201,9 +201,6 @@ def test_pool_counts_fraction_floor_working_size_costs_and_failures(
             program=True, edge_flows=True, edge_reservations=True, min_cut=True
         )
         (result,) = replace_matrix(ledger, owners, [32], outputs)
-        result = physical_result(
-            topology, result, mask, (0, 1), outputs, ledger, pooled=True
-        )
         verify(topology, demands._demands[0], result, expected, count, 32, cheap, wide)
         if not failed_node and not failed_link and count == 16:
             assert expected[:3] == (Fraction(32, 11), 2, 2)

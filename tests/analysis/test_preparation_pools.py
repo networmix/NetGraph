@@ -7,8 +7,6 @@ import netgraph_core as core
 import pytest
 
 import ngraph as ng
-from ngraph.analysis import topology
-from ngraph.analysis.capacity import CapacityQuery
 from ngraph.analysis.max_scale import MaxScaleQuery
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
@@ -44,68 +42,6 @@ def mesh(count=1, *, lossy=False, headroom=False):
 
 
 MESH_OUTPUTS = ng.Outputs(edge_flows=True, forwarding=True, plan=True)
-
-
-@pytest.mark.parametrize("offer", [58, 59])
-def test_headroom_compares_physical_links_only(offer):
-    net = network(("S0", "S1", "T", "X"), ((0, 2, 10), (1, 2, 30), (0, 3, 1000)))
-    flow = ng.Flow((0, 1), (2,))
-    question = CapacityQuery(
-        (flow,), mesh(2, headroom=True), offer=offer, design_demand=2
-    )
-    expected = ((ng.SyntheticIngress(0, 1), ng.DirectedLink(1, 1)),) * 2
-    for plans in ((), (question,), (question, replace(question, offer=10**6))):
-        prepared = ng_prepare(net, queries=plans, units=UNIT)
-        result = question.run(prepared, outputs=MESH_OUTPUTS)
-        (installed,) = result.outputs.forwarding
-        assert tuple(t.hops for t in installed.programs[0].tunnels) == expected
-        assert result.delivered.tolist() == [[30]]
-        assert result.outputs.plan[0, 0].headroom_penalty == 3 * 2**32 // 30
-
-
-def test_equal_physical_links_do_not_prefer_source_with_dead_end():
-    net = network(("A", "B", "T", "X"), ((0, 2, 10), (1, 2, 10), (1, 3, 4)))
-    flow = ng.Flow((0, 1), (2,))
-    question = CapacityQuery((flow,), mesh(headroom=True), offer=1, design_demand=1)
-    values = []
-    for plans in ((), (question,), (question, replace(question, offer=100))):
-        context = ng_prepare(net, queries=plans, units=UNIT)
-        result = question.run(context, outputs=MESH_OUTPUTS)
-        (installed,) = result.outputs.forwarding
-        plan = result.outputs.plan[0, 0]
-        values.append(
-            (
-                result.delivered.tolist(),
-                result.outputs.edge_flows.links.tolist(),
-                result.outputs.edge_flows.ingress.tolist(),
-                tuple(t.hops for t in installed.programs[0].tunnels),
-                plan.headroom_penalty,
-            )
-        )
-        assert result.delivered.tolist() == [[1]]
-        assert plan.headroom_penalty == 2**32 // 10
-
-    assert values[0] == values[1] == values[2]
-
-
-def test_full_ingress_reports_physical_drop_and_boundary():
-    net = network(("A", "T", "I"), ((0, 1, 2),))
-    flow = ng.Flow((0, 2), (1,))
-    p = ng_prepare(net, units=UNIT)
-    result = CapacityQuery((flow,), mesh(lossy=True), offer=12, design_demand=12).run(
-        p,
-        outputs=ng.Outputs(
-            edge_flows=True, drops_by_edge=True, saturated_boundary_edges=True
-        ),
-    )
-    assert result.delivered.tolist() == [[2]]
-    assert result.outputs.edge_flows.links[0, 0].tolist() == [[2, 0]]
-    assert result.ingress == (ng.SyntheticIngress(0, 0), ng.SyntheticIngress(0, 2))
-    assert result.outputs.edge_flows.ingress.tolist() == [[[12, 0]]]
-    assert result.outputs.drops_by_edge[0, 0] == (
-        ng.EdgeAmount(ng.DirectedLink(0, 0), 10),
-    )
-    assert result.outputs.saturated_boundary_edges[0, 0] == (ng.DirectedLink(0, 0),)
 
 
 def test_boundary_respects_delivered_case_and_ordered_row_snapshot():
@@ -164,73 +100,6 @@ def test_unpooled_stale_cannot_walk_across_failed_link():
         assert result.outputs.saturated_boundary_edges[0, row] == (
             ng.DirectedLink(2, 0),
         )
-
-
-@pytest.mark.parametrize("field", ["nodes", "edges"])
-def test_synthetic_exclusion_names_physical_replacement(field):
-    case = (
-        ng.Case(nodes=(ng.PoolHead(0),))
-        if field == "nodes"
-        else ng.Case(edges=(ng.SyntheticIngress(0, 0),))
-    )
-    p = ng_prepare(network(("A", "T", "I"), ((0, 1, 2),)), units=UNIT)
-    query = CapacityQuery((ng.Flow((0, 2), (1,)),), mesh())
-    assert query.run(p).delivered[0, 0] == 2
-    with pytest.raises(ng.InputTypeError, match="name the physical source node") as err:
-        query.run(p, cases=(case,))
-    assert err.value.path == ("cases", 0, field, 0)
-
-
-def test_range_checks_one_graph_at_a_time_and_keeps_owner_position():
-    net = network(("A", "T", "I"), ((0, 1, 2**59),))
-    flow = ng.Flow((0, 2), (1,))
-    single = CapacityQuery((flow,), mesh())
-    request = replace(single, pairs=(flow,) * 6)
-    p = ng_prepare(net, queries=(request,), units=UNIT)
-    assert p.units_report.augmented_capacity_sum_units == 3 * 2**59 + 2
-    assert p.units_report.augmented_cost_sum == 4
-    result = request.run(p, outputs=ng.Outputs(edge_flows=True))
-    control = single.run(p, outputs=ng.Outputs(edge_flows=True))
-    assert result.delivered.tolist() == [[2**59] * 6]
-    assert control.delivered.tolist() == [[2**59]]
-    for i in range(6):
-        assert (
-            result.outputs.edge_flows.links[0, i].tolist()
-            == control.outputs.edge_flows.links[0, 0].tolist()
-        )
-        owned = [j for j, edge in enumerate(result.ingress) if edge.owner == i]
-        assert [result.ingress[j].source for j in owned] == [0, 2]
-        assert (
-            result.outputs.edge_flows.ingress[0, i, owned].tolist()
-            == control.outputs.edge_flows.ingress[0, 0].tolist()
-        )
-
-
-def test_lossy_ingress_exclusive_range_at_public_and_internal_edges():
-    net = network(("A", "T", "I"), ((0, 1, 1),))
-    flow = ng.Flow((0, 2), (1,))
-    query = CapacityQuery((flow,), mesh(lossy=True), offer=2**61 - 2, design_demand=1)
-    p = ng_prepare(net, queries=(query,), units=UNIT)
-    assert p.units_report.augmented_capacity_sum_units == 2**62 - 2
-    assert query.run(p).delivered[0, 0] == 1
-    with pytest.raises(ng.UnitRangeError) as err:
-        replace(query, offer=2**61 - 1).run(p)
-    assert (err.value.path, err.value.q, err.value.units) == (
-        ("query", "offer"),
-        1,
-        2**62,
-    )
-    assert query.run(p).delivered[0, 0] == 1
-
-    singleton = replace(query, pairs=(ng.Flow((0,), (1,)),), offer=2**62 - 3)
-    result = singleton.run(p)
-    assert not result.ingress and result.delivered.tolist() == [[1]]
-    one = topology._Ingress(0, (0,), 2**62 - 3)
-    graph = p._graph_for((one,), ("query", "offer"), one.offer).graph
-    assert sum(map(int, graph.edge_capacity_units())) == 2**62 - 1
-    with pytest.raises(ng.UnitRangeError) as err:
-        p._graph_for((replace(one, offer=2**62 - 2),), ("query", "offer"))
-    assert err.value.units == 2**62
 
 
 def test_placement_scale_changes_ingress_only_for_lossy_rows():

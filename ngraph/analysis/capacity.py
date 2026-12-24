@@ -1,886 +1,336 @@
-"""Named capacity questions evaluated directly by the native evaluators."""
+"""Compute the most traffic that the network can carry between each pair alone."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from types import MappingProxyType
-from typing import TYPE_CHECKING, cast
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, NamedTuple
 
 import netgraph_core as ngc
+import numpy as np
+from netlab_model import (
+    ForwardingFailure,
+    MarginalCostBin,
+    MarginalCurve,
+)
+from numpy.typing import NDArray
 
-from ngraph._errors import InputError, InputPath, InputTypeError
-from ngraph.analysis.cases import (
-    Case,
-    case_groups,
-    check_case_sequence,
-    resolve_cases,
-)
-from ngraph.analysis.demands import (
-    materialization_failure,
-    materialize_config,
-    named_routes,
-    own_pairs,
-    pair_endpoints,
-    pooled,
-)
-from ngraph.analysis.flow_results import _DEFAULT_OUTPUTS, CapacityAnalysis, Outputs
-from ngraph.analysis.last_resort import (
-    ShortestRoutes,
-    hop_prefixes,
-    mark_mask,
-    te_config,
-    te_destinations,
-)
-from ngraph.analysis.next_hops import WeightedFlow, check_next_hops, named_table
-from ngraph.analysis.outputs import physical_result, required_outputs
+from ngraph.analysis.cases import Case, case_groups, resolve_cases
+from ngraph.analysis.demands import own_pairs
+from ngraph.analysis.last_resort import mark_mask, te_config, te_destinations
 from ngraph.analysis.states import _LossIteration, native_forwarding
-from ngraph.analysis.topology import (
-    _check_augmented_range,
-    _check_prepared,
-    _Ingress,
-    _ingress_capacities,
-    _intersect_exclusions,
-)
-from ngraph.analysis.units import check_amounts, question_inputs, required_units
-from ngraph.analysis.validation import (
-    check_capacity_readings,
-    check_config,
-    validate_model,
-)
-from ngraph.analysis.weights import WeightTable
+from ngraph.analysis.topology import _intersect_exclusions
 from ngraph.analysis.workers import (
     Workers,
+    checked_workers,
+    resolve_workers,
     schedule_cases,
 )
-from ngraph.model.demand import (
-    CentralizedTE,
-    DemandPolicy,
-    DistributedTE,
-    Flow,
-    ForwardingModel,
-    Mesh,
-    PinnedDAG,
-    PinnedRoutes,
-    ShortestPaths,
-    WCMPController,
-)
-from ngraph.results import (
-    AnalysisMetadata,
-    CaseResult,
-    CaseState,
-    Endpoints,
-    OutputSelection,
-    PoolHead,
-    PoolMetadata,
-    _CapacityCapture,
-    _CapacityRow,
-    _SelfPair,
-)
-from ngraph.utils.values import Number, own, physical_amount
+from ngraph.model._typed_network import DirectedLink
+from ngraph.model.demand import Flow
+from ngraph.results import Termination
+from ngraph.utils.values import own
 
 if TYPE_CHECKING:
+    from ngraph.analysis.flow_results import Outputs
     from ngraph.analysis.preparation import Prepared
+    from ngraph.analysis.topology import _Topology
 
-
-def _check_forwarding(forwarding: object, path: InputPath) -> None:
-    if not isinstance(forwarding, DemandPolicy):
-        raise InputTypeError(path, "write a ForwardingModel or a Mesh", forwarding)
-    if isinstance(forwarding.routing, WCMPController):
-        raise InputError(
-            (*path, "routing"),
-            "a controller programs a roster; ask a placement",
-            forwarding.routing,
-        )
+_MAX_FLOW = ngc.FlowPolicyConfig(
+    routing=ngc.CentralizedTE(source_allocation=ngc.SourceAllocation.OPTIMIZED)
+)
 
 
 @dataclass(frozen=True)
 class CapacityQuery:
-    """How much one model delivers for each ordered pair of node-index tuples.
-
-    Cases are returned in caller order. The default is one healthy case.
-    """
+    """How much the network carries between each pair of node groups, one pair at a time."""
 
     pairs: Iterable[Flow]
-    forwarding: ForwardingModel | Mesh
-    offer: Number | None = None
-    design_demand: Number | None = None
 
     def __post_init__(self) -> None:
-        pairs = own_pairs(self.pairs)
-        _check_forwarding(self.forwarding, ("query", "forwarding"))
-        if self.forwarding.traffic_matrix == "forecast":
-            raise InputError(
-                ("query", "forwarding", "traffic_matrix"),
-                "a capacity query has no forecast to compute paths for",
-                "forecast",
-            )
-        if self.offer is not None:
-            object.__setattr__(self, "offer", physical_amount(self.offer, ("offer",)))
-        if self.design_demand is not None:
-            object.__setattr__(
-                self,
-                "design_demand",
-                physical_amount(self.design_demand, ("design_demand",)),
-            )
-        own(self, pairs=pairs)
-
-    def run(
-        self,
-        prepared: Prepared,
-        *,
-        cases: Sequence[Case] = (Case(),),
-        outputs: Outputs = _DEFAULT_OUTPUTS,
-        workers: Workers = "auto",
-    ) -> CapacityAnalysis:
-        """Evaluate every independent pair on every case in caller order."""
-        return _run_capacity(prepared, self, cases, outputs, workers)
+        own(self, pairs=own_pairs(self.pairs))
 
 
-def _run_capacity(
-    prepared, query, cases, outputs, workers, capture=None, *, deliveries=()
-):
-    from ngraph.analysis.capacity_values import publish_capacity
-    from ngraph.analysis.placement import _run_options
+@dataclass(frozen=True, slots=True, eq=False)
+class PairFlow:
+    """The flow of one pair in one case."""
 
-    workers = _run_options(outputs, workers)
-    check_case_sequence(cases)
-    _check_prepared(prepared)
-    check_capacity_readings(outputs)
-    keep = outputs.forwarding or any(delivery is not None for delivery in deliveries)
-    native_outputs = ngc.OutputOptions(
-        edge_flows=outputs.edge_flows
-        or keep
-        and any(pooled(pair.sources, query.forwarding) for pair in query.pairs),
-        residual=outputs.residual,
-        edge_reservations=outputs.edge_reservations,
-        by_source=outputs.by_source or keep,
-        min_cut=outputs.min_cut,
-        saturated_boundary_edges=outputs.saturated_boundary_edges,
-        program=keep or outputs.plan,
-    )
-    if outputs.by_tunnel:
-        native_outputs = required_outputs(native_outputs, program=True)
-    if outputs.saturated_boundary_edges:
-        native_outputs = required_outputs(native_outputs, residual=True)
-    computed = _collect_capacity(
-        prepared,
-        query,
-        cases=cases,
-        workers=workers,
-        selected=native_outputs,
-        costs=outputs.cost_distribution,
-        keep_failures=True,
-        keep_first_hops=keep,
-    )
-    in_source = (
-        {
-            i
-            for i, case in enumerate(computed.cases)
-            if deliveries[i] is not None
-            and case.states["converged"].failure is not None
-        }
-        if capture is not None and keep and deliveries
-        else set()
-    )
-    forwardings = None
-    if keep:
-        from ngraph.analysis.capacity_replay import finish_installations
-
-        computed, forwardings = finish_installations(
-            prepared, query, tuple(cases), outputs, computed, deliveries
-        )
-    return publish_capacity(
-        prepared,
-        query,
-        tuple(cases),
-        outputs,
-        computed,
-        None
-        if capture is None
-        else lambda i, rows, failure: capture(i, rows, failure, i in in_source),
-        forwardings=forwardings,
-    )
+    result: ngc.PlacementResult | SimpleNamespace
+    """Core's result, or the same readings for paths that then met a failure."""
+    topology: _Topology
+    """Numbers the nodes and directions of `result`."""
+    closed: NDArray[np.bool_] | None
+    """Directions that the case removes, if a residual was asked for."""
+    total_cost: int | None
+    saturated_boundary: tuple[int, ...] | None
+    cost_distribution: MarginalCurve | None
+    """None also where the paths met a failure: the curve describes the source."""
 
 
-def evaluation_options(
-    topology, config, offer, design, mask, outputs, *, path=("query",)
-):
-    return ngc.EvaluationOptions(
-        config,
-        eligibility=mask,
-        outputs=outputs,
-        offer=None
-        if offer is None
-        else required_units(offer, topology.q, (*path, "offer")),
-        design_demand=None
-        if design is None
-        else required_units(design, topology.q, (*path, "design_demand")),
-    )
+class _Pair(NamedTuple):
+    row: int
+    sources: tuple[int, ...]
+    targets: tuple[int, ...]
+    barred: tuple[int, ...]
 
 
-def _capacity_ingress(query, path):
-    field = "offer" if query.offer is not None else "design_demand"
-    value = getattr(query, field) if query.forwarding.admission == "none" else None
-    if value is None:
-        return (*path, "pairs"), None
-    return (*path, field), value
+_Rows = tuple[PairFlow | None, ...]
 
 
-def _capacity_pools(query, index, pair, amount):
-    sources = tuple(sorted(pair.sources))
-    model = query.forwarding
-    assert isinstance(model, Mesh)
-    if len(pair.destinations) == 1:
-        return (_Ingress(index, sources, amount),)
-    return tuple(
-        _Ingress(index, sources, amount, (model.name, sources, tail), tail)
-        for tail in pair.destinations
-    )
-
-
-def _effective_offer(query, path):
-    declaration = query.forwarding
-    routing = declaration.routing
-    design = query.design_demand
-    if isinstance(declaration, Mesh):
-        if isinstance(routing, DistributedTE) and design is None:
-            raise InputError(
-                (*path, "design_demand"), "DistributedTE requires a design demand", None
-            )
-    elif design is not None:
-        raise InputError(
-            (*path, "design_demand"), "only a mesh reads a design demand", design
-        )
-    if query.offer is not None or declaration.admission == "controlled":
-        return query.offer
-    if isinstance(declaration, Mesh) and design is not None:
-        return design
-    if isinstance(routing, ShortestPaths) and routing.allocation in (
-        "equal",
-        "weighted",
-    ):
-        return None
-    raise InputError((*path, "offer"), "an uncontrolled capacity needs an offer", None)
-
-
-def _capacity_pool_plans(query, path, node_count):
-    """Private ingress layouts of the pairs whose written indices can bind."""
-    at, value = _capacity_ingress(query, path)
-    for index, pair in enumerate(query.pairs):
-        if (
-            pair.sources != pair.destinations
-            and pooled(pair.sources, query.forwarding)
-            and all(node < node_count for node in (*pair.sources, *pair.destinations))
-        ):
-
-            def at_quantum(q, i=index, pair=pair):
-                offer = None if value is None else required_units(value, q, at)
-                return _capacity_pools(query, i, pair, offer)
-
-            yield index, ((*at, index) if value is None else at), value, at_quantum
-
-
-def _capacity_ranges(topology, query, path):
-    _check_capacity_amounts(query, topology.q, path)
-    pools = {}
-    for index, at, value, plan in _capacity_pool_plans(
-        query, path, len(topology.node_names)
-    ):
-        caps, costs, outgoing = topology._graph_amounts
-        ingresses = plan(topology.q)
-        extra = _ingress_capacities(outgoing, ingresses)
-        _check_augmented_range(topology.q, caps, costs, extra, at, value)
-        pools[index] = (ingresses, at, value)
-    return pools
-
-
-def _capacity_work(prepared, query, path, pools_at_q=None):
-    topology = prepared._physical
-    if pools_at_q is None:
-        pools_at_q = _capacity_ranges(topology, query, path)
-    endpoints = pair_endpoints(query.pairs, topology._public_names, path)
-    ordinary = []
-    groups = []
-    for index, (pair, ends) in enumerate(zip(query.pairs, endpoints, strict=True)):
-        sources = topology.native_nodes(pair.sources)
-        targets = topology.native_nodes(pair.destinations)
-        if pair.sources == pair.destinations:
-            continue
-        if pooled(pair.sources, query.forwarding):
-            pools, at, value = pools_at_q[index]
-            own = prepared._graph_for(pools, at, value)
-            metadata = PoolMetadata(PoolHead(index), ends.sources, pools[0].tail)
-            groups.append(
-                (
-                    own,
-                    metadata,
-                    (index,),
-                    (((own.pool_heads[pools[0].key],), targets),),
-                )
-            )
-        elif isinstance(query.forwarding, Mesh) and len(pair.destinations) > 1:
-            groups.append((topology, None, (index,), ((sources, targets),)))
-        else:
-            ordinary.append((index, (sources, targets)))
-    if ordinary or not groups:
-        groups.insert(
-            0,
-            (
-                topology,
-                None,
-                tuple(i for i, _ in ordinary),
-                tuple(pair for _, pair in ordinary),
-            ),
-        )
-    return endpoints, groups
-
-
-def _validate_capacity(prepared, query, path):
-    endpoints, groups = _capacity_work(prepared, query, path)
-    offer = _effective_offer(query, path)
-    for graph, pool, positions, pairs in groups:
-        config = bind_capacity(
-            graph,
-            query,
-            endpoints,
-            positions,
-            None if pool is None else (pool.head.owner, pool._tail),
-            prefix=path,
-        )
-        mask = graph.graph.eligibility(excluded_nodes=range(graph.graph.num_nodes()))
-        options = evaluation_options(
-            graph,
-            config,
-            offer,
-            query.design_demand,
-            mask,
-            ngc.OutputOptions(),
-            path=path,
-        )
-        if not isinstance(config.routing, ngc.Pinned):
-            arities = {}
-            for pair in pairs:
-                arities.setdefault((len(pair[0]), len(pair[1])), pair)
-            pairs = tuple(arities.values())
-        if isinstance(query.forwarding, Mesh):
-            # Setup is validated on a concrete set. A combined claim does not
-            # ask Core for a tunnel set with several terminal nodes.
-            pairs = tuple(
-                ((source,), (tail,))
-                for sources, targets in pairs
-                for source in sources
-                for tail in targets
-            )
-        evaluate(graph, config, pairs, options, 1)
-
-
-def evaluate(
-    topology,
-    config: ngc.FlowPolicyConfig,
-    native_pairs,
-    options,
-    workers: int,
-    *,
-    per_pair_eligibility=None,
-):
-    """Evaluate each pair once with the native evaluator the question names."""
-    if isinstance(config.routing, ngc.Pinned):
-        # Supplied programs have fixed endpoints and no native pair batch.
-        if not native_pairs:
-            validate_model(topology, config, options)
-            return ()
-        return schedule_cases(
-            native_pairs,
-            lambda pair: native_forwarding(
-                ngc.evaluate_demand, topology.graph, pair[0], pair[1], options
-            ),
-            workers,
-        )
-    if len(native_pairs) == 1:
-        return tuple(
-            native_forwarding(
-                ngc.evaluate_demand, topology.graph, sources, destinations, options
-            )
-            for sources, destinations in native_pairs
-        )
-    # An empty batch still applies the native graph-dependent model checks.
-    return native_forwarding(
-        ngc.evaluate_pairs,
-        topology.graph,
-        native_pairs,
-        options,
-        per_pair_eligibility=per_pair_eligibility,
-        workers=workers,
-    )
-
-
-def bind_capacity(
-    topology,
-    query: CapacityQuery,
-    endpoints,
-    positions,
-    pool_id=None,
-    *,
-    prefix: InputPath = ("query",),
-) -> ngc.FlowPolicyConfig:
-    declaration = query.forwarding
-    path = (*prefix, "forwarding")
-    named = named_routes(topology, declaration, path)
-    pair = endpoints[0] if endpoints else Endpoints((), ())
-    if (
-        isinstance(declaration.routing, (PinnedRoutes, PinnedDAG))
-        and len(endpoints) != 1
-    ):
-        raise InputError(path, "a pinned model requires one endpoint pair", declaration)
-    try:
-        if isinstance(declaration.routing, (PinnedRoutes, PinnedDAG)) or (
-            isinstance(declaration.routing, CentralizedTE)
-            and declaration.routing.support is not None
-        ):
-            from ngraph.analysis.programs import validate_written_restrictions
-
-            flows = tuple(query.pairs)
-            for index in positions:
-                flow = flows[index]
-                validate_written_restrictions(
-                    topology,
-                    declaration,
-                    named,
-                    topology._barred_nodes(
-                        topology.native_nodes(flow.sources),
-                        topology.native_nodes(flow.destinations),
-                    ),
-                )
-        config = materialize_config(topology, named, pair, declaration, pool_id)
-        # A combined counted pair is materialized with one synthetic head.
-        heads = (
-            1
-            if pool_id is not None
-            else max((len(endpoints[i].sources) for i in positions), default=0)
-        )
-        check_config(config, heads)
-        return config
-    except InputError as error:
-        raise materialization_failure(error, path) from error
-
-
-def _case_pairs(
-    topology,
-    config,
-    pairs,
-    mask,
-    job,
-    template,
-    workers,
-    *,
-    barred,
-    transit,
-    row_masks,
-    keep_first_hops=False,
-):
-    """Evaluate native batches, or bind each marked SPF destination's own table."""
-    graph = topology.graph
-    marks = mark_mask(graph, mask, job.marks)
-    shortest = isinstance(config.routing, ngc.ShortestPaths)
-    prefixes = hop_prefixes(config.routing, job.prefixes)
-    first_hops = (
-        keep_first_hops
-        and shortest
-        and template.offer is None
-        and config.admission == ngc.Admission.LOSSY
-    )
-
-    def options(config, eligibility):
-        return ngc.EvaluationOptions(
-            config,
-            eligibility=eligibility,
-            outputs=template.outputs,
-            offer=template.offer,
-            design_demand=template.design_demand,
-        )
-
-    ordinary = not job.mark_nodes and (not shortest or (marks is None and not prefixes))
-    if not pairs or (
-        not first_hops
-        and not job.mark_nodes
-        and (not shortest or (marks is None and not prefixes))
-    ):
-        active = config if marks is None else te_config(config, marks)
-        single = row_masks.get(barred[0], mask) if len(barred) == 1 else mask
-        opts = options(active, single)
-        if transit and len(barred) > 1:
-            values = evaluate(
-                topology,
-                active,
-                pairs,
-                opts,
-                workers,
-                per_pair_eligibility=tuple(transit.get(nodes) for nodes in barred),
-            )
-        else:
-            values = evaluate(topology, active, pairs, opts, workers)
-        return (
-            (topology, row_masks.get(nodes, mask), active, result, None, None)
-            for nodes, result in zip(barred, values, strict=True)
-        )
-
-    available = graph.edge_capacity_units()
-    searches = (
-        {
-            (targets, nodes): ShortestRoutes(
-                graph,
-                row_masks.get(nodes, mask),
-                marks,
-                targets,
-                prefixes,
-                job.mark_nodes,
-            )
-            for targets, nodes in dict.fromkeys(
-                (targets, nodes)
-                for (_, targets), nodes in zip(pairs, barred, strict=True)
-            )
-        }
-        if shortest and not ordinary
-        else {}
-    )
-
-    def one(item):
-        (sources, targets), nodes = item
-        allowed = row_masks.get(nodes, mask)
-        if not shortest:
-            targets, active = te_destinations(
-                topology, config, targets, allowed, job.marks, job.mark_nodes, marks
-            )
-            result = native_forwarding(
-                ngc.evaluate_demand, graph, sources, targets, options(active, allowed)
-            )
-            return topology, allowed, active, result, None, None
-        if ordinary:
-            from ngraph.analysis.first_hops import FirstHops
-
-            result, installed = FirstHops.compute(
-                graph, sources, targets, options(config, allowed)
-            )
-            return topology, allowed, config, result, None, installed
-        search = searches[targets, nodes]
-        active, eligible, costs, selected = search.bind(
-            config, allowed, sources, available
-        )
-        current, physical = topology, allowed
-        if (
-            isinstance(active.routing, ngc.Pinned)
-            and template.offer is None
-            and config.admission == ngc.Admission.LOSSY
-        ):
-            current, physical, eligible = search.first_hop_topology(
-                topology, allowed, selected
-            )
-            routing = config.routing
-            assert isinstance(routing, ngc.ShortestPaths)
-            weights = routing.edge_weights
-            if weights is not None:
-                routing = ngc.ShortestPaths(
-                    allocation=routing.allocation,
-                    source_allocation=routing.source_allocation,
-                    weight_basis=routing.weight_basis,
-                    edge_weights=tuple(
-                        weights[topology._edge_id_by_ref[e]] for e in current.edge_refs
-                    ),
-                    tie_break=routing.tie_break,
-                    multipath=routing.multipath,
-                    parallel_edges=routing.parallel_edges,
-                )
-            active = ngc.FlowPolicyConfig(routing=routing, admission=config.admission)
-        opts = options(active, eligible)
-        installed = None
-        if first_hops:
-            from ngraph.analysis.first_hops import FirstHops
-
-            result, installed = FirstHops.compute(current.graph, sources, targets, opts)
-        else:
-            result = native_forwarding(
-                ngc.evaluate_demand, current.graph, sources, targets, opts
-            )
-        return current, physical, config, result, costs, installed
-
-    return schedule_cases(tuple(zip(pairs, barred, strict=True)), one, workers)
-
-
-def _check_capacity_amounts(query, q, path):
-    check_amounts(q, question_inputs(query, path))
-
-
-def _terminal_pools(query, pairs):
-    if isinstance(query.forwarding, Mesh) or not isinstance(
-        query.forwarding.routing, CentralizedTE
-    ):
-        return ()
-    return tuple(targets for _, targets in pairs if len(targets) > 1)
-
-
-def _collect_capacity(
+def max_flows(
     prepared: Prepared,
     query: CapacityQuery,
-    *,
-    cases,
-    workers,
-    selected,
-    costs=False,
-    details=False,
-    keep_failures=False,
-    keep_first_hops=False,
-) -> _CapacityCapture:
-    """Answer independent capacity pairs on their own graphs at the prepared q."""
-    from dataclasses import replace
+    cases: Sequence[Case],
+    outputs: Outputs,
+    workers: Workers,
+    deliveries: Sequence[Case | None] = (),
+) -> tuple[tuple[_Rows, ForwardingFailure | None], ...]:
+    """Return a row for each pair in each case, or why the case has none.
 
+    A pair of equal ends has the row None. `deliveries` gives for each case the
+    network that its paths meet, or None if they meet the one they were computed
+    for. Traffic is not routed again there.
+    """
+    workers = resolve_workers(checked_workers(workers))
     topology = prepared._physical
-    pools_at_q = _capacity_ranges(topology, query, ("query",))
-    offer = _effective_offer(query, ("query",))
-    endpoints, groups = _capacity_work(prepared, query, ("query",), pools_at_q)
-    cost_report = marginal = None
-    query_pairs = tuple(query.pairs)
-    if costs:
-        from ngraph.analysis.costs import cost_distribution, uses_marginal_curve
-
-        cost_report, marginal = cost_distribution, uses_marginal_curve
-    routing = query.forwarding.routing
-    cases = resolve_cases(
-        topology,
-        cases,
-        pinned_residuals=(
-            ("pair-000000", cast(Sequence[Sequence[int]], routing.residual)),
-        )
-        if isinstance(routing, (PinnedDAG, PinnedRoutes))
-        and routing.residual is not None
-        else (),
-        include_masked_changes=any(pool is not None for _, pool, _, _ in groups),
-        case_graphs=tuple(
-            (base, _terminal_pools(query, pairs)) for base, _, _, pairs in groups
-        ),
+    flows = tuple(query.pairs)
+    pairs = tuple(
+        _Pair(i, sources, targets, topology._barred_nodes(sources, targets))
+        for i, flow in enumerate(flows)
+        if flow.sources != flow.destinations
+        for sources in (topology.native_nodes(flow.sources),)
+        for targets in (topology.native_nodes(flow.destinations),)
     )
-    by_case: list[dict[int, _CapacityRow | _SelfPair]] = [
-        {
-            i: _SelfPair(f"pair-{i:06d}", pair.sources[0])
-            for i, pair in enumerate(endpoints)
-            if pair.sources == pair.destinations
+    pools = tuple(pair.targets for pair in pairs if len(pair.targets) > 1)
+    jobs = resolve_cases(topology, cases, case_graphs=((topology, pools),))
+    met = {
+        i: resolve_cases(topology, (case,), replay=True)[0]
+        for i, case in enumerate(deliveries)
+        if case is not None
+    }
+    selected = ngc.OutputOptions(
+        edge_flows=outputs.edge_flows,
+        residual=outputs.residual or outputs.saturated_boundary_edges,
+        edge_reservations=outputs.edge_reservations,
+        by_source=outputs.by_source or bool(met),
+        min_cut=outputs.min_cut,
+        program=outputs.by_tunnel or bool(met),
+    )
+    answers: list[tuple[_Rows, ForwardingFailure | None]] = [((), None)] * len(jobs)
+    for current, group in case_groups(topology, jobs, pools):
+        transit = {
+            nodes: current.graph.eligibility(excluded_nodes=nodes)
+            for nodes in {pair.barred for pair in pairs}
+            if nodes
         }
-        for _ in cases
-    ]
-    failures = {}
-    for base, pool, positions, pairs in groups:
-        owner = None if pool is None else (pool.head.owner, pool._tail)
-        config = bind_capacity(base, query, endpoints, positions, owner)
-        barred = tuple(
-            base._barred_nodes(
-                base.native_nodes(query_pairs[i].sources),
-                base.native_nodes(query_pairs[i].destinations),
-            )
-            for i in positions
+        # Only a change of metrics or endpoints numbers the directions anew.
+        # The rows must not keep alive a graph that a case has for itself.
+        numbering = (
+            current if group[0][1].metrics or current._egress_edges else topology
         )
-        shortest = isinstance(config.routing, ngc.ShortestPaths)
-        outputs = required_outputs(
-            selected,
-            by_source=details or (cost_report is not None and shortest),
-            program=cost_report is not None
-            and not shortest
-            and marginal is not None
-            and not marginal(config.routing),
-            residual=selected.saturated_boundary_edges,
-        )
-        template = evaluation_options(
-            base, config, offer, query.design_demand, None, outputs
-        )
-        if (name := named_table(query.forwarding)) is not None:
-            assert isinstance(query.forwarding, ForwardingModel)
-            routing = config.routing
-            assert isinstance(routing, ngc.ShortestPaths)
-            table = WeightTable(dict(query.forwarding.weights[name]))
-            path = ("query", "forwarding", "weights", name)
-            check_next_hops(
-                base,
-                cases,
-                (
-                    WeightedFlow(path, table, routing, pair[0], pair[1], nodes, ())
-                    for pair, nodes in zip(pairs, barred, strict=True)
-                ),
-            )
-        terminal_pools = _terminal_pools(query, pairs)
-        for current, jobs in case_groups(base, cases, terminal_pools):
-            bound = (
-                config
-                if current is base
-                else bind_capacity(current, query, endpoints, positions, owner)
-            )
-            transit = {
-                nodes: current.graph.eligibility(excluded_nodes=nodes)
-                for nodes in set(barred)
-                if nodes
+        for i, job in group:
+            rows: list[PairFlow | None] = [None] * len(flows)
+            mask = _intersect_exclusions(current, job.nodes, job.edges)
+            masks = {
+                nodes: ngc.Eligibility.intersect(mask, allowed)
+                for nodes, allowed in transit.items()
             }
-            for case_index, job in jobs:
-                if case_index in failures:
-                    continue
-                mask = _intersect_exclusions(current, job.nodes, job.edges)
-                row_masks = {
-                    nodes: ngc.Eligibility.intersect(mask, exclusion)
-                    for nodes, exclusion in transit.items()
-                }
-                try:
-                    if (
-                        isinstance(query.forwarding, Mesh)
-                        and len(pairs) == 1
-                        and len(pairs[0][1]) > 1
-                    ):
-                        from ngraph.analysis.capacity_mesh import combined_mesh
-
-                        (index,) = positions
-                        by_case[case_index][index] = combined_mesh(
+            try:
+                results = _solve(
+                    current, pairs, job, mask, masks, transit, selected, workers
+                )
+                closed = ~mask.edge_allowed() if outputs.residual else None
+                for pair, result in zip(pairs, results, strict=True):
+                    rows[pair.row] = (
+                        _met(
+                            prepared,
+                            topology,
                             current,
-                            query_pairs[index],
-                            query.forwarding,
-                            endpoints[index],
-                            index,
-                            ngc.EvaluationOptions(
-                                bound,
-                                eligibility=row_masks.get(barred[0], mask),
-                                outputs=outputs,
-                                offer=template.offer,
-                                design_demand=template.design_demand,
-                            ),
-                            pool,
-                            case_mask=mask,
-                            marks=mark_mask(current.graph, mask, job.marks),
-                            marked_nodes=job.mark_nodes,
-                        )
-                        continue
-                    evaluated = _case_pairs(
-                        current,
-                        bound,
-                        pairs,
-                        mask,
-                        job,
-                        template,
-                        workers,
-                        barred=barred,
-                        transit=transit,
-                        row_masks=row_masks,
-                        keep_first_hops=keep_first_hops,
-                    )
-                except _LossIteration as error:
-                    if not keep_failures:
-                        assert error.__cause__ is not None
-                        raise error.__cause__ from None
-                    failures[case_index] = error.failure
-                    by_case[case_index].clear()
-                    continue
-                shortest_costs = {}
-                allowed = {}
-                for index, nodes, (
-                    variant,
-                    physical,
-                    active,
-                    result,
-                    path_costs,
-                    first_hops,
-                ) in zip(positions, barred, evaluated, strict=True):
-                    residual_key = nodes, variant.graph.uid()
-                    if selected.residual and residual_key not in allowed:
-                        allowed[residual_key] = physical.edge_allowed().copy()
-                    pair = endpoints[index]
-                    distribution, unavailable = None, MappingProxyType({})
-                    targets = tuple(
-                        current.node_id_by_name[node] for node in pair.destinations
-                    )
-                    terminal_cost = (
-                        bool(current._egress_edges)
-                        and len(targets) > 1
-                        and not set(job.mark_nodes).isdisjoint(targets)
-                    )
-                    if cost_report is not None:
-                        key = (targets, nodes)
-                        if (
-                            shortest
-                            and path_costs is None
-                            and key not in shortest_costs
-                        ):
-                            search = ngc.spf(
-                                current.graph,
-                                targets,
-                                ngc.SpfOptions(
-                                    ngc.Direction.REVERSE, eligibility=physical
-                                ),
-                            )
-                            shortest_costs[key] = search.costs
-                        distribution, unavailable = cost_report(
-                            variant,
-                            active,
+                            numbering,
+                            pair,
                             result,
-                            targets,
-                            physical,
-                            pool=pool,
-                            program=result.program,
-                            shortest_costs=shortest_costs.get(key)
-                            if path_costs is None
-                            else path_costs,
-                            terminal_cost=terminal_cost,
+                            met[i],
+                            outputs,
                         )
-                    result = physical_result(
-                        variant,
-                        result,
-                        physical,
-                        variant.native_nodes(query_pairs[index].sources),
-                        selected,
-                        pooled=pool is not None,
-                        terminal_cost=terminal_cost,
+                        if i in met
+                        else _row(
+                            current,
+                            numbering,
+                            pair,
+                            result,
+                            masks.get(pair.barred, mask),
+                            closed,
+                            job.mark_nodes,
+                            outputs,
+                        )
                     )
-                    by_case[case_index][index] = _CapacityRow(
-                        f"pair-{index:06d}",
-                        pair,
-                        result,
-                        pool,
-                        distribution,
-                        unavailable,
-                        variant
-                        if keep_first_hops
-                        or pool is not None
-                        or job.metrics
-                        or current._egress_edges
-                        or variant is not current
-                        else None,
-                        first_hops,
-                        _allowed=allowed.get(residual_key),
-                    )
-                    del variant, physical
-                del mask, evaluated, row_masks
-            del transit
-    completed: tuple[CaseResult[_CapacityRow | _SelfPair], ...] = tuple(
-        CaseResult(
-            job.record,
-            MappingProxyType(
-                {
-                    "converged": CaseState(
-                        tuple(rows[i] for i in range(len(endpoints)))
-                        if index not in failures
-                        else (),
-                        None,
-                        failures.get(index),
-                    )
-                }
+            except _LossIteration as error:
+                answers[i] = (), error.failure
+            else:
+                answers[i] = tuple(rows), None
+    return tuple(answers)
+
+
+def _solve(topology, pairs, job, mask, masks, transit, selected, workers):
+    graph = topology.graph
+    marks = mark_mask(graph, mask, job.marks)
+    if job.mark_nodes:
+
+        def one(pair):
+            allowed = masks.get(pair.barred, mask)
+            targets, config = te_destinations(
+                topology,
+                _MAX_FLOW,
+                pair.targets,
+                allowed,
+                job.marks,
+                job.mark_nodes,
+                marks,
+            )
+            return native_forwarding(
+                ngc.evaluate_demand,
+                graph,
+                pair.sources,
+                targets,
+                ngc.EvaluationOptions(config, eligibility=allowed, outputs=selected),
+            )
+
+        return schedule_cases(pairs, one, workers)
+    return native_forwarding(
+        ngc.evaluate_pairs,
+        graph,
+        tuple((pair.sources, pair.targets) for pair in pairs),
+        ngc.EvaluationOptions(
+            _MAX_FLOW if marks is None else te_config(_MAX_FLOW, marks),
+            eligibility=mask,
+            outputs=selected,
+        ),
+        per_pair_eligibility=tuple(transit.get(pair.barred) for pair in pairs)
+        if transit
+        else None,
+        workers=workers,
+    )
+
+
+def _row(topology, numbering, pair, result, allowed, closed, marked, outputs):
+    # Each unit to a marked end takes one more hop, which the network does not have.
+    extra = (
+        bool(topology._egress_edges)
+        and len(pair.targets) > 1
+        and not set(marked).isdisjoint(pair.targets)
+    )
+    cost = result.total_cost
+    return PairFlow(
+        result,
+        numbering,
+        closed,
+        cost - result.delivered if extra and cost is not None else cost,
+        _saturated_boundary(
+            topology, pair, allowed, result.residual, topology._private_edges
+        )
+        if outputs.saturated_boundary_edges
+        else None,
+        MarginalCurve(
+            "physical_network",
+            tuple(
+                MarginalCostBin(cost - extra, units)
+                for cost, units in result.marginal_cost_curve or ()
             ),
         )
-        for index, (job, rows) in enumerate(zip(cases, by_case, strict=True))
+        if outputs.cost_distribution
+        else None,
     )
-    # A single pooled pair has the same edge coordinates in each case.
-    result_topology = groups[0][0] if len(groups) == 1 else topology
-    context = (
-        prepared
-        if result_topology is prepared._topology
-        else replace(prepared, _topology=result_topology)
+
+
+def _saturated_boundary(topology, pair, allowed, residual, excluded):
+    """Full directions out of the part of the network that the live sources reach."""
+    live = [node for node in pair.sources if allowed.node_allowed()[node]]
+    if not live:
+        return ()
+    ledger = ngc.FlowLedger(topology.graph)
+    ledger.reset(residual)
+    if excluded:
+        allowed = topology._routing_mask(allowed, (), excluded)
+    return tuple(ledger.saturated_boundary_edges(live, allowed))
+
+
+def _met(prepared, base, topology, numbering, pair, result, job, outputs):
+    """Send the flow over its own paths into the network of `job`."""
+    from ngraph.analysis.placement import _replay_reactions
+
+    ids = topology._edge_id_by_ref
+    edges = tuple(ids[base.edge_refs[edge]] for edge in job.edges)
+    mask = topology._routing_mask(
+        _intersect_exclusions(topology, job.nodes, edges), pair.barred
     )
-    return _CapacityCapture(
-        context,
-        AnalysisMetadata(workers),
-        OutputSelection(selected, costs, details),
-        completed,
-        query,
+    allowed = mask.edge_allowed()
+    changed = dict(job.changes)
+    capacities = topology.graph.edge_capacity_units().copy()
+    for edge, units in enumerate(base.graph.edge_capacity_units().tolist()):
+        own_edge = ids[base.edge_refs[edge]]
+        capacities[own_edge] = changed.get(edge, units) if allowed[own_edge] else 0
+    replay = ngc.ForwardingReplay(
+        result.program,
+        tuple((source.source, source.admitted) for source in result.by_source),
+    )
+    (delivery,) = _replay_reactions(
+        topology,
+        prepared.network,
+        job._replace(edges=edges),
+        mask,
+        capacities,
+        capacities,
+        (replay,),
+    )
+    carried = np.zeros_like(capacities)
+    for edge, units in delivery.edge_flows:
+        carried[edge] = units
+    residual = capacities - carried
+    # The sum can pass 64 bits.
+    cost = sum(
+        units * metric
+        for units, metric in zip(
+            carried.tolist(), topology._reported_costs.tolist(), strict=True
+        )
+    )
+    return PairFlow(
+        SimpleNamespace(
+            requested=result.admitted,
+            offered=result.admitted,
+            unadmitted=0,
+            admitted=result.admitted,
+            delivered=delivery.delivered,
+            source_drops=delivery.source_drops,
+            edge_drops=delivery.edge_drops,
+            termination=Termination.COMPLETE,
+            edge_flows=carried,
+            residual=residual,
+            edge_reservations=None,
+            min_cut=None,
+            by_source=delivery.by_source,
+            by_tunnel=delivery.by_tunnel,
+            call_delivered=delivery.delivered,
+            call_undelivered=result.admitted - delivery.delivered,
+            delivery_delta=delivery.delivered,
+            call_source_drops=delivery.source_drops,
+            call_edge_drops=delivery.edge_drops,
+        ),
+        numbering,
+        None,
+        cost,
+        _saturated_boundary(
+            topology,
+            pair,
+            mask,
+            residual,
+            tuple(
+                edge
+                for edge, ref in enumerate(topology.edge_refs)
+                if not isinstance(ref, DirectedLink) or not capacities[edge]
+            ),
+        )
+        if outputs.saturated_boundary_edges
+        else None,
+        None,
     )

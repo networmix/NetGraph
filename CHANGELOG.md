@@ -17,6 +17,11 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Answers file**: `ngraph run` writes `netlab-answers/7`, and NetLab-Model opens no other version. Run the questions again to replace an older file. See [Answers file](docs/reference/answers.md).
 - **Refusals**: the rule of a refusal for traffic that a recorded table cannot replay is `not-implemented`, before `release-1`.
 - **Large shared tunnel designs**: `plan`, `forwarding` and `cost_distribution` answer when the demands of one set ask for more than 2^63 - 1 units together, with the exact design. They used to refuse.
+- **Extra readings of `max_flow`**: `frontend.run` refuses `loads` and `forwarding`, which a maximum flow answer does not have. It refuses `calls` and `cost` unless `evidence=True`, the only place where they appear.
+
+### Removed
+
+- **Native result of `max_flow`**: **BREAKING** `Result.native` is `None` for `max_flow`, and `ngraph.CapacityAnalysis` is gone. Read the studies from `netlab_model.attach`, such as `study.value("flow", 0)`.
 
 ### Fixed
 

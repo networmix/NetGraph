@@ -1,7 +1,6 @@
 """The model owns analysis requests and the shared readings."""
 
 from fractions import Fraction
-from importlib.util import find_spec
 
 import netlab_model as nm
 import pytest
@@ -94,47 +93,40 @@ def test_cost_histogram_is_shared_with_the_model():
     }
 
 
-def test_native_and_attached_tunnel_readings_share_entry_and_drop_meanings():
+def test_maximum_flow_shows_its_tunnels():
     model = _model()
     request = nm.ask(model, "flow")
     result = frontend.run(request, outputs=ng.Outputs(by_tunnel=True), workers=2)
-    assert result.native.admission == ("controlled",)
-    (native,) = result.native.outputs.by_tunnel[0, 0]
+    assert result.native is None
     (row,) = nm.attach(model, request, result).studies[0].output("by_tunnel", 0)
-    (attached,) = row.value
+    (tunnel,) = row.value
     assert (
-        (
-            native.entry_id,
-            native.status,
-            native.assigned,
-            native.delivered,
-            native.total_edge_drops,
-        )
-        == (
-            attached.entry_id,
-            attached.status,
-            attached.assigned,
-            attached.delivered,
-            attached.total_edge_drops,
-        )
-        == (0, "up", 6, 6, 0)
-    )
+        tunnel.entry_id,
+        tunnel.status,
+        tunnel.assigned,
+        tunnel.delivered,
+        tunnel.total_edge_drops,
+    ) == (0, "up", 6, 6, 0)
 
 
-def test_capacity_workers_are_reported():
-    model = _model()
-    request = nm.ask(model, "flow")
-    computed = frontend.run(
-        request, outputs=ng.Outputs(forwarding=True), workers=2
-    ).native
-    (forwarding,) = computed.outputs.forwarding
-    assert computed.workers == 2
-    assert computed.delivered.tolist() == [[6]]
-    assert len(forwarding.programs) == 1
-    assert (
-        not hasattr(forwarding, "_run") or type(forwarding)._run is ng.Forwarding._run
-    )
-    assert find_spec("ngraph.analysis.metadata") is None
+@pytest.mark.parametrize(
+    ("name", "reason"),
+    [
+        ("loads", "read edge_flows per row"),
+        ("forwarding", "has no installed forwarding to read"),
+        ("calls", "evidence"),
+        ("cost", "evidence"),
+    ],
+)
+def test_a_maximum_flow_refuses_outputs_that_it_cannot_show(name, reason):
+    request = nm.ask(_model(), "flow")
+    with pytest.raises(nm.Refused, match=reason):
+        frontend.run(request, outputs=ng.Outputs(**{name: True}))
+    if reason == "evidence":
+        result = frontend.run(
+            request, outputs=ng.Outputs(**{name: True}), evidence=True
+        )
+        assert result.studies[0].flow.tolist() == [[6]]
 
 
 def test_scale_probe_totals_are_shared_with_evidence():
@@ -297,7 +289,7 @@ def test_capacity_sum_refusal_points_to_the_authored_resolution():
     model = nm.build_model(doc)
     request = nm.ask(model, "flow")
     result = frontend.run(request, workers=1)
-    assert result.q == 4 and result.native.delivered.tolist() == [[2**60]]
+    assert result.q == 4 and result.studies[0].flow.tolist() == [[2**60]]
 
 
 def test_reference_cost_uses_physical_sources_for_a_pool():

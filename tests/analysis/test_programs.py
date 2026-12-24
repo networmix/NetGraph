@@ -4,7 +4,7 @@ import netgraph_core as ngc
 import pytest
 
 from ngraph import DirectedLink, Flow, ForwardingModel, InputError
-from ngraph.analysis.placement import policy_roster, remove_policies, replace_matrix
+from ngraph.analysis.placement import policy_roster, remove_policies
 from ngraph.analysis.programs import compile_named, pinned_config, support_dag
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model.demand import (
@@ -15,7 +15,7 @@ from ngraph.model.demand import (
     Unplaced,
 )
 from ngraph.results import Endpoints, ResolvedDemand
-from tests.placement_fixture import network_of
+from tests.placement_fixture import network_of, replace_matrix
 from tests.prepared import prepare
 
 

@@ -7,11 +7,6 @@ import numpy as np
 import pytest
 
 import ngraph as ng
-from ngraph import Outputs
-from ngraph.analysis.capacity import CapacityQuery
-from ngraph.analysis.units import UnitsSettings
-from ngraph.model._typed_network import Network
-from tests.prepared import prepare as ng_prepare
 
 
 def test_termination_codes_are_owned_and_fit_signed_int8():
@@ -44,33 +39,6 @@ def test_no_native_enum_is_exported():
     }
     assert native.isdisjoint(id(getattr(ng, name)) for name in ng.__all__)
     assert ng.ForwardingModel(ng.ShortestPaths(), admission="none").admission == "none"
-
-
-@pytest.mark.parametrize(
-    "admission,expected", [("controlled", [2, 2]), ("none", [2, 6])]
-)
-def test_amended_forwarding_names(admission, expected):
-    network = Network(("s", "t"), (0, 0), (1, 1), (2, 10), (1, 1))
-    prepared = ng_prepare(network, units=UnitsSettings(1))
-    routing = ng.ShortestPaths(
-        allocation="equal", source_allocation="equal", tie_break="fewer_hops"
-    )
-    model = ng.ForwardingModel(routing, admission=admission)
-    query = CapacityQuery((ng.Flow((0,), (1,)),), model, offer=12)
-    result = query.run(prepared, workers=1, outputs=Outputs(edge_flows=True))
-    assert result.requested.tolist() == [[12]]
-    assert result.delivered.tolist() == [[sum(expected)]]
-    assert result.outputs.edge_flows.links[0, 0, :, 0].tolist() == expected
-    assert type(model.admission) is str
-
-    for value, kind in (
-        ("lossy", ng.InputError),
-        (core.Admission.LOSSY, ng.InputTypeError),
-    ):
-        with pytest.raises(kind) as err:
-            ng.ForwardingModel(routing, admission=value)
-        assert type(err.value) is kind
-        assert err.value.path == ("admission",) and err.value.value is value
 
 
 @pytest.mark.parametrize(

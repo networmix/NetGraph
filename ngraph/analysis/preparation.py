@@ -13,14 +13,11 @@ import netgraph_core as ngc
 from ngraph._errors import InputError, InputPath, InputTypeError
 from ngraph.analysis.capacity import (
     CapacityQuery,
-    _capacity_pool_plans,
-    _validate_capacity,
 )
 from ngraph.analysis.demands import (
     bind_plans,
     leaves,
     pair_endpoints,
-    pooled,
     roster_ingresses,
     typed_plans,
 )
@@ -42,7 +39,6 @@ from ngraph.analysis.units import (
     choose_resolution,
     demand_amounts,
     make_report,
-    question_inputs,
     split_count,
 )
 from ngraph.model.demand import (
@@ -125,7 +121,6 @@ def _prepare_columns(
             raise InputTypeError(("queries", index), "expected a query", query)
     network = columns.network
     names = tuple(network.node_names.tolist())
-    nodes_count = len(names)
     node_ids = {name: i for i, name in enumerate(names)}
     demand_rows = {
         text(name, ("demands",)): _demand_rows(name, values)
@@ -163,10 +158,7 @@ def _prepare_columns(
                 inputs[(*at, bound)] = "demand", amount, at
     for index, query in enumerate(queries):
         path = ("queries", index)
-        if isinstance(query, CapacityQuery):
-            for atom in question_inputs(query, path):
-                inputs[atom[2]] = atom
-        elif isinstance(query, PlacementQuery) and query.scale != 1:
+        if isinstance(query, PlacementQuery) and query.scale != 1:
             at = (*path, "scale")
             for ordinal, demand in enumerate(demand_rows.get(query.demands, ())):
                 inputs[(*at, ordinal)] = (
@@ -209,10 +201,9 @@ def _prepare_columns(
                 return roster_ingresses(plans, node_ids, q, rates=rates)
 
             graphs.append(_GraphPlan(at_largest, path))
-    groups, selected, bindings = [], [], []
+    bindings = []
     for index, query in enumerate(queries):
         path = ("queries", index)
-        selected.append(index)
         if isinstance(query, (PlacementQuery, MaxScaleQuery)):
             name = query.demands
             if not isinstance(name, str):
@@ -241,17 +232,6 @@ def _prepare_columns(
                 graphs.append(_GraphPlan(for_scale, at, query.scale))
             continue
         bindings.append((path, query))
-        declaration = query.forwarding
-        k, tunnels = _declared_counts(declaration, 1)
-        for pair in query.pairs:
-            if pair.sources == pair.destinations:
-                continue
-            shared = pooled(pair.sources, query.forwarding)
-            heads = 1 if shared else len(pair.sources)
-            if question is None or tunnels:
-                groups.append((path, k, heads * tunnels))
-        for _, at, value, for_pair in _capacity_pool_plans(query, path, nodes_count):
-            graphs.append(_GraphPlan(for_pair, at, value))
 
     split_groups = [(("request", "demands"), replay_leaves, 0)] if replay_leaves else []
     for name, values in plans_by_name.items():
@@ -291,7 +271,7 @@ def _prepare_columns(
         return biggest_capacity, biggest_cost
 
     nodes, directed_links = len(names), 2 * len(network.link_source)
-    group_count = split_count(nodes, directed_links, (*split_groups, *groups))
+    group_count = split_count(nodes, directed_links, split_groups)
     q, limited_by, range_limit, bounds, sums = choose_resolution(
         settings,
         inputs,
@@ -302,12 +282,10 @@ def _prepare_columns(
     )
     if deferred:
         raise deferred[0]
-    capacities = []
     for path, candidate in bindings:
         if isinstance(candidate, InputError):
             raise candidate
         pair_endpoints(candidate.pairs, names, path)
-        capacities.append((path, candidate))
     physical = _compile_columns(columns, q)
     compiled = {(): physical}
     for _, ingresses in plans_at(q):
@@ -320,7 +298,7 @@ def _prepare_columns(
     report = make_report(
         q,
         settings,
-        PreparationScope(tuple(selected), tuple(resolved)),
+        PreparationScope(tuple(range(len(queries))), tuple(resolved)),
         bounds,
         nodes,
         directed_links,
@@ -335,7 +313,7 @@ def _prepare_columns(
         next(iter(resolved.values()))._topology if len(resolved) == 1 else physical
     )
     assert topology is not None
-    prepared = Prepared(
+    return Prepared(
         network,
         topology,
         MappingProxyType(resolved),
@@ -344,6 +322,3 @@ def _prepare_columns(
         physical,
         MappingProxyType(compiled),
     )
-    for path, query in capacities:
-        _validate_capacity(prepared, query, path)
-    return prepared

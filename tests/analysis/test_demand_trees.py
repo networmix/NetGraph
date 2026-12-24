@@ -1,7 +1,6 @@
 """Exercise indexed demand trees and named rosters on the public engine path."""
 
 from dataclasses import replace
-from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -18,12 +17,11 @@ from ngraph import (
     ShortestPaths,
     WCMPController,
 )
-from ngraph.analysis.capacity import CapacityQuery
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import DirectedLink, Network
 from ngraph.model.demand import Demand, Split, Unplaced
-from tests.forwarding_inputs import OPTIMIZED, declared
+from tests.forwarding_inputs import declared
 from tests.prepared import prepare
 
 _TE = t3api.Mesh("te-16", 16, t3api.CentralizedTE("optimized", prefer_headroom=True))
@@ -155,16 +153,6 @@ def test_flow_and_split_input_checks():
         units=_ONE,
     )
     assert delivered(prepared, "r") == 1
-
-
-def test_all_planned_capacity_queries_choose_one_quantum():
-    question = CapacityQuery((Flow((0,), (1,)),), OPTIMIZED)
-    tiny = replace(question, offer=Fraction(1, 1_000_000))
-    assert prepare(line(2), queries=(question,))._topology.q == 2**-11
-    for questions in ((question, tiny), (tiny, question)):
-        result = prepare(line(2), queries=questions)
-        assert result._topology.q == 2**-30
-        assert result.units_report.input_bound.amount == Fraction(1, 1_000_000)
 
 
 def test_indexed_demand_tree_keeps_whole_unit_accounting():

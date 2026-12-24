@@ -4,11 +4,9 @@ import netgraph_core as core
 import pytest
 
 import ngraph as ng
-from ngraph import Case, DirectedLink, Flow
-from ngraph.analysis.capacity import CapacityQuery
+from ngraph import Flow
 from ngraph.analysis.max_scale import MaxScaleQuery
 from ngraph.analysis.placement import PlacementQuery
-from ngraph.analysis.programs import dag_from_edges
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network
 from ngraph.model.demand import Demand, Unplaced
@@ -23,27 +21,6 @@ def network(capacity_=100, sources=("a",), *, disabled=()):
         *link_columns(
             tuple((i, len(names) - 1, capacity_, 1) for i in range(len(sources)))
         ),
-    )
-
-
-def t2(limit, up_to=False):
-    return core.FlowPolicyConfig(
-        routing=core.CentralizedTE(
-            source_allocation=core.SourceAllocation.EQUAL,
-            tunnel_count=core.TunnelCount(limit, up_to=up_to),
-        ),
-        admission=core.Admission.LOSSY,
-    )
-
-
-def program(p):
-    graph = p._topology.graph
-    edge = p._topology._edge_id_by_ref[DirectedLink(0, 0)]
-    return core.ForwardingProgram.from_dag(
-        graph,
-        [p._topology.node_id_by_name["a"]],
-        [p._topology.node_id_by_name["t"]],
-        dag_from_edges(graph, [edge]),
     )
 
 
@@ -117,25 +94,6 @@ def test_shared_demand_model_is_validated_once_before_resolution(monkeypatch):
     assert calls == [((), [False, False])]
     assert len(resolved._demands) == 1
     assert [a.discarded for a in resolved.accounting] == [1, 0, 1]
-
-
-def test_support_and_failure_mask_intersect_in_capacity():
-    p = prepare(network(sources=("a", "b")), units=UnitsSettings(1, 0.075))
-    config = ng.Mesh(
-        "support",
-        1,
-        ng.CentralizedTE("equal", support="chosen"),
-        admission="none",
-        supports={"chosen": tuple(DirectedLink(s, s) for s in (0, 1))},
-    )
-    failure = Case(links=(1,))
-    a = CapacityQuery(
-        (Flow((0, 1), (2,)),), declared(config), offer=10, design_demand=10
-    ).run(p, cases=(Case(), failure), workers=1, outputs=ng.Outputs(plan=True))
-    assert [plan.design_by_head for plan in a.outputs.plan[:, 0]] == [
-        ((0, 5), (1, 5)),
-        ((0, 10),),
-    ]
 
 
 @pytest.mark.parametrize("admission", [core.Admission.LOSSLESS, core.Admission.LOSSY])

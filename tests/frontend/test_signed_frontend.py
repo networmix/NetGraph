@@ -11,14 +11,12 @@ import yaml
 
 import ngraph as ng
 from ngraph import frontend
-from ngraph.analysis.capacity import CapacityQuery
-from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
 from ngraph.frontend import _bridge
 from ngraph.model._typed_network import Network
 from ngraph.results import PreparationScope
+from tests.prepared import MaxFlow, prepare_request
 from tests.prepared import prepare as ng_prepare
-from tests.prepared import prepare_request
 
 
 def _diamond(capacity=11, rate=10):
@@ -228,9 +226,7 @@ def test_engine_order_maps_capacity_refusal_to_authored_link():
 def test_case_refusals_in_order_then_retry():
     net = Network(("A", "B"), (0, 0), (1, 1), (2, 10), (1, 1))
     prepared = ng_prepare(net, units=UnitsSettings(1))
-    query = CapacityQuery(
-        (ng.Flow((0,), (1,)),), ng.ForwardingModel(ng.CentralizedTE("optimized"))
-    )
+    query = MaxFlow((ng.Flow((0,), (1,)),))
     invalid = ng.Case(capacities={1: 11})
     valid = ng.Case(links=(0,))
     with pytest.raises(ng.InputError) as caught:
@@ -512,19 +508,6 @@ def test_ordering_refuses_an_unknown_selection_and_a_forwarding_cycle():
     assert "one" in str(refused.value) and "two" in str(refused.value)
 
 
-@pytest.mark.parametrize(
-    "entry",
-    [
-        lambda p: PlacementQuery("roster").run(p),
-        lambda p: CapacityQuery((), ng.ForwardingModel(ng.ShortestPaths())).run(p),
-    ],
-)
-def test_query_entries_refuse_an_invalid_preparation_before_dereferencing(entry):
-    with pytest.raises(ng.InputTypeError) as refusal:
-        entry(None)
-    assert refusal.value.path == ("prepared",)
-
-
 def test_scale_searches_each_maintenance_state_with_its_drains():
     doc = _diamond(capacity=10)
     doc["domains"]["net"]["drain"] = {"hard": "exclude"}
@@ -616,18 +599,6 @@ demands:
         assert identity == [(["x2"], ["y2"]), (["x1"], ["y1"])]
         assert study.leaf_value("delivered", 0) == [3, 10]
         assert study.value("delivered", 0) == [13]
-
-
-def test_query_units_refusal_precedes_binding_unknown_node():
-    prepared = ng_prepare(
-        Network(("A", "B"), (0,), (1,), (2,), (1,)), units=UnitsSettings(1)
-    )
-    query = CapacityQuery(
-        (ng.Flow((0,), (2,)),), ng.ForwardingModel(ng.ShortestPaths()), offer=2**62
-    )
-    with pytest.raises(ng.UnitRangeError) as refusal:
-        query.run(prepared)
-    assert refusal.value.path == ("query", "offer")
 
 
 def test_placement_inherits_the_quantum_of_its_scale_answer():

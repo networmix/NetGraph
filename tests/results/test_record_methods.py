@@ -65,13 +65,6 @@ def test_shared_record_values_copies_hashes_and_refusals():
         results.WeightApproximation(("x",))
     with pytest.raises(TypeError):
         results.WeightApproximation(("x",), Fraction(1, 2), unknown=True)
-    state = results.CaseState([1, 2], None)
-    with pytest.raises(TypeError):
-        hash(state)
-    assert (
-        repr(state)
-        == "CaseState(rows=[1, 2], totals=None, failure=None, dead_caps=None)"
-    )
 
 
 def test_expansion_leaf_pool_bookkeeping_does_not_change_its_value():
@@ -82,13 +75,6 @@ def test_expansion_leaf_pool_bookkeeping_does_not_change_its_value():
     assert pooled == plain
     assert hash(pooled) == hash(plain)
     assert pooled != dataclasses.replace(plain, order=1)
-
-
-def test_generic_record_constructor():
-    state = results.CaseState[int]((1, 2), None)
-    assert state.rows == (1, 2)
-    names = tuple(field.name for field in dataclasses.fields(results.CaseState))
-    assert tuple(inspect.signature(results.CaseState).parameters) == names
 
 
 def test_record_import_does_not_inspect_constructor_signatures():

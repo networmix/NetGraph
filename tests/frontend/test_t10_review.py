@@ -14,14 +14,10 @@ import yaml
 import ngraph as ng
 from ngraph import frontend
 from ngraph.analysis import demands, preparation, topology
-from ngraph.analysis.capacity import CapacityQuery
 from ngraph.analysis.max_scale import MaxScaleQuery
-from ngraph.analysis.units import UnitsSettings
 from ngraph.cli import main
 from ngraph.frontend import _bridge
-from ngraph.model._typed_network import Network
 from tests.frontend.test_signed_frontend import _maintenance_bounds
-from tests.prepared import prepare as ng_prepare
 from tests.prepared import prepare_request, run_scale
 
 
@@ -57,7 +53,7 @@ questions:
 
 
 @pytest.mark.parametrize("kind", ["placement", "max_flow"])
-def test_native_is_healthy_when_the_selected_studies_have_only_drains(kind):
+def test_studies_of_drains_alone_keep_their_answers(kind):
     doc = _maintenance_bounds()
     args = (
         {"demands": "ac"}
@@ -70,8 +66,9 @@ def test_native_is_healthy_when_the_selected_studies_have_only_drains(kind):
     model = nm.build_model(doc)
     request = nm.ask(model, "each")
     result = frontend.run(request, workers=1)
-    assert result.native.cases == (ng.Case(),)
-    assert int(result.native.delivered[0, 0]) * result.q == 8
+    if kind == "placement":
+        assert result.native.cases == (ng.Case(),)
+        assert int(result.native.delivered[0, 0]) * result.q == 8
     field = "delivered" if kind == "placement" else "flow"
     assert [
         int(getattr(study, field)[0, 0]) * result.q for study in result.studies
@@ -212,21 +209,6 @@ def test_roster_rate_refusal_points_at_the_correct_authored_row():
         cause = refused.value.__cause__
         assert isinstance(cause, ng.UnitRangeError)
         assert cause.path == ("demands", "most", 1, "rate") and cause.units == 2**62
-
-
-def test_amount_range_precedes_endpoint_binding_for_planning_and_running():
-    net = Network(("A", "B"), (0,), (1,), (2,), (1,))
-    units = UnitsSettings(1)
-    prepared = ng_prepare(net, units=units)
-    query = CapacityQuery(
-        (ng.Flow((0,), (2,)),), ng.ForwardingModel(ng.ShortestPaths()), offer=2**62
-    )
-    with pytest.raises(ng.UnitRangeError) as running:
-        query.run(prepared)
-    assert running.value.path == ("query", "offer")
-    with pytest.raises(ng.UnitRangeError) as planning:
-        ng_prepare(net, units=units, queries=(query,))
-    assert planning.value.path == ("queries", 0, "offer")
 
 
 def _pooled_model():

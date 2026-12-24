@@ -111,10 +111,6 @@ def flag(value: object, path: InputPath) -> bool:
     return bool(value)
 
 
-def optional_flag(value: object, path: InputPath) -> bool | None:
-    return None if value is None else flag(value, path)
-
-
 _T = TypeVar("_T", bound=str)
 
 
@@ -124,13 +120,6 @@ def choice(value: object, path: InputPath, values: tuple[_T, ...]) -> _T:
     if plain not in values:
         raise InputError(path, f"expected one of {', '.join(values)}", value)
     return cast(_T, plain)
-
-
-def is_number(value: object) -> bool:
-    """Whether a value has a type accepted by the exact amount reader."""
-    return not isinstance(value, (bool, np.bool_, np.timedelta64)) and isinstance(
-        value, (Integral, Fraction, float, np.floating)
-    )
 
 
 def as_fraction(value: Number | np.floating | np.integer) -> Fraction:
@@ -216,18 +205,6 @@ def _bound(n: int | None) -> str:
     if n >= 1 << 20 and n & (n - 1) == 0:
         return f"2^{n.bit_length() - 1}"
     return str(n)
-
-
-def optional_integer(
-    value: object,
-    path: InputPath,
-    *,
-    minimum: int | None = 0,
-    maximum: int | None = None,
-) -> int | None:
-    if value is None:
-        return None
-    return integer(value, path, minimum=minimum, maximum=maximum)
 
 
 def collection(value: object, path: InputPath) -> tuple:
@@ -322,15 +299,6 @@ def frozen_json(
         return cast(dict, value) if same else frozen_dict(result)
     error = InputError if isinstance(value, (float, np.floating)) else InputTypeError
     raise error(path, f"expected finite JSON data ({_type_name(value)})", value)
-
-
-def frozen_attrs(value: object, path: InputPath = ("attrs",)) -> dict[str, JSONValue]:
-    """Validate an attribute mapping and return its read-only JSON form."""
-    if not isinstance(value, Mapping):
-        raise InputTypeError(path, "expected a mapping", value)
-    result = frozen_json(value, path)
-    assert isinstance(result, dict)
-    return result
 
 
 def json_copy(

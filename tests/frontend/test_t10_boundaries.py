@@ -6,8 +6,6 @@ import pytest
 import ngraph as ng
 from ngraph import frontend
 from ngraph.analysis import capacity, placement
-from ngraph.analysis.capacity import CapacityQuery, _run_capacity
-from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network
 from ngraph.model.demand import Demand
@@ -63,7 +61,7 @@ def test_controller_refusal_names_the_authored_group(role):
 
 @pytest.mark.parametrize(
     ("module", "site", "question"),
-    [(placement, "_entries", "fit"), (capacity, "_case_pairs", "flow")],
+    [(placement, "_entries", "fit"), (capacity, "_solve", "flow")],
     ids=["placement-setup", "capacity-case"],
 )
 def test_python_fault_with_native_outcome_text_propagates(
@@ -95,49 +93,6 @@ def _pooled():
     return net, units, mesh
 
 
-@pytest.mark.parametrize("entry", ["prepare", "run"])
-@pytest.mark.parametrize("query_type", [CapacityQuery])
-@pytest.mark.parametrize(
-    ("destination", "offer"), [(3, 2**61), (2, 2**61), (3, 1), (2, 1)]
-)
-def test_resolvable_pools_check_the_graph_sum_before_binding_the_next_pair(
-    entry,
-    query_type,
-    destination,
-    offer,
-):
-    net, units, mesh = _pooled()
-    query = query_type(
-        (ng.Flow((0, 1), (2,)), ng.Flow((0,), (destination,))),
-        mesh,
-        offer=offer,
-    )
-    if entry == "prepare":
-
-        def call():
-            return ng_prepare(net, queries=(query,), units=units)
-
-        root = ("queries", 0)
-    else:
-        prepared = ng_prepare(net, units=units)
-
-        def call():
-            return query.run(prepared)
-
-        root = ("query",)
-    if offer == 2**61:
-        with pytest.raises(ng.UnitRangeError) as caught:
-            call()
-        assert caught.value.path == (*root, "offer")
-        assert caught.value.units == 2**62 + 4
-    elif destination == 3:
-        with pytest.raises(ng.InputError) as caught:
-            call()
-        assert caught.value.path == (*root, "pairs", 1, "destinations", 0)
-    else:
-        assert call() is not None
-
-
 def test_roster_pool_sum_precedes_an_invalid_sibling_leaf():
     net, units, mesh = _pooled()
     roster = (
@@ -147,43 +102,3 @@ def test_roster_pool_sum_precedes_an_invalid_sibling_leaf():
     with pytest.raises(ng.UnitRangeError) as caught:
         ng_prepare(net, units=units, demands={"d": roster})
     assert caught.value.path == ("demands", "d") and caught.value.units == 2**62 + 4
-
-
-@pytest.mark.parametrize("kind", ["placement", "capacity"])
-def test_python_fault_with_native_outcome_text_propagates_during_replay(
-    kind, monkeypatch
-):
-    net = Network(("A", "B"), (0,), (1,), (1,), (1,))
-    pair = ng.Flow((0,), (1,))
-    forwarding = ng.ForwardingModel(ng.ShortestPaths())
-    demand = Demand("d", 1, pair, forwarding)
-    prepared = ng_prepare(net, demands={"d": (demand,)}, units=UnitsSettings(1))
-    query = (
-        PlacementQuery("d")
-        if kind == "placement"
-        else CapacityQuery((pair,), forwarding)
-    )
-    (installed,) = query.run(
-        prepared, outputs=ng.Outputs(forwarding=True)
-    ).outputs.forwarding
-    error = ValueError(
-        "lossy forwarding iteration did not reach a fixed point within the round limit"
-    )
-
-    def unexpected(*args, **kwargs):
-        raise error
-
-    if kind == "placement":
-        monkeypatch.setattr(placement, "_replay_reactions", unexpected)
-    else:
-        from ngraph.analysis import capacity_replay
-
-        monkeypatch.setattr(capacity_replay, "_replay_reactions", unexpected)
-    with pytest.raises(ValueError) as caught:
-        if kind == "placement":
-            installed._run()
-        else:
-            _run_capacity(
-                prepared, query, (ng.Case(),), ng.Outputs(), 1, deliveries=(ng.Case(),)
-            )
-    assert caught.value is error

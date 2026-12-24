@@ -3,21 +3,19 @@
 from concurrent.futures import ProcessPoolExecutor
 from fractions import Fraction
 from multiprocessing import get_context
-from pickle import dumps, loads
 
 import numpy as np
 import pytest
 
 import ngraph as t3api
 from ngraph import Case, Flow, InputError, InputTypeError, UnitRangeError
-from ngraph.analysis.capacity import CapacityQuery
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network
 from ngraph.model.demand import Demand
 from ngraph.utils.values import frozen_json
 from tests.forwarding_inputs import OPTIMIZED
-from tests.prepared import physical_statistics, prepare
+from tests.prepared import MaxFlow, physical_statistics, prepare
 
 LIMIT = 2**62
 PAIR = Flow((0,), (1,))
@@ -182,45 +180,7 @@ def test_resolution_and_precision_are_checked_exactly_in_signature_order():
 
 def range_offer():
     prepared = prepare(line(), units=UnitsSettings(1))
-    CapacityQuery((PAIR,), OPTIMIZED, offer=LIMIT).run(prepared)
-
-
-def test_units_range_context_and_retry():
-    units = UnitsSettings(1)
-    prepared = prepare(line(), units=units)
-    almost = Fraction(2 * LIMIT - 1, 2)
-    for field in ("offer", "design_demand"):
-        forwarding = t3api.Mesh("design", 1, t3api.CentralizedTE("optimized"))
-        bad = CapacityQuery((PAIR,), forwarding, **{field: almost})
-        with pytest.raises(UnitRangeError) as run:
-            bad.run(prepared)
-        with pytest.raises(UnitRangeError) as plan:
-            prepare(line(), units=units, queries=(bad,))
-        for error, path in [
-            (run.value, ("query", field)),
-            (plan.value, ("queries", 0, field)),
-        ]:
-            assert error.path == path and error.value == almost
-            assert error.q == Fraction(1) and error.units == LIMIT
-            assert "2^62" in error.reason
-    demands = {
-        "d": (
-            Demand(
-                "d", 1, FLOW, forwarding=t3api.ForwardingModel(t3api.ShortestPaths())
-            ),
-        )
-    }
-    scaled = prepare(line(), units=units, demands=demands)
-    with pytest.raises(UnitRangeError) as run:
-        PlacementQuery("d", scale=almost).run(scaled)
-    assert (run.value.path, run.value.value, run.value.units) == (
-        ("query", "scale"),
-        almost,
-        LIMIT,
-    )
-    assert placed(1, 1).reference_request_units == 1
-    good = CapacityQuery((PAIR,), OPTIMIZED, offer=1).run(prepared)
-    assert good.delivered[0, 0] == 1
+    MaxFlow((PAIR,), OPTIMIZED, offer=LIMIT).run(prepared)
 
 
 def test_prepared_graph_capacity_and_cost_sums_have_distinct_refusals():
@@ -255,30 +215,6 @@ def test_nested_json_preserves_key_as_one_path_segment():
         frozen_json({"a.b": [0, (1,)]})
     assert err.value.path == ("attrs", "a.b", 1)
     assert err.value.value == (1,)
-
-
-@pytest.mark.parametrize(
-    "step,kind,path,value",
-    [
-        (lambda: UnitsSettings(3), InputError, ("resolution",), 3),
-        (lambda: line(True), InputTypeError, ("link_capacity", 0), True),
-        (range_offer, UnitRangeError, ("query", "offer"), LIMIT),
-    ],
-)
-def test_public_input_errors_pickle(step, kind, path, value):
-    with pytest.raises(kind) as err:
-        step()
-    error = loads(dumps(err.value))
-    assert type(err.value) is type(error) is kind
-    assert isinstance(error, TypeError) == (kind is InputTypeError)
-    assert (error.path, error.value, error.reason, str(error)) == (
-        path,
-        value,
-        err.value.reason,
-        str(err.value),
-    )
-    if kind is UnitRangeError:
-        assert error.q == Fraction(1) and error.units == LIMIT
 
 
 def test_range_error_crosses_a_spawned_worker():
@@ -354,29 +290,20 @@ def test_case_capacity_compares_exact_values_before_quantization():
     declared = Fraction(1, 10)
     prepared = prepare(line(declared), units=UnitsSettings(Fraction(1, 16)))
     amount = 0.1  # Binary64 0.1 lies above 1/10 even though both floor to one unit.
-    query = CapacityQuery((PAIR,), OPTIMIZED)
+    query = MaxFlow((PAIR,))
     with pytest.raises(InputError) as err:
         query.run(prepared, cases=(Case(capacities={0: amount}),), workers=1)
     assert err.value.path == ("cases", 0, "capacities", 0)
     assert err.value.reason == "capacity exceeds the prepared link capacity"
     assert err.value.value is amount
 
-    retry = CapacityQuery((PAIR,), OPTIMIZED)
+    retry = MaxFlow((PAIR,))
     assert (
         retry.run(
             prepared, cases=(Case(capacities={0: declared}),), workers=1
         ).delivered[0, 0]
         == 1
     )
-
-
-def test_capacity_offer_is_exact_at_the_half_unit():
-    prepared = prepare(line(), units=UnitsSettings(2**-32))
-    # Exactly half of q rounds up. Reading the printed decimal would round down.
-    for offer in (2**-33, Fraction(1, 2**33)):
-        query = CapacityQuery((PAIR,), OPTIMIZED, offer=offer)
-        result = query.run(prepared, workers=1)
-        assert result.requested.tolist() == result.delivered.tolist() == [[1]]
 
 
 def test_directional_column_length_names_the_refused_input():
@@ -390,22 +317,6 @@ def test_directional_column_length_names_the_refused_input():
     )
 
 
-def test_floor_range_keeps_the_first_legal_auto_quantum():
-    # A trial of q=1/2 puts the sum beyond the domain. At q=1, each
-    # direction is either side of the range boundary before rounding.
-    capacity = Fraction(LIMIT, 2) - Fraction(1, 4)
-    query = CapacityQuery((PAIR,), OPTIMIZED, offer=1)
-    report = prepare(
-        line(capacity), queries=(query,), units=UnitsSettings(precision=Fraction(1, 2))
-    ).units_report
-    assert (report.q, report.limited_by, report.augmented_capacity_sum_units) == (
-        1,
-        "range",
-        LIMIT - 2,
-    )
-    assert report.range_limit.tested_q == Fraction(1, 2)
-
-
 @pytest.mark.parametrize("lane", [float, Fraction])
 def test_floor_available_directions_before_case_reductions(lane):
     # The scalar exact and binary64 lanes both convert each direction before
@@ -413,7 +324,7 @@ def test_floor_available_directions_before_case_reductions(lane):
     raw = (lane(Fraction(5, 2)), lane(Fraction(21, 2)))
     n = Network(("s", "t"), (0,), (1,), (raw,), (1,))
     p = prepare(n, units=UnitsSettings(1))
-    result = CapacityQuery((PAIR, Flow((1,), (0,))), OPTIMIZED).run(
+    result = MaxFlow((PAIR, Flow((1,), (0,)))).run(
         p,
         cases=(Case(), Case(capacities={t3api.DirectedLink(0, 0): Fraction(7, 4)})),
         workers=1,

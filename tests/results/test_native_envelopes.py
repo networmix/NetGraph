@@ -37,18 +37,3 @@ def test_compact_probe_and_exact_totals():
 def test_expansion_accounting_is_integer_data():
     value = ExpansionAccounting("set|0", 10, 9, 1, ())
     assert value.declared == value.resolved + value.discarded
-
-
-def test_metadata_keys_are_strings_and_caller_nested_values_are_owned():
-    import pytest
-
-    from ngraph.utils.values import frozen_attrs
-
-    with pytest.raises(ValueError, match="keys must be strings"):
-        frozen_attrs({1: "bad"})
-    original = {"nested": {"values": [1, 2]}}
-    owned = frozen_attrs(original)
-    original["nested"]["values"].append(3)
-    assert owned["nested"]["values"] == [1, 2]
-    with pytest.raises(TypeError):
-        owned["new"] = 1

@@ -6,8 +6,6 @@ import netgraph_core as core
 import pytest
 
 import ngraph as ng
-from ngraph import Outputs
-from ngraph.analysis.capacity import CapacityQuery
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network
@@ -43,77 +41,6 @@ def _rows(result, case=0):
 def _g01():
     net = Network(("S0", "S1", "T"), (0, 1), (2, 2), (2, 10), (1, 1))
     return net, ng.Flow((0, 1), (2,))
-
-
-@pytest.mark.parametrize("offer", ["offer", "design_demand"])
-def test_lossy_pool_moves_the_drop_to_physical_links(offer):
-    net = Network(("S0", "S1", "T"), (0, 0, 1), (2, 2, 2), (1, 3, 1), (1, 2, 10))
-    flow = ng.Flow((0, 1), (2,))
-    mesh = ng.Mesh("m", 3, ng.CentralizedTE("optimized"), admission="none")
-    demand = Demand("d", 30, flow, mesh)
-    q = CapacityQuery((flow,), mesh, **{offer: 30})
-    p = ng_prepare(
-        net, demands={"traffic": (demand,)}, queries=(q,), units=UnitsSettings(1)
-    )
-    placed = PlacementQuery("traffic").run(
-        p,
-        workers=1,
-        outputs=ng.Outputs(edge_flows=True, forwarding=True, drops_by_edge=True),
-    )
-    queried = q.run(
-        p,
-        workers=1,
-        outputs=Outputs(edge_flows=True, forwarding=True, drops_by_edge=True),
-    )
-    for result in (placed, queried):
-        assert result.delivered.tolist() == [[4]]
-        assert result.outputs.drops_by_edge[0, 0] == (
-            ng.EdgeAmount(ng.DirectedLink(0, 0), 9),
-            ng.EdgeAmount(ng.DirectedLink(1, 0), 17),
-        )
-
-
-def test_a_named_support_includes_its_own_synthetic_ingress():
-    net, flow = _g01()
-    supported = ng.Mesh(
-        "m",
-        16,
-        ng.CentralizedTE("optimized", support="to-t", prefer_headroom=True),
-        supports={"to-t": (ng.DirectedLink(0, 0), ng.DirectedLink(1, 1))},
-    )
-    load = Demand("d", 12, flow, supported)
-    q = CapacityQuery((flow,), supported)
-    p = ng_prepare(net, demands={"traffic": (load,)}, queries=(q,))
-    for result in (
-        PlacementQuery("traffic").run(
-            p, workers=1, outputs=ng.Outputs(drops_by_edge=True)
-        ),
-        q.run(p, workers=1),
-    ):
-        assert int(result.delivered[0, 0]) * p.q == Fraction(93623, 8192)
-
-
-def test_support_augments_only_its_own_head_for_each_capacity_pair():
-    net = Network(("a", "b", "c", "d", "t"), (0, 2), (4, 4), (2, 3), (1, 1))
-    flows = (ng.Flow((0, 1), (4,)), ng.Flow((2, 3), (4,)))
-    mesh = ng.Mesh(
-        "m",
-        1,
-        ng.CentralizedTE("optimized", support="s"),
-        supports={"s": (ng.DirectedLink(0, 0), ng.DirectedLink(1, 2))},
-    )
-    q = CapacityQuery(flows, mesh)
-    p = ng_prepare(net, queries=(q,), units=UnitsSettings(1))
-    value = q.run(p, workers=1, outputs=Outputs(forwarding=True))
-    assert value.delivered.tolist() == [[2, 3]]
-    (forwarding,) = value.outputs.forwarding
-    assert [program.sources for program in forwarding.programs] == [
-        (ng.PoolHead(0),),
-        (ng.PoolHead(1),),
-    ]
-    for owner, program in enumerate(forwarding.programs):
-        (tunnel,) = program.tunnels
-        assert tunnel.hops[0].owner == owner
 
 
 def test_written_up_to_256_mesh_delivers_twelve():
@@ -361,9 +288,6 @@ def test_wcmp_refusals_and_positive_placement():
     with pytest.raises(ng.InputError) as err:
         ng.ForwardingModel(first, admission="none")
     assert err.value.path == ("admission",)
-    with pytest.raises(ng.InputError, match="ask a placement") as err:
-        CapacityQuery((flow,), model)
-    assert err.value.path == ("query", "forwarding", "routing")
     second = ng.ForwardingModel(ng.WCMPController("all_routers", (1,), (0, 2)))
     with pytest.raises(ng.InputError) as err:
         ng_prepare(net, demands={"te": (control, Demand("two", 4, flow, second))})
@@ -373,19 +297,6 @@ def test_wcmp_refusals_and_positive_placement():
     with pytest.raises(ng.InputError, match="named twice") as err:
         ng.WCMPController(forwarding_groups=(tree, tree))
     assert err.value.path == ("forwarding_groups", 1, "router")
-
-
-def test_capacity_preparation_checks_both_arity_classes():
-    net = Network(("a", "b", "c", "t"), (0, 1, 2), (3, 3, 3), (2, 2, 2), (1, 1, 1))
-    pairs = (ng.Flow((0,), (3,)), ng.Flow((1, 2), (3,)))
-    invalid = ng.ForwardingModel(
-        ng.ShortestPaths(multipath=False, tie_break="higher_capacity")
-    )
-    valid = ng.ForwardingModel(ng.ShortestPaths(multipath=False))
-    for order in (pairs, pairs[::-1]):
-        with pytest.raises(ValueError, match="requires tie_break=FEWER_HOPS"):
-            ng_prepare(net, queries=(CapacityQuery(order, invalid),))
-        ng_prepare(net, queries=(CapacityQuery(order, valid),))
 
 
 def test_capacity_reduction_below_pinned_residual_names_the_case_and_demand():
@@ -467,3 +378,17 @@ def test_distributed_mesh_refuses_a_support():
         ).supports
         == supports
     )
+
+
+def test_a_named_support_includes_its_own_synthetic_ingress():
+    net, flow = _g01()
+    supported = ng.Mesh(
+        "m",
+        16,
+        ng.CentralizedTE("optimized", support="to-t", prefer_headroom=True),
+        supports={"to-t": (ng.DirectedLink(0, 0), ng.DirectedLink(1, 1))},
+    )
+    load = Demand("d", 12, flow, supported)
+    p = ng_prepare(net, demands={"traffic": (load,)})
+    result = PlacementQuery("traffic").run(p, workers=1)
+    assert int(result.delivered[0, 0]) * p.q == Fraction(93623, 8192)

@@ -5,11 +5,12 @@ import pytest
 
 import ngraph as ng
 from ngraph import Flow
-from ngraph.analysis.placement import policy_roster, remove_policies, replace_matrix
+from ngraph.analysis.placement import policy_roster, remove_policies
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network
 from ngraph.model.demand import Demand
 from tests.forwarding_inputs import declared
+from tests.placement_fixture import replace_matrix
 from tests.prepared import prepare, prepare_network
 
 

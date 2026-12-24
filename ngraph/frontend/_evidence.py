@@ -9,7 +9,7 @@ from ngraph.analysis.demands import mesh_pairs
 from ngraph.analysis.flow_results import Unavailable
 from ngraph.analysis.max_scale import _totals
 from ngraph.frontend._outputs import _Edges
-from ngraph.results import Termination, _SelfPair
+from ngraph.results import Termination
 
 
 def _label(edges: _Edges, path) -> tuple[str, dict[str, Any]]:
@@ -152,7 +152,7 @@ def _finite(value):
 
 
 def capacity_row(edges: _Edges, row, outputs) -> nm.RowEvidence:
-    if isinstance(row, _SelfPair):
+    if row is None:
         missing = nm.OutputUnavailable("inapplicable")
         calls = (
             dict.fromkeys(
@@ -172,7 +172,7 @@ def capacity_row(edges: _Edges, row, outputs) -> nm.RowEvidence:
             nm.RowDelivery(None, None, None, None, 0, 0, 0, 0, "not_run", **calls),
             edge_flows=missing if outputs.edge_flows else None,
         )
-    edges = edges.for_capacity_row(row)
+    edges = edges.on(row.topology)
     result = row.result
     drops = result.edge_drops
     calls = {}
@@ -192,7 +192,7 @@ def capacity_row(edges: _Edges, row, outputs) -> nm.RowEvidence:
             requested,
             result.offered,
             result.unadmitted,
-            result.total_cost,
+            row.total_cost,
             result.admitted,
             result.delivered,
             result.source_drops,
@@ -200,14 +200,10 @@ def capacity_row(edges: _Edges, row, outputs) -> nm.RowEvidence:
             Termination(int(result.termination)).name.lower(),
             **calls,
         ),
-        pool=None
-        if row.pool is None
-        else tuple(sorted(edges.nodes[name] for name in row.pool.physical_sources)),
         shortfall_units=None if requested is None else requested - result.delivered,
         edge_flows=nm.DenseReading(
             edges.directions(result.edge_flows),
             tuple(map(int, edges.link_rows)),
-            () if row.pool is None else edges.amounts(result.edge_flows, row.pool),
         )
         if outputs.edge_flows
         else None,

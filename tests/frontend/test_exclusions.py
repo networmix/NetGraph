@@ -8,7 +8,6 @@ import yaml
 from netlab_model import Refused, ask, attach, build_model, view_digest
 
 from ngraph import Outputs
-from ngraph.analysis.capacity import CapacityQuery
 from ngraph.frontend import run
 
 LEASED = """
@@ -72,7 +71,7 @@ results:
 def _answer(model, question, **options):
     request = ask(model, question)
     result = run(request, workers=1, **options)
-    return request, attach(model, request, result), result.native
+    return request, attach(model, request, result)
 
 
 def _demands(request, study, quantity, case):
@@ -97,7 +96,7 @@ def test_leased_link_placement_and_scale(exclude):
     elif exclude == "direction":
         data["demands"]["bulk"]["exclude"] = {"links": "L", "from": "A"}
     model = build_model(data)
-    request, answer, _ = _answer(
+    request, answer = _answer(
         model, "fit", outputs=Outputs(loads=True, cost_distribution=True)
     )
     (study,) = answer.studies
@@ -125,16 +124,14 @@ def test_leased_link_placement_and_scale(exclude):
         names[row.position]: tuple(bin_.cost for bin_ in row.value.bins)
         for row in study.output("cost_distribution", 0)
     } == {"user": (1,), bulk: (2 if exclude else 1,)}
-    _, answer, _ = _answer(model, "most")
+    _, answer = _answer(model, "most")
     assert answer.studies[0].value("scale", 0) == (
         Fraction(5, 4) if exclude else Fraction(71, 100)
     )
     if exclude == "direction":
         replication = data["demands"]["bulk"]["demands"]["replication"]
         replication.update(source="C", destination="A")
-        request, answer, _ = _answer(
-            build_model(data), "fit", outputs=Outputs(loads=True)
-        )
+        request, answer = _answer(build_model(data), "fit", outputs=Outputs(loads=True))
         for case in range(2):
             assert _demands(request, answer.studies[0], "delivered", case) == {
                 "user": 6,
@@ -167,21 +164,20 @@ def test_excluding_an_empty_link_holder_leaves_traffic_unrestricted():
     }
     model = build_model(data)
 
-    request, answer, _ = _answer(model, "fit")
+    request, answer = _answer(model, "fit")
     (study,) = answer.studies
     assert _demands(request, study, "delivered", 0) == {
         "user": 6,
         "bulk/replication": 4,
     }
 
-    _, answer, native = _answer(model, "flow")
+    _, answer = _answer(model, "flow")
     (study,) = answer.studies
     assert study.value("flow", 0) == [20]
-    assert native.delivered.tolist() == [[20]]
 
 
 @pytest.mark.parametrize("exclude", [True, False])
-def test_max_flow_reference_and_drain_only_fallback(monkeypatch, exclude):
+def test_max_flow_exclusion_joins_failures_and_drains(exclude):
     data = yaml.safe_load(LEASED)
     if not exclude:
         del data["questions"]["flow"]["exclude"]
@@ -193,26 +189,16 @@ def test_max_flow_reference_and_drain_only_fallback(monkeypatch, exclude):
     del drained["failures"]
     data["questions"]["flow-drained"] = drained
 
-    fallback = []
-    original = CapacityQuery.run
-
-    def track(query, *args, **kwargs):
-        fallback.append(kwargs.get("cases"))
-        return original(query, *args, **kwargs)
-
-    monkeypatch.setattr(CapacityQuery, "run", track)
     model = build_model(data)
     for question, observations in (
         ("flow", [10, 0] if exclude else [20, 10]),
         ("flow-drained", [0] if exclude else [10]),
     ):
-        _, answer, native = _answer(model, question)
+        _, answer = _answer(model, question)
         (study,) = answer.studies
         assert [study.value("flow", i) for i in range(len(observations))] == [
             [value] for value in observations
         ]
-        assert (native.delivered * answer.q).tolist() == [[10 if exclude else 20]]
-        assert len(fallback) == (0 if question == "flow" else 1)
 
 
 @pytest.mark.parametrize(
@@ -236,12 +222,11 @@ def test_max_flow_exclusion_holds_in_every_failure_study(exclude, cuts):
         }
     }
 
-    _, answer, native = _answer(build_model(data), "flow")
+    _, answer = _answer(build_model(data), "flow")
     assert tuple(study.name for study in answer.studies) == tuple(data["failures"])
     for study in answer.studies:
         assert study.value("flow", 0) == [10]
         assert study.value("flow", 1) == [0]
-    assert native.delivered.tolist() == [[10]]
 
 
 def test_max_flow_hard_drain_keeps_the_reverse_direction_open():
@@ -263,10 +248,9 @@ def test_max_flow_hard_drain_keeps_the_reverse_direction_open():
     }
     model = build_model(data)
     for name, expected in (("flow", 10), ("back", 20)):
-        _, answer, native = _answer(model, name)
+        _, answer = _answer(model, name)
         (study,) = answer.studies
         assert study.value("flow", 0) == [expected]
-        assert native.delivered.tolist() == [[20]]
 
 
 def test_max_flow_combines_all_three_exclusion_columns():
@@ -290,9 +274,8 @@ questions:
 """)
     )
     for question, expected in (("forward", 3), ("reverse", 8)):
-        _, answer, native = _answer(model, question)
+        _, answer = _answer(model, question)
         assert answer.studies[0].value("flow", 0) == [expected]
-        assert (native.delivered * answer.q).tolist() == [[expected]]
 
 
 @pytest.mark.parametrize(
@@ -307,7 +290,7 @@ def test_planes_at_shared_router(exclude, expected_loads):
     data = yaml.safe_load(PLANES)
     if exclude is not None:
         data["demands"]["blue"]["exclude"] = exclude
-    request, answer, _ = _answer(build_model(data), "fit", outputs=Outputs(loads=True))
+    request, answer = _answer(build_model(data), "fit", outputs=Outputs(loads=True))
     (study,) = answer.studies
     for case, loads in enumerate(expected_loads):
         assert _loads(request, study, case) == loads
@@ -348,7 +331,7 @@ def test_shared_and_separate_meshes(resolution, split, exclude, user, bulk, load
         for mesh, selection in selects.items()
     }
     data["questions"] = {"fit": {"type": "placement", "demands": "**"}}
-    request, answer, _ = _answer(build_model(data), "fit", outputs=Outputs(loads=True))
+    request, answer = _answer(build_model(data), "fit", outputs=Outputs(loads=True))
     (study,) = answer.studies
     assert _demands(request, study, "delivered", 0) == {
         "user": user,
@@ -374,7 +357,7 @@ def test_one_link_computed_and_recorded_losses(admission):
         ("replay", computed),
         ("recorded", recorded),
     ):
-        request, answer, _ = _answer(model, question)
+        request, answer = _answer(model, question)
         (study,) = answer.studies
         for field, value in totals.items():
             assert _demands(request, study, field, 0) == {"bulk/replication": value}
@@ -401,7 +384,7 @@ def test_one_link_computed_and_recorded_losses(admission):
 def test_request_requires_exclusion_columns(question, field):
     model = build_model(yaml.safe_load(LEASED))
     request = ask(model, question)
-    assert run(request, workers=1).native is not None
+    assert run(request, workers=1).studies
     columns = replace(getattr(request, field))
     object.__delattr__(columns, "exclude")
     with pytest.raises(AttributeError, match="exclude"):

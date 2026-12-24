@@ -1,7 +1,6 @@
 """Translate NetLab-Model requests to prepared NetGraph analyses."""
 
 from collections.abc import Mapping as _Mapping
-from collections.abc import Sequence as _Sequence
 from dataclasses import replace as _replace
 from itertools import product as _product
 from re import escape as _escape
@@ -37,7 +36,7 @@ from ngraph._errors import (
 )
 from ngraph._errors import shown as _shown
 from ngraph.analysis.capacity import CapacityQuery as _CapacityQuery
-from ngraph.analysis.capacity import _run_capacity as _evaluate_capacity
+from ngraph.analysis.capacity import max_flows as _max_flows
 from ngraph.analysis.cases import Case as _Case
 from ngraph.analysis.flow_results import _DEFAULT_OUTPUTS, Outputs
 from ngraph.analysis.max_scale import MaxScaleQuery as _MaxScaleQuery
@@ -56,7 +55,6 @@ from ngraph.frontend._outputs import (
     _capacity_readings,
     _Edges,
     _elements,
-    _mask_residual_rows,
     _native_node_rows,
 )
 from ngraph.frontend._placement_reader import (
@@ -116,13 +114,8 @@ from ngraph.model.demand import (
 from ngraph.model.demand import (
     WCMPController as _WCMPController,
 )
-from ngraph.results import CaseState as _CaseState
-from ngraph.results import _CapacityRow, _SelfPair
 from ngraph.utils.values import flag as _flag
 from ngraph.utils.values import integer as _integer
-
-_CAPACITY_CHUNK = 128
-_CIRCUIT_CHUNK = 16
 
 
 def _columns(
@@ -457,9 +450,7 @@ def _query(
                 for source, target in _product(sources, targets)
             )
         )
-    return _CapacityQuery(
-        pairs=pairs, forwarding=_ForwardingModel(_CentralizedTE("optimized"))
-    )
+    return _CapacityQuery(pairs)
 
 
 def _check_request(request: _Request) -> None:
@@ -645,43 +636,7 @@ def _placement_failure_error(request: _Request, error: _InputError) -> Exception
     )
 
 
-def _capacity_rows(
-    state: _CaseState[_CapacityRow | _SelfPair],
-    nodes: _Mapping[str, int],
-    addresses: _Sequence[str],
-    *,
-    address_order: bool,
-) -> tuple[
-    tuple[tuple[tuple[str, ...], tuple[str, ...]], ...],
-    tuple[_CapacityRow | _SelfPair, ...],
-]:
-    def endpoints(
-        row: _CapacityRow | _SelfPair,
-    ) -> tuple[tuple[int, ...], tuple[int, ...]]:
-        if isinstance(row, _SelfPair):
-            return (nodes[row.node],), (nodes[row.node],)
-        return (
-            tuple(sorted(nodes[name] for name in row.endpoints.sources)),
-            tuple(sorted(nodes[name] for name in row.endpoints.destinations)),
-        )
-
-    ordered = [(endpoints(row), row) for row in state.rows]
-    if address_order:
-        ordered.sort(key=lambda item: item[0])
-    pairs = tuple(
-        (tuple(addresses[i] for i in source), tuple(addresses[i] for i in target))
-        for (source, target), _ in ordered
-    )
-    return pairs, tuple(row for _, row in ordered)
-
-
 def _capacity_result(request, bound, query, outputs, workers, *, evidence=False):
-    if outputs.loads:
-        raise _InputError(
-            ("outputs", "loads"),
-            "rows are independent here; read edge_flows per row",
-            True,
-        )
     edges = _Edges(bound, request)
     nodes = _native_node_rows(request)
     addresses = request.model.nodes.addresses
@@ -694,91 +649,50 @@ def _capacity_result(request, bound, query, outputs, workers, *, evidence=False)
         (endpoint(pair.sources), endpoint(pair.destinations)) for pair in query.pairs
     )
     counts = []
-    native = None
     flows = request.flows
     assert flows is not None
     exclude = _elements(flows.exclude, *edges.case_rows)
     reference = _Case(nodes=exclude.nodes, links=exclude.links, edges=exclude.edges)
     for study in request.studies:
         conditions = tuple(_conditions(request, bound, study, reference=reference))
-        cases = tuple(plan for plan, _, _ in conditions)
-        delivery_cases = tuple(
-            delivery.case if delivery.dropped else None for _, delivery, _ in conditions
+        answers = _max_flows(
+            bound,
+            query,
+            tuple(plan for plan, _, _ in conditions),
+            outputs,
+            workers,
+            tuple(
+                delivery.case if delivery.dropped else None
+                for _, delivery, _ in conditions
+            ),
         )
-        healthy_index = (
-            next(
-                (
-                    i
-                    for i, (case, delivery) in enumerate(
-                        zip(cases, delivery_cases, strict=True)
-                    )
-                    if case == reference and delivery is None
-                ),
-                len(cases),
-            )
-            if native is None
-            else len(cases)
-        )
-        evaluated = []
-        chunk = _CIRCUIT_CHUNK if any(study.cases.circuits) else _CAPACITY_CHUNK
-        start = 0
-        while start < len(cases):
-            end = min(start + chunk, len(cases))
-            if start == healthy_index:
-                end = start + 1
-            elif start < healthy_index < end:
-                end = healthy_index
-            result = _evaluate_capacity(
-                bound,
-                query,
-                cases[start:end],
-                outputs,
-                workers,
-                capture=lambda _, rows, failure, in_source, store=evaluated: (
-                    store.append((_CaseState(rows, None, failure), in_source))
-                ),
-                deliveries=delivery_cases[start:end],
-            )
-            if start == healthy_index:
-                native = result
-            start = end
-        flow = _np.zeros((len(cases), len(pairs)), dtype=_np.int64)
+        # The paths are computed before any traffic meets a drop.
+        failures = {
+            i: _replace(failure, in_source=conditions[i][1].dropped)
+            for i, (_, failure) in enumerate(answers)
+            if failure is not None
+        }
+        case_rows = tuple(rows for rows, _ in answers)
+        flow = _np.zeros((len(answers), len(pairs)), dtype=_np.int64)
         directional = (
             _np.zeros((*flow.shape, 2, len(edges.link_rows)), dtype=_np.int64)
             if outputs.edge_flows
             else None
         )
-        failures = {}
-        case_rows = []
-        for case_index, (value, in_source) in enumerate(evaluated):
-            if value.failure is not None:
-                failures[case_index] = _replace(value.failure, in_source=in_source)
-                case_rows.append(())
-                continue
-            actual_pairs, rows = _capacity_rows(
-                value, nodes, addresses, address_order=False
-            )
-            if pairs != actual_pairs:
-                raise ValueError("capacity case changed its pair axis")
-            if outputs.residual:
-                rows = _mask_residual_rows(edges, rows, cases[case_index])
-            case_rows.append(rows)
-            flow[case_index] = [
-                0 if isinstance(row, _SelfPair) else row.result.delivered
-                for row in rows
-            ]
-            if directional is not None:
-                directional[case_index] = [
-                    edges.directions(None)
-                    if isinstance(row, _SelfPair)
-                    else edges.for_capacity_row(row).directions(row.result.edge_flows)
-                    for row in rows
-                ]
-        empty = _read_only(_np.zeros((len(cases), 0), dtype=_np.int64))
+        for i, rows in enumerate(case_rows):
+            for j, row in enumerate(rows):
+                if row is None:
+                    continue
+                flow[i, j] = row.result.delivered
+                if directional is not None:
+                    directional[i, j] = edges.on(row.topology).directions(
+                        row.result.edge_flows
+                    )
+        empty = _read_only(_np.zeros((len(answers), 0), dtype=_np.int64))
         counts.append(
             _ResultStudy(
                 study.name,
-                tuple("failed" if i in failures else "ok" for i in range(len(cases))),
+                tuple("failed" if i in failures else "ok" for i in range(len(answers))),
                 empty,
                 empty,
                 empty,
@@ -811,9 +725,7 @@ def _capacity_result(request, bound, query, outputs, workers, *, evidence=False)
                 else None,
             )
         )
-    if native is None:
-        native = query.run(bound, cases=(reference,), outputs=outputs, workers=workers)
-    return _Result(request.token, bound.q, tuple(counts), native=native)
+    return _Result(request.token, bound.q, tuple(counts))
 
 
 def _max_scale_result(request, bound, query, outputs, workers, *, evidence=False):
@@ -911,6 +823,20 @@ def _check_publication_outputs(request: _Request, outputs: Outputs) -> None:
         refuse("loads", "for a scale search; use edge_flows for its best placement")
 
 
+def _check_flow_outputs(outputs: Outputs, evidence: bool) -> None:
+    """Refuse readings that a maximum flow answer has no place for."""
+    reasons = {
+        "loads": "rows are independent here; read edge_flows per row",
+        "forwarding": "a maximum flow answer has no installed forwarding to read",
+    }
+    if not evidence:
+        read = "a maximum flow answer has this reading only in its evidence"
+        reasons |= {"calls": read, "cost": read}
+    for name, reason in reasons.items():
+        if getattr(outputs, name):
+            raise _InputError(("outputs", name), reason, True)
+
+
 def run(
     request: _Request,
     *,
@@ -969,6 +895,8 @@ def run(
                 "delivered path delay requires a placement question",
                 True,
             )
+        if request.type == "max_flow":
+            _check_flow_outputs(outputs, evidence)
         bound, query = _prepare(request, delay_distribution=outputs.delay_distribution)
         retained = _replace(outputs, cost=True) if evidence else outputs
         if isinstance(query, _PlacementQuery):

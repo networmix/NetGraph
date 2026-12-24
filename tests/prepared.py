@@ -4,7 +4,12 @@ from collections.abc import Mapping, Sequence
 from fractions import Fraction
 from types import MappingProxyType
 
+import numpy as np
+
 from ngraph._errors import InputTypeError
+from ngraph.analysis.capacity import CapacityQuery, max_flows
+from ngraph.analysis.cases import Case
+from ngraph.analysis.flow_results import Outputs
 from ngraph.analysis.preparation import _prepare_columns
 from ngraph.analysis.topology import _ColumnInput, _compile_columns
 from ngraph.analysis.units import UnitsSettings
@@ -111,3 +116,75 @@ def run_scale(
         probe_results,
         workers,
     )
+
+
+class MaxFlow:
+    """Ask the engine for the maximum flow of each pair on an indexed fixture."""
+
+    def __init__(self, pairs):
+        self.query = CapacityQuery(pairs)
+
+    def run(self, prepared, *, cases=None, outputs=None, workers=1):
+        answers = max_flows(
+            prepared,
+            self.query,
+            (Case(),) if cases is None else cases,
+            Outputs() if outputs is None else outputs,
+            workers,
+        )
+        return FlowTable(prepared, self.query.pairs, answers)
+
+
+class FlowTable:
+    """Read the rows of `max_flows` by case and pair."""
+
+    def __init__(self, prepared, pairs, answers):
+        self.q, self.pairs = prepared.q, pairs
+        self.rows = tuple(rows for rows, _ in answers)
+        self.failures = {i: f for i, (_, f) in enumerate(answers) if f is not None}
+
+    @property
+    def delivered(self):
+        return self.read("delivered", 0)
+
+    def read(self, name, own=None):
+        """Give one reading of Core as an array; `own` stands for a pair of equal ends."""
+        return self._table(lambda row: getattr(row.result, name), own)
+
+    def cost_distribution(self, case=0, pair=0):
+        return self.rows[case][pair].cost_distribution
+
+    @property
+    def cost(self):
+        return self._table(lambda row: row.total_cost, None)
+
+    def edges(self, name):
+        """Give the directions of a cut or boundary."""
+
+        def refs(row):
+            values = (
+                row.saturated_boundary
+                if name == "saturated_boundary"
+                else getattr(row.result, name)
+            )
+            return tuple(row.topology.edge_refs[edge] for edge in values)
+
+        return self._table(refs, None)
+
+    def links(self, name):
+        """Give a reading of each direction by case, pair, link and side."""
+        return np.array(
+            [
+                [getattr(row.result, name)[row.topology.link_edges] for row in rows]
+                for rows in self.rows
+            ]
+        )
+
+    def _table(self, read, own):
+        values = [
+            [own if row is None else read(row) for row in rows] for rows in self.rows
+        ]
+        table = np.empty((len(values), len(values[0]) if values else 0), dtype=object)
+        for at in np.ndindex(table.shape):
+            table[at] = values[at[0]][at[1]]
+        return table

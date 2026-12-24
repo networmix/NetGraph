@@ -10,12 +10,7 @@ import pytest
 import ngraph as ng
 from ngraph import frontend
 from ngraph.analysis import controller, programs
-from ngraph.analysis.capacity import CapacityQuery
-from ngraph.analysis.units import UnitsSettings
-from ngraph.model._typed_network import Network
-from ngraph.model.demand import Demand
 from tests.frontend.test_t10_review import _model
-from tests.prepared import prepare as ng_prepare
 from tests.prepared import prepare_request
 
 
@@ -112,63 +107,6 @@ def test_cli_declared_invalid_route_has_no_traceback(tmp_path):
     assert "not at a destination" in process.stderr
     assert "input.yaml:" in process.stderr and "Traceback" not in process.stderr
     assert target.read_bytes() == b"old"
-
-
-@pytest.mark.parametrize(
-    "entry",
-    [
-        "prepare-demand",
-        "prepare-capacity",
-        "capacity",
-    ],
-)
-@pytest.mark.parametrize(
-    ("destination", "minimum"), [(2, 2**62), (1, 2**62), (2, 0), (1, 0)]
-)
-def test_bandwidth_is_checked_before_endpoint_binding(entry, destination, minimum):
-    net = Network(("A", "B"), (0,), (1,), (2,), (1,))
-    units = UnitsSettings(1)
-    prepared = ng_prepare(net, units=units)
-    mesh = ng.Mesh("m", 1, ng.DistributedTE(min_unreserved_bandwidth=minimum))
-    flow = ng.Flow((0,), (destination,))
-    declaration = Demand("d", 1, flow, mesh)
-    if entry == "prepare-demand":
-
-        def run():
-            return ng_prepare(net, units=units, demands={"r": (declaration,)})
-
-        path = ("demands", "r", 0)
-    else:
-        query = CapacityQuery((flow,), mesh, design_demand=1)
-        if entry.startswith("prepare"):
-
-            def run():
-                return ng_prepare(net, units=units, queries=(query,))
-
-            path = ("queries", 0)
-        else:
-
-            def run():
-                return query.run(prepared)
-
-            path = ("query",)
-    if minimum:
-        with pytest.raises(ng.UnitRangeError) as caught:
-            run()
-        assert caught.value.path == (
-            *path,
-            "forwarding",
-            "routing",
-            "min_unreserved_bandwidth",
-        )
-        assert caught.value.units == minimum
-    elif destination == 2:
-        with pytest.raises(ng.InputError) as caught:
-            run()
-        base = ("flows",) if entry in ("prepare-demand", "bind") else ("pairs", 0)
-        assert caught.value.path == (*path, *base, "destinations", 0)
-    else:
-        assert run() is not None
 
 
 def test_untyped_native_validation_error_is_not_classified_by_its_message(monkeypatch):

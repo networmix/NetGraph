@@ -14,18 +14,14 @@ from functools import cache, cached_property
 from typing import (
     TYPE_CHECKING,
     ClassVar,
-    Generic,
     Literal,
-    TypeAlias,
     TypeVar,
     dataclass_transform,
 )
 
 import netgraph_core as ngc
 from netlab_model import (
-    DeliveredByPathCost,
     ForwardingFailure,
-    MarginalCurve,
     PlacementTotals,
 )
 
@@ -34,20 +30,12 @@ from ngraph.model._typed_network import DirectedLink
 from ngraph.utils.values import Number
 
 if TYPE_CHECKING:
-    import numpy as np
-    from numpy.typing import NDArray
-
-    from ngraph.analysis.capacity import CapacityQuery
     from ngraph.analysis.cases import Case
     from ngraph.analysis.controller import ControllerSetup, DestinationTable
     from ngraph.analysis.demands import _Expansion
-    from ngraph.analysis.first_hops import FirstHops
     from ngraph.analysis.flow_results import (
         PlacementAnalysis,
-        TunnelPlan,
     )
-    from ngraph.analysis.meshes import MeshInstall
-    from ngraph.analysis.preparation import Prepared
     from ngraph.analysis.topology import _Topology
     from ngraph.model.demand import DemandPolicy, Flow, ForwardingModel, Mesh
 
@@ -484,73 +472,6 @@ class UnitsReport(_ResultRecord):
         return replace(self, weight_approximations=(*self.weight_approximations, *new))
 
 
-@_record
-class OutputSelection(_ResultRecord):
-    """The optional outputs an analysis was asked for: native flags, cost reports and
-    details.
-    """
-
-    native: ngc.OutputOptions
-    """The user's native output flags; internal report requests are not echoed."""
-    cost_distribution: bool
-    """Whether the capacity calculation requests cost reports."""
-    details: bool = False
-    """Whether the capacity calculation requests native details."""
-
-
-@_record
-class AnalysisMetadata(_ResultRecord):
-    """How many workers an analysis used."""
-
-    workers: int
-
-
-CostReport: TypeAlias = DeliveredByPathCost | MarginalCurve
-"""A cost report: delivered units per path cost, or a marginal cost curve."""
-
-CostUnavailableReason: TypeAlias = Literal["mixed_cost_dag", "unsupported_model"]
-"""Why a requested capacity cost report is unavailable:
-``mixed_cost_dag`` (a pinned DAG whose routes differ in cost) or
-``unsupported_model`` (the model's delivery cannot be attributed to path costs).
-"""
-
-
-@_record
-class _CapacityRow(_ResultRecord):
-    """One capacity answer between a source and a destination group: its native result
-    and optional reports.
-    """
-
-    id: str
-    endpoints: Endpoints
-    result: ngc.PlacementResult
-    pool: PoolMetadata | None
-    cost_distribution: CostReport | None
-    unavailable_outputs: Mapping[Literal["cost_distribution"], CostUnavailableReason]
-    _topology: _Topology | None = field(default=None, compare=False, repr=False)
-    _first_hops: FirstHops | None = field(default=None, compare=False, repr=False)
-    _mesh_install: MeshInstall | None = field(default=None, compare=False, repr=False)
-    _mesh_plan: TunnelPlan | None = field(default=None, compare=False, repr=False)
-    _allowed: NDArray[np.bool_] | None = field(default=None, compare=False, repr=False)
-
-
-@_record
-class _SelfPair(_ResultRecord):
-    """A node paired with itself in a capacity question; its capacity is 0."""
-
-    kind: ClassVar[Literal["self"]] = "self"
-    """The record kind, a fixed tag."""
-    id: str
-    """The row's stable identifier within its analysis."""
-    node: str
-    """The node that is both source and target."""
-    capacity_units: ClassVar[Literal[0]] = 0
-    """Always 0: a node's capacity to itself is not a question."""
-
-
-RowT = TypeVar("RowT")
-
-
 class Termination(IntEnum):
     """Outcome of one row in a flow analysis.
 
@@ -563,11 +484,6 @@ class Termination(IntEnum):
     NO_ROUTE = 1
     EXHAUSTED = 2
     NO_ACTIVE_WEIGHT = 3
-
-
-StateName: TypeAlias = Literal["converged", "stale", "repair"]
-# The order in which a case computes and reports its states.
-STATE_ORDER: tuple[StateName, ...] = ("converged", "stale", "repair")
 
 
 @_record
@@ -587,65 +503,6 @@ class DeadCap(_ResultRecord):
     """The root group's index in the tree."""
     cap: Fraction
     """The group's fixed cap: its share of the router's traffic (a fraction)."""
-
-
-@_record
-class CaseState(_ResultRecord, Generic[RowT]):
-    """One state of a case: its rows and totals, or its forwarding failure.
-
-    ``dead_caps`` lists the dead root groups of a group-scope demand set in the
-    converged and repair states; it is None elsewhere.
-    """
-
-    rows: tuple[RowT, ...]
-    totals: PlacementTotals | None
-    failure: ForwardingFailure | None = None
-    dead_caps: tuple[DeadCap, ...] | None = None
-
-
-@_record
-class CaseResult(_ResultRecord, Generic[RowT]):
-    """One failure case and its states, by name."""
-
-    case: FailureCase
-    states: Mapping[StateName, CaseState[RowT]]
-
-
-class _PreparedResult(_ResultRecord):
-    """An analysis using the preparation's unit and report.
-
-    A later-bound demand set adds its controller weight approximations.
-    """
-
-    __slots__ = ()
-    prepared: Prepared
-
-    @property
-    def _topology(self) -> _Topology:
-        return self.prepared._topology
-
-    @property
-    def units_report(self) -> UnitsReport:
-        report = self.prepared.units_report
-        # A demand set bound after preparation brings its own approximations.
-        demands = getattr(getattr(self, "query", None), "demands", None)
-        if demands is None:
-            return report
-        return report.with_approximations(
-            approximations(self.prepared.rosters[demands])
-        )
-
-
-@_record
-class _CapacityCapture(_PreparedResult):
-    """The capacity query and one result per failure case."""
-
-    kind: ClassVar[Literal["capacity"]] = "capacity"
-    prepared: Prepared
-    metadata: AnalysisMetadata
-    outputs: OutputSelection
-    cases: tuple[CaseResult[_CapacityRow | _SelfPair], ...]
-    query: CapacityQuery
 
 
 _ScaleStop = Literal["resolution", "up_to", "offer_range", "unbounded"]

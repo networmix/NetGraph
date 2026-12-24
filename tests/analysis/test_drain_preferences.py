@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 
 import ngraph as ng
-from ngraph.analysis.capacity import CapacityQuery, _run_capacity
+from ngraph.analysis.capacity import CapacityQuery, max_flows
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network
@@ -36,24 +36,12 @@ def test_mesh_uses_the_cheapest_clear_tail_first(model):
         outputs=ng.Outputs(loads=True, cost_distribution=True),
         workers=1,
     )
-    measured = CapacityQuery((flow,), model, offer=8, design_demand=8).run(
-        prep,
-        cases=(case,),
-        outputs=ng.Outputs(edge_flows=True, cost_distribution=True),
-        workers=1,
-    )
-    assert placed.delivered.tolist() == measured.delivered.tolist() == [[8]]
-    expected = [[8, 0], [0, 0], [0, 0]]
-    assert (
-        placed.outputs.loads[0].tolist()
-        == measured.outputs.edge_flows.links[0, 0].tolist()
-        == expected
-    )
-    for analysis in (placed, measured):
-        assert [
-            (item.physical_path_cost, item.delivered_units)
-            for item in analysis.outputs.cost_distribution[0, 0].bins
-        ] == [(1, 8)]
+    assert placed.delivered.tolist() == [[8]]
+    assert placed.outputs.loads[0].tolist() == [[8, 0], [0, 0], [0, 0]]
+    assert [
+        (item.physical_path_cost, item.delivered_units)
+        for item in placed.outputs.cost_distribution[0, 0].bins
+    ] == [(1, 8)]
 
 
 @pytest.mark.parametrize("offer", [6, 8])
@@ -93,55 +81,22 @@ def test_te_marks_delivery_at_a_tail_but_not_transit(model, offer, outgoing_mark
     replay = installed._run(outputs=ng.Outputs(loads=True), workers=1)
     assert replay.delivered.tolist() == [[offer]]
     assert replay.outputs.loads[0, :, 0].tolist() == installed_loads
-    measured = CapacityQuery(
-        (flow,),
-        model,
-        offer=offer,
-        design_demand=offer if isinstance(model, ng.Mesh) else None,
-    ).run(
-        prep,
-        cases=(case,),
-        outputs=ng.Outputs(edge_flows=True, forwarding=True),
-        workers=1,
-    )
-    assert measured.delivered.tolist() == [[offer]]
-    assert measured.outputs.edge_flows.links[0, 0, :, 0].tolist() == expected
-    (installed_capacity,) = measured.outputs.forwarding
-    if not controlled_mesh:
-        if model is _TE_MODELS[0]:
-            # Scalar capacity and controlled placement can number the same
-            # installed paths in different orders. IDs belong to each program.
-            def forwarding(program):
-                return {
-                    replace(tunnel, entry_id=0, local_index=0)
-                    for tunnel in program.tunnels
-                }
-
-            (cap_program,) = installed_capacity.programs
-            (placed_program,) = installed.programs
-            assert cap_program.sources == placed_program.sources
-            assert cap_program.destinations == placed_program.destinations
-            assert cap_program.source_weights == placed_program.source_weights
-            assert forwarding(cap_program) == forwarding(placed_program)
-        else:
-            assert installed_capacity.programs == installed.programs
 
 
-def test_mesh_capacity_prefers_an_unmarked_tail_at_the_same_admission():
+def test_mesh_prefers_an_unmarked_tail_at_the_same_admission():
     net = Network(("A", "B", "C"), (0, 0), (1, 2), (10, 10), (1, 2))
     flow = ng.Flow((0,), (1, 2))
     mesh = ng.Mesh("m", 1, ng.CentralizedTE("optimized"), admission="none")
-    p = ng_prepare(net, units=UnitsSettings(1))
-    analysis = CapacityQuery((flow,), mesh, offer=8, design_demand=8).run(
+    demand = Demand("d", 8, flow, mesh)
+    p = ng_prepare(net, demands={"d": (demand,)}, units=UnitsSettings(1))
+    analysis = PlacementQuery("d").run(
         p,
         cases=(ng.Case(), ng.Case(last_resort=ng.Elements(nodes=(1,)))),
-        outputs=ng.Outputs(edge_flows=True, plan=True),
+        outputs=ng.Outputs(edge_flows=True),
         workers=1,
     )
     assert analysis.delivered.tolist() == [[8], [8]]
     assert analysis.outputs.edge_flows.links[:, 0, :, 0].tolist() == [[8, 0], [0, 8]]
-    # One LSP to each tail is laid in both cases; only the load moves.
-    assert [plan.total_tunnel_cost for plan in analysis.outputs.plan[:, 0]] == [3, 3]
 
 
 def test_te_delivery_attachment_does_not_change_physical_readings():
@@ -168,45 +123,38 @@ def test_te_delivery_attachment_does_not_change_physical_readings():
         residual=True,
     )
     delivery = ng.Case(capacities={ng.DirectedLink(2, 1): 6})
-    for query in (
-        PlacementQuery("d"),
-        CapacityQuery((flow,), model, offer=9),
-    ):
-        result = query.run(prep, cases=(case,), outputs=opts, workers=1)
-        assert result.delivered.tolist() == [[9]]
-        assert result.outputs.edge_flows.links[0, 0, :, 0].tolist() == [0, 9, 6]
-        assert result.outputs.edge_flows.ingress is None
-        assert result.outputs.residual.links[0, 0, :, 0].tolist() == [10, 1, 0]
-        assert result.outputs.saturated_boundary_edges[0, 0] == (ng.DirectedLink(2, 1),)
-        assert result.outputs.cost[0, 0] == 6 * 5 + 3 * 2
-        report = result.outputs.cost_distribution[0, 0]
-        if isinstance(query, PlacementQuery):
-            assert [
-                (item.cost, item.physical_path_cost, item.delivered_units)
-                for item in report.bins
-            ] == [(2, 2, 3), (5, 5, 6)]
-        else:
-            assert [(item.marginal_cost, item.units) for item in report.bins] == [
-                (5, 6),
-                (2, 3),
-            ]
-        (installed,) = result.outputs.forwarding
-        (program,) = installed.programs
-        assert program.destinations == (1, 2)
-        assert {item.destination: item.path_cost for item in program.tunnels} == {
-            1: 2,
-            2: 5,
-        }
-        if isinstance(query, CapacityQuery):
-            replay = _run_capacity(
-                prep, query, (case,), ng.Outputs(cost=True), 1, deliveries=(delivery,)
-            )
-        else:
-            replay = installed._run(
-                cases=(delivery,), outputs=ng.Outputs(cost=True), workers=1
-            )
-        assert replay.delivered.tolist() == [[9]]
-        assert replay.outputs.cost[0, 0] == 36
+    result = PlacementQuery("d").run(prep, cases=(case,), outputs=opts, workers=1)
+    assert result.delivered.tolist() == [[9]]
+    assert result.outputs.edge_flows.links[0, 0, :, 0].tolist() == [0, 9, 6]
+    assert result.outputs.edge_flows.ingress is None
+    assert result.outputs.residual.links[0, 0, :, 0].tolist() == [10, 1, 0]
+    assert result.outputs.saturated_boundary_edges[0, 0] == (ng.DirectedLink(2, 1),)
+    assert result.outputs.cost[0, 0] == 6 * 5 + 3 * 2
+    assert [
+        (item.cost, item.physical_path_cost, item.delivered_units)
+        for item in result.outputs.cost_distribution[0, 0].bins
+    ] == [(2, 2, 3), (5, 5, 6)]
+    (installed,) = result.outputs.forwarding
+    (program,) = installed.programs
+    assert program.destinations == (1, 2)
+    assert {item.destination: item.path_cost for item in program.tunnels} == {
+        1: 2,
+        2: 5,
+    }
+    replay = installed._run(cases=(delivery,), outputs=ng.Outputs(cost=True), workers=1)
+    assert replay.delivered.tolist() == [[9]]
+    assert replay.outputs.cost[0, 0] == 36
+
+    # A maximum flow takes the free direction to B as well, at the same readings.
+    flow_opts = replace(opts, cost=False, forwarding=False)
+    for deliveries in ((), (delivery,)):
+        (((row,), _),) = max_flows(
+            prep, CapacityQuery((flow,)), (case,), flow_opts, 1, deliveries
+        )
+        carried = row.result.edge_flows[row.topology.link_edges]
+        assert row.result.delivered == 10 and carried[:, 0].tolist() == [0, 10, 6]
+        assert row.total_cost == 6 * 5 + 4 * 2
+        assert row.result.edge_drops in ([], ())
 
 
 @pytest.mark.parametrize(
@@ -252,14 +200,23 @@ def test_marked_tail_uses_fixed_setup_or_free_rearrangement(forwarding):
     else:
         assert placed.delivered.tolist() == [[20], [20]]
         assert placed.outputs.loads.tolist() == [expected] * 2
-    measured = CapacityQuery(
-        (flow,),
-        forwarding,
-        offer=20,
-        design_demand=20 if isinstance(forwarding, ng.Mesh) else None,
-    ).run(prep, cases=cases, outputs=ng.Outputs(edge_flows=True), workers=1)
-    assert measured.delivered.tolist() == [[20], [20]]
-    assert measured.outputs.edge_flows.links[:, 0].tolist() == [expected] * 2
+
+
+def test_marked_directions_send_a_mesh_to_the_tail_with_a_clear_path():
+    # Both paths to B cross a marked direction, and the path to C has room for 6.
+    net = Network(("S", "B", "C"), (0, 0), (1, 2), (10, 6), (1, 2))
+    mesh = ng.Mesh("m", 2, ng.CentralizedTE("optimized"), admission="none")
+    demand = Demand("d", 8, ng.Flow((0,), (1, 2)), mesh)
+    prep = ng_prepare(net, demands={"d": (demand,)}, units=UnitsSettings(1))
+    marked = ng.Elements(edges=(ng.DirectedLink(0, 0),))
+    result = PlacementQuery("d").run(
+        prep,
+        cases=(ng.Case(), ng.Case(last_resort=marked)),
+        outputs=ng.Outputs(loads=True),
+        workers=1,
+    )
+    assert result.delivered.tolist() == [[8], [8]]
+    assert result.outputs.loads[:, :, 0].tolist() == [[8, 0], [2, 6]]
 
 
 @pytest.mark.parametrize(

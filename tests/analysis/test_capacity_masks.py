@@ -3,12 +3,10 @@
 import pytest
 
 from ngraph import Flow, Outputs
-from ngraph.analysis.capacity import CapacityQuery
 from ngraph.model._typed_network import Network
 from tests.conftest import make_asymmetric_diamond
 from tests.controller.helpers import physical_case
-from tests.forwarding_inputs import OPTIMIZED
-from tests.prepared import link_columns, prepare_network
+from tests.prepared import MaxFlow, link_columns, prepare_network
 
 
 def _prepare(network, **exclusions):
@@ -22,7 +20,7 @@ def _pair(prepared, source, target):
 
 def _result(prepared, *, nodes=(), links=(), costs=False, source="A", target="D"):
     case = physical_case(prepared, links=links, nodes=nodes)
-    return CapacityQuery((_pair(prepared, source, target),), OPTIMIZED).run(
+    return MaxFlow((_pair(prepared, source, target),)).run(
         prepared, cases=(case,), workers=1, outputs=Outputs(cost_distribution=costs)
     )
 
@@ -63,8 +61,7 @@ class TestDisabledNodes:
         )
         assert row.delivered[0, 0] == 3
         assert [
-            (bin.marginal_cost, bin.units)
-            for bin in row.outputs.cost_distribution[0, 0].bins
+            (bin.marginal_cost, bin.units) for bin in row.cost_distribution(0, 0).bins
         ] == [(4, 3)]
 
 
@@ -104,8 +101,7 @@ class TestDisabledLinks:
         )
         assert row.delivered[0, 0] == 3
         assert [
-            (bin.marginal_cost, bin.units)
-            for bin in row.outputs.cost_distribution[0, 0].bins
+            (bin.marginal_cost, bin.units) for bin in row.cost_distribution(0, 0).bins
         ] == [(4, 3)]
 
 
@@ -140,10 +136,9 @@ class TestPairwiseMode:
             (5, 5, 5, 5),
             (1, 1, 1, 1),
         )
-        value = CapacityQuery((Flow((0,), (3,)), Flow((0,), (4,))), OPTIMIZED).run(
+        value = MaxFlow((Flow((0,), (3,)), Flow((0,), (4,)))).run(
             _prepare(network, excluded_nodes=(1,)), workers=2
         )
-        assert value.rows == (Flow((0,), (3,)), Flow((0,), (4,)))
         assert value.delivered.tolist() == [[5, 5]]
 
 

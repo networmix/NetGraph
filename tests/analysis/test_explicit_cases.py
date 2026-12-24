@@ -1,6 +1,5 @@
 """Caller-ordered exclusion cases on one plain or pooled preparation."""
 
-from dataclasses import replace
 from pickle import dumps, loads
 from unittest.mock import Mock
 
@@ -16,17 +15,14 @@ from ngraph import (
     Outputs,
     ShortestPaths,
     SyntheticIngress,
-    UnitRangeError,
 )
 from ngraph.analysis import capacity as capacity_module
 from ngraph.analysis import placement
-from ngraph.analysis.capacity import CapacityQuery
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network
 from ngraph.model.demand import Demand
-from tests.forwarding_inputs import OPTIMIZED
-from tests.prepared import prepare, prepare_network
+from tests.prepared import MaxFlow, prepare, prepare_network
 
 
 @pytest.fixture
@@ -36,8 +32,8 @@ def parallel():
     return prepare(net, demands={"d": (row,)}, units=UnitsSettings(1))
 
 
-def capacity_query(**fields):
-    return CapacityQuery((Flow((0,), (1,)),), OPTIMIZED, **fields)
+def capacity_query():
+    return MaxFlow((Flow((0,), (1,)),))
 
 
 def test_capacity_order_direction_and_mask_composition(parallel):
@@ -46,7 +42,6 @@ def test_capacity_order_direction_and_mask_composition(parallel):
     requested = [Case(links=excluded), Case(), Case(links=[small])]
     query = capacity_query()
     excluded.clear()
-    cases = tuple(requested)
     analysis = query.run(
         parallel,
         cases=requested,
@@ -56,28 +51,24 @@ def test_capacity_order_direction_and_mask_composition(parallel):
         ),
     )
     requested.clear()
-    assert analysis.workers == 1
-    assert analysis.cases == cases
     assert analysis.delivered[:, 0].tolist() == [2, 12, 10]
     for i, flows in enumerate(((2, 0), (2, 10), (0, 10))):
-        assert analysis.outputs.edge_flows.links[i, 0].tolist() == [
+        assert analysis.links("edge_flows")[i, 0].tolist() == [
             [units, 0] for units in flows
         ]
         assert sum(
             parallel.network.link_capacity[edge.link, 0]
-            for edge in analysis.outputs.min_cut[i, 0]
+            for edge in analysis.edges("min_cut")[i, 0]
         ) == sum(flows)
         assert [
-            (b.marginal_cost, b.units)
-            for b in analysis.outputs.cost_distribution[i, 0].bins
+            (b.marginal_cost, b.units) for b in analysis.cost_distribution(i, 0).bins
         ] == [(1, sum(flows))]
 
     directed = Case(edges=[DirectedLink(large, 0)])
     cases = (directed, directed, Case(nodes=[0]))
     masked = query.run(parallel, cases=cases)
     assert masked.delivered[:, 0].tolist() == [2, 2, 0]
-    assert masked.cases == cases
-    reverse = replace(query, pairs=(Flow((1,), (0,)),)).run(parallel, cases=cases)
+    reverse = MaxFlow((Flow((1,), (0,)),)).run(parallel, cases=cases)
     assert reverse.delivered[:, 0].tolist() == [12, 12, 0]
     disabled = prepare_network(
         Network(("A", "B"), (0, 0), (1, 1), (2, 10), (1, 1)),
@@ -116,12 +107,12 @@ def test_refuse_at_the_first_path_before_solving(kind, parallel, monkeypatch):
     bound = "d"
     analyse, module, solver = {
         "capacity": (
-            lambda p, cases: capacity_query().run(p, cases=cases),
+            lambda p, cases: capacity_query().run(p, cases=cases).rows,
             capacity_module,
-            "evaluate",
+            "_solve",
         ),
         "placement": (
-            lambda p, cases: PlacementQuery(bound).run(p, cases=cases, workers=2),
+            lambda p, cases: PlacementQuery(bound).run(p, cases=cases, workers=2).cases,
             placement,
             "_compute_case",
         ),
@@ -169,16 +160,9 @@ def test_refuse_at_the_first_path_before_solving(kind, parallel, monkeypatch):
             assert type(error.value) is error_type
             assert error.value.path == ("cases", *path)
             assert error.value.reason and error.value.value == value
-        assert analyse(parallel, ()).cases == ()
+        assert analyse(parallel, ()) == ()
         forbidden.assert_not_called()
-    assert len(analyse(parallel, (Case(),)).cases) == 1
-
-
-def test_shared_offer_range_precedes_case_references(parallel):
-    with pytest.raises(UnitRangeError) as error:
-        capacity_query(offer=2**62).run(parallel, cases=[Case(links=[2])])
-    assert error.value.path == ("query", "offer")
-    assert error.value.units == 2**62
+    assert len(analyse(parallel, (Case(),))) == 1
 
 
 @pytest.mark.parametrize("error_type", [InputError, InputTypeError])

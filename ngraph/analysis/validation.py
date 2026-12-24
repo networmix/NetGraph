@@ -1,30 +1,8 @@
 """Input checks before solving on the prepared graph."""
 
-from typing import TYPE_CHECKING
-
 import netgraph_core as ngc
 
 from ngraph._errors import InputError
-
-if TYPE_CHECKING:
-    from ngraph.analysis.flow_results import Outputs
-
-
-def check_capacity_readings(outputs: "Outputs") -> None:
-    """Reject placement-only readings of independent capacity pairs."""
-    if outputs.delay_distribution:
-        raise InputError(
-            ("outputs", "delay_distribution"),
-            "independent capacity pairs have no delivered path delay reading",
-            True,
-        )
-    if outputs.loads:
-        raise InputError(
-            ("outputs", "loads"),
-            "rows are independent here; read edge_flows per row",
-            True,
-        )
-
 
 def check_config(config: ngc.FlowPolicyConfig, heads: int = 0) -> None:
     """Check configuration combinations that depend on the bound head set."""

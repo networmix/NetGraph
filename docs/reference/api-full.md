@@ -244,28 +244,6 @@ Why a requested reading does not have a value.
 
 - `reason` (Literal['inapplicable', 'failed', 'mixed_cost_dag', 'unsupported_model'])
 
-### ngraph.CapacityAnalysis
-
-Independent capacity answers indexed by case and endpoint pair.
-
-**Attributes:**
-
-- `q` (Fraction)
-- `cases` (tuple[Case, ...])
-- `workers` (int)
-- `failed` (NDArray[np.bool_])
-- `failures` (Mapping[int, ForwardingFailure])
-- `admission` (tuple[Literal['controlled', 'none'], ...])
-- `requested` (NDArray[np.int64])
-- `admitted` (NDArray[np.int64])
-- `delivered` (NDArray[np.int64])
-- `source_drops` (NDArray[np.int64])
-- `edge_drops` (NDArray[np.int64])
-- `termination` (NDArray[np.int8])
-- `ingress` (tuple[SyntheticIngress, ...])
-- `outputs` (OutputValues)
-- `rows` (tuple[Flow, ...])
-
 ### ngraph.Case
 
 Exclude physical elements, reduce capacities or change routing preferences.

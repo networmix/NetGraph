@@ -79,8 +79,7 @@ def test_max_flow_question_is_cut_off_when_no_transit_route_is_left():
         answer = run(request, outputs=ng.Outputs(edge_flows=True))
         (study,) = nlm.attach(model, request, answer).studies
         assert study.value("flow", 0) == [expected]
-        assert isinstance(answer.native, ng.CapacityAnalysis)
-        assert answer.native.requested.tolist() == [[-1]]
+        assert answer.native is None
         senders = model.nodes.rows(["a", "x"])
         loads = study.loads(0, model.links.rows(["ax", "xb"]), pair=0)
         assert [row[sender] for row, sender in zip(loads, senders, strict=True)] == [

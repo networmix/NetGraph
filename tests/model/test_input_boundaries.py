@@ -17,14 +17,12 @@ from ngraph import (
     RouteSpec,
     ShortestPaths,
 )
-from ngraph.analysis.capacity import CapacityQuery
 from ngraph.analysis.max_scale import MaxScaleQuery
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network, RoutingDomain
 from ngraph.utils.values import frozen_json, json_copy
-from tests.forwarding_inputs import OPTIMIZED
-from tests.prepared import prepare
+from tests.prepared import MaxFlow, prepare
 
 PAIR = (Flow((0,), (1,)),)
 COLLECTIONS = [
@@ -116,40 +114,6 @@ def test_range_refusals_include_raw_values():
         prepare(1)
 
 
-def test_validated_inputs_are_not_checked_again_in_consumers(monkeypatch):
-    import importlib
-
-    module = importlib.import_module("ngraph.analysis.capacity")
-    original = module.physical_amount
-    calls = []
-
-    def counted(value, label, **kwargs):
-        calls.append(label)
-        return original(value, label, **kwargs)
-
-    monkeypatch.setattr(module, "physical_amount", counted)
-    module.CapacityQuery(
-        PAIR,
-        ForwardingModel(ShortestPaths()),
-        offer=2,
-        design_demand=3,
-    )
-    assert calls == [("offer",), ("design_demand",)]
-    workers = importlib.import_module("ngraph.analysis.workers")
-
-    def unexpected(*args, **kwargs):
-        raise AssertionError("a validated field was checked again")
-
-    monkeypatch.setattr(workers, "integer", unexpected)
-    assert workers.resolve_workers(2) == 2
-    assert workers.resolve_workers("auto") >= 1
-    topology = importlib.import_module("ngraph.analysis.topology")
-    monkeypatch.setattr(topology, "physical_amount", unexpected, raising=False)
-    network = Network(("s", "t"), (0,), (1,), (1,), (1,))
-    with pytest.raises(AttributeError, match="has no attribute"):
-        topology.compile_topology(network, 1)
-
-
 @pytest.mark.parametrize(
     "build,message",
     [
@@ -186,17 +150,10 @@ def test_object_type_refusals_keep_the_raw_value():
         MaxScaleQuery(1)
     assert str(error.value) == "demands: expected text, got 1"
 
-    with pytest.raises(TypeError) as error:
-        CapacityQuery(PAIR, forwarding=1)
-    assert (
-        str(error.value) == "query.forwarding: write a ForwardingModel or a Mesh, got 1"
-    )
-
 
 @pytest.mark.parametrize(
     "kind,field,expected",
     [
-        ("capacity", "outputs", "expected Outputs"),
         ("placement", "demands", "text"),
         ("placement", "outputs", "Outputs"),
     ],
@@ -204,9 +161,6 @@ def test_object_type_refusals_keep_the_raw_value():
 def test_object_field_type_refusals_keep_the_raw_value(kind, field, expected):
     demands = "empty"
     factories = {
-        "capacity": lambda **kw: CapacityQuery(PAIR, OPTIMIZED).run(
-            prepare(Network(("a", "b"), (), (), (), ())), **kw
-        ),
         "placement": lambda **kw: PlacementQuery(**({"demands": demands} | kw))
         if "outputs" not in kw
         else PlacementQuery(demands).run(
@@ -218,10 +172,7 @@ def test_object_field_type_refusals_keep_the_raw_value(kind, field, expected):
     if isinstance(error.value, InputTypeError):
         assert error.value.path == (field,)
         assert error.value.value == 1
-        assert (
-            str(error.value)
-            == f"{field}: {expected if kind == 'capacity' else 'expected ' + expected}, got 1"
-        )
+        assert str(error.value) == f"{field}: expected {expected}, got 1"
     else:
         expected_value = ", got 1"
         assert (
@@ -241,7 +192,7 @@ def test_object_field_type_refusals_keep_the_raw_value(kind, field, expected):
             lambda: RoutingDomain(1),
             "nodes: expected a collection, got 1",
         ),
-        (lambda: CapacityQuery(1, OPTIMIZED), "pairs: expected a collection, got 1"),
+        (lambda: MaxFlow(1), "pairs: expected a collection, got 1"),
     ],
 )
 def test_record_field_type_refusals_keep_the_raw_value(build, message):

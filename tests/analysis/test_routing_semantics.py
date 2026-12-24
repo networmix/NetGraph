@@ -6,12 +6,13 @@ import netgraph_core as ngc
 import pytest
 
 from ngraph import Case, Flow, Outputs
-from ngraph.analysis.capacity import CapacityQuery
+from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
+from ngraph.model.demand import Demand
 from tests.controller.helpers import labels
 from tests.forwarding_inputs import declared
 from tests.placement_fixture import demand, matrix, network_of
-from tests.prepared import prepare
+from tests.prepared import MaxFlow, prepare
 
 
 def _parallel(capacities=(10, 30, 50), costs=(1, 1, 1)):
@@ -56,43 +57,22 @@ def _capacity(prepared, model, *, costs=False, exclude=None):
     cases = (
         (Case(),) if exclude is None else (Case(), Case(nodes=(names.index(exclude),)))
     )
-    value = CapacityQuery(
-        (Flow((names.index("S"),), (names.index("T"),)),), declared(_config(model))
-    ).run(prepared, cases=cases, workers=1, outputs=Outputs(cost_distribution=costs))
-    return value
-
-
-class TestECMPvsWCMPSemantics:
-    def test_ecmp_equal_split_on_unbalanced_paths(self):
-        row = _capacity(_prepare(_parallel()), "ecmp", costs=True)
-        assert row.delivered[-1, 0] == 30
-        assert [
-            (bin.cost, bin.delivered_units)
-            for bin in row.outputs.cost_distribution[-1, 0].bins
-        ] == [(2, 30)]
-
-    def test_wcmp_proportional_split_on_unbalanced_paths(self):
-        assert _capacity(_prepare(_parallel()), "wcmp").delivered[-1, 0] == 90
-
-    def test_ecmp_vs_wcmp_utilization_gap(self):
-        prepared = _prepare(_parallel())
-        assert _capacity(prepared, "ecmp").delivered[-1, 0] == 30
-        assert _capacity(prepared, "wcmp").delivered[-1, 0] == 90
+    flow = Flow((names.index("S"),), (names.index("T"),))
+    outputs = Outputs(cost_distribution=costs)
+    if model == "controller":
+        return MaxFlow((flow,)).run(prepared, cases=cases, outputs=outputs)
+    # An offer above every cut asks for the most that the routes admit.
+    demand = Demand("d", 1000, flow, forwarding=declared(_config(model)))
+    loaded = prepare(prepared.network, demands={"d": (demand,)}, units=UnitsSettings(1))
+    return PlacementQuery("d").run(loaded, cases=cases, workers=1, outputs=outputs)
 
 
 class TestShortestAndController:
-    def test_shortest_models_use_only_lowest_cost_support(self):
-        prepared = _prepare(_multi_tier())
-        assert _capacity(prepared, "ecmp").delivered[-1, 0] == 40
-        assert _capacity(prepared, "wcmp").delivered[-1, 0] == 60
-        assert _capacity(prepared, "shortest_controller").delivered[-1, 0] == 60
-
     def test_controller_uses_all_available_path_costs(self):
         row = _capacity(_prepare(_multi_tier()), "controller", costs=True)
         assert row.delivered[-1, 0] == 150
         assert [
-            (bin.marginal_cost, bin.units)
-            for bin in row.outputs.cost_distribution[-1, 0].bins
+            (bin.marginal_cost, bin.units) for bin in row.cost_distribution(-1, 0).bins
         ] == [(10, 60), (20, 90)]
 
 
@@ -119,10 +99,6 @@ class TestCapacityBlindShortest:
         assert _capacity(prepared, model).delivered[-1, 0] == 1
         assert _capacity(prepared, "controller").delivered[-1, 0] == 101
 
-    @pytest.mark.parametrize("model,expected", [("ecmp", 30), ("wcmp", 90)])
-    def test_unbalanced_paths(self, model, expected):
-        assert _capacity(_prepare(_parallel()), model).delivered[-1, 0] == expected
-
     def test_available_detour_requires_controller_model(self):
         prepared = _prepare(_parallel((1, 100), (1, 2)))
         assert _capacity(prepared, "controller").delivered[-1, 0] == 101
@@ -142,7 +118,7 @@ class TestAccountingValidation:
         if model == "controller":
             actual = [
                 (bin.marginal_cost, bin.units)
-                for bin in row.outputs.cost_distribution[-1, 0].bins
+                for bin in row.cost_distribution(-1, 0).bins
             ]
         else:
             actual = [

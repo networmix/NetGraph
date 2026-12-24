@@ -13,7 +13,6 @@ import ngraph as t3api
 import ngraph.analysis.capacity as capacity_module
 import ngraph.analysis.placement as placement_module
 from ngraph import Case, Flow, Outputs
-from ngraph.analysis.capacity import CapacityQuery
 from ngraph.analysis.cases import resolve_cases
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.topology import _intersect_exclusions
@@ -21,8 +20,8 @@ from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network
 from ngraph.model.demand import Demand
 from ngraph.results import FailureCase
-from tests.forwarding_inputs import OPTIMIZED, declared
-from tests.prepared import link_columns, prepare, prepare_network
+from tests.forwarding_inputs import declared
+from tests.prepared import MaxFlow, link_columns, prepare, prepare_network
 from tests.result_values import snapshot
 
 PAIR = (Flow((0,), (2,)),)
@@ -118,15 +117,13 @@ def test_detached_case_and_copy_do_not_retain_preparation():
 @pytest.mark.parametrize("nodes, expected", [((1,), 3), ((0, 1, 2), 0)])
 def test_failure_mask_preserves_capacity_results(workers, nodes, expected):
     prepared = triangle()
-    result = CapacityQuery(PAIR, OPTIMIZED).run(
+    result = MaxFlow(PAIR).run(
         prepared, cases=(BASELINE, Case(nodes=nodes)), workers=workers
     )
     assert result.delivered[:, 0].tolist() == [
         5,
         expected,
     ]
-    for completed in result.cases:
-        without_mask(completed)
 
 
 @pytest.mark.parametrize("te", [False, True])
@@ -197,9 +194,7 @@ def test_case_build_error_leaves_no_partial_analysis_and_retry_succeeds(
 
     def ask():
         if analysis == "capacity":
-            return CapacityQuery(PAIR, OPTIMIZED).run(
-                prepared, cases=cases, workers=workers
-            )
+            return MaxFlow(PAIR).run(prepared, cases=cases, workers=workers)
         return PlacementQuery("d").run(prepared, cases=cases, workers=workers)
 
     with monkeypatch.context() as context:
@@ -208,9 +203,10 @@ def test_case_build_error_leaves_no_partial_analysis_and_retry_succeeds(
         with pytest.raises(MemoryError, match="^mask b$"):
             ask()
     result = ask()
-    assert len(result.cases) == 3
-    for value in result.cases:
-        without_mask(value if isinstance(value, Case) else value.case)
+    assert len(result.rows if analysis == "capacity" else result.cases) == 3
+    if analysis == "placement":
+        for value in result.cases:
+            without_mask(value if isinstance(value, Case) else value.case)
 
 
 @pytest.mark.parametrize("analysis", ["capacity", "placement", "replay"])
@@ -249,7 +245,7 @@ def test_only_running_cases_hold_masks_and_results_retain_no_masks(
     monkeypatch.setattr(capacity_module, "_intersect_exclusions", observe)
     monkeypatch.setattr(placement_module, "_intersect_exclusions", observe)
     if analysis == "capacity":
-        result = CapacityQuery(PAIR, OPTIMIZED).run(
+        result = MaxFlow(PAIR).run(
             prepared,
             cases=cases,
             workers=workers,
@@ -269,10 +265,11 @@ def test_only_running_cases_hold_masks_and_results_retain_no_masks(
                 workers=workers,
                 outputs=Outputs(cost_distribution=True),
             )
-    assert len(result.cases) > workers
-    assert live == 0 and 0 < peak <= (1 if analysis == "capacity" else workers)
+    done = cases if analysis == "capacity" else result.cases
+    assert len(done) > workers
+    assert live == 0 and 0 < peak <= (2 if analysis == "capacity" else workers)
     assert snapshot(result)
-    for i, value in enumerate(result.cases):
+    for i, value in enumerate(done):
         record = value if isinstance(value, Case) else value.case
         pattern = record if isinstance(record, Case) else record.pattern
         without_mask(record)

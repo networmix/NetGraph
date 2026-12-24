@@ -2,17 +2,14 @@
 
 import pytest
 
-import ngraph as ng
 import ngraph as t3api
 from ngraph import Case, Flow, Outputs
-from ngraph.analysis.capacity import CapacityQuery
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model.demand import Demand
 from tests.controller.helpers import labels, physical_case
-from tests.forwarding_inputs import OPTIMIZED
 from tests.placement_fixture import network_of
-from tests.prepared import direction_name, prepare
+from tests.prepared import MaxFlow, direction_name, prepare
 
 
 @pytest.fixture
@@ -30,46 +27,26 @@ def source_destination_network():
 
 class TestCapacityAnalysis:
     def test_basic(self, source_destination_network):
-        value = CapacityQuery((Flow((0, 1), (2, 3)),), OPTIMIZED).run(
+        value = MaxFlow((Flow((0, 1), (2, 3)),)).run(
             source_destination_network, workers=1
         )
-        assert value.rows == (Flow((0, 1), (2, 3)),)
         assert value.delivered.tolist() == [[180]]
 
     def test_requested_costs_and_cut(self, source_destination_network):
-        value = CapacityQuery((Flow((0, 1), (2, 3)),), OPTIMIZED).run(
+        value = MaxFlow((Flow((0, 1), (2, 3)),)).run(
             source_destination_network,
             workers=1,
             outputs=Outputs(min_cut=True, cost_distribution=True),
         )
-        report = value.outputs.cost_distribution[0, 0]
+        report = value.cost_distribution(0, 0)
         assert value.delivered.tolist() == [[180]]
         assert report.kind == "marginal_curve"
         assert [(item.marginal_cost, item.units) for item in report.bins] == [(2, 180)]
         network = source_destination_network.network
         assert {
             (labels(network)[edge.link], direction_name(network, edge))
-            for edge in value.outputs.min_cut[0, 0]
+            for edge in value.edges("min_cut")[0, 0]
         } == {("datacenter1|router|0", "forward"), ("datacenter2|router|0", "forward")}
-
-    def test_pairwise_model(self, source_destination_network):
-        query = CapacityQuery(
-            tuple(Flow((s,), (t,)) for s in (0, 1) for t in (2, 3)),
-            ng.ForwardingModel(ng.ShortestPaths()),
-        )
-        value = query.run(source_destination_network, workers=2)
-        assert value.rows == tuple(query.pairs)
-        assert value.delivered.tolist() == [[100, 60, 80, 60]]
-
-    def test_unknown_parameter(self, source_destination_network):
-        with pytest.raises(TypeError, match="unexpected keyword argument"):
-            CapacityQuery((Flow((0, 1), (2, 3)),), OPTIMIZED, unknown_param=True)
-        assert (
-            CapacityQuery((Flow((0, 1), (2, 3)),), OPTIMIZED)
-            .run(source_destination_network, workers=1)
-            .delivered[0, 0]
-            == 180
-        )
 
 
 def _placement_prepared(

@@ -9,7 +9,6 @@ from netlab_model import PathCostBin, PathDelayBin
 
 import ngraph as ng
 from ngraph.analysis import delays
-from ngraph.analysis.capacity import CapacityQuery
 from ngraph.analysis.max_scale import MaxScaleQuery
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
@@ -573,23 +572,6 @@ def test_typed_scale_keeps_cost_bins_and_refusals():
         ]
         * 2
     )
-
-
-def test_delay_not_available_for_independent_capacity():
-    network = Network(tuple("ST"), (0,), (1,), (10,), (1,), link_delay=(1,))
-    p = _prepare(network, (0,), (1,), 1)
-    query = CapacityQuery(
-        (ng.Flow((0,), (1,)),), ng.ForwardingModel(ng.ShortestPaths())
-    )
-    assert query.run(p).outputs.delay_distribution is None
-    with pytest.raises(ng.InputError) as found:
-        query.run(p, outputs=DELAY)
-    assert found.value.path == ("outputs", "delay_distribution")
-    assert (
-        found.value.reason
-        == "independent capacity pairs have no delivered path delay reading"
-    )
-    assert found.value.value is True
 
 
 def test_documented_directional_link_delay():

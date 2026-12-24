@@ -46,28 +46,28 @@ def test_programs_and_cost_helpers_stay_unloaded_until_needed():
         """
 import sys
 from ngraph import (
-    CentralizedTE, Flow, Outputs,
+    Flow, Outputs,
     ForwardingModel, PinnedRoutes, RouteSpec, ShortestPaths,
 )
-from ngraph.analysis.capacity import CapacityQuery
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.model._typed_network import Network
 from ngraph.model.demand import Demand
 from ngraph.analysis.units import UnitsSettings
-from tests.prepared import prepare
+from tests.prepared import MaxFlow, prepare
 assert "ngraph.analysis.programs" not in sys.modules
 assert "ngraph.analysis.costs" not in sys.modules
 n = Network(("A", "B"), (0,), (1,), (8,), (1,))
 d = Demand("d", 2, Flow((0,), (1,)), ForwardingModel(ShortestPaths()))
 p = prepare(n, demands={"d": (d,)}, units=UnitsSettings(1))
 assert "ngraph.analysis.programs" not in sys.modules
-query = CapacityQuery((Flow((0,), (1,)),), ForwardingModel(CentralizedTE("optimized")))
-assert query.run(p, workers=1).delivered[0, 0] == 8
+costs = Outputs(cost_distribution=True)
+flow = MaxFlow((Flow((0,), (1,)),)).run(p, outputs=costs)
+assert flow.delivered[0, 0] == 8 and flow.cost_distribution().bins
 assert PlacementQuery("d").run(p, workers=1).delivered[0, 0] == 2
 assert "ngraph.analysis.programs" not in sys.modules
 assert "ngraph.analysis.costs" not in sys.modules
-costs = query.run(p, workers=1, outputs=Outputs(cost_distribution=True))
-assert costs.outputs.cost_distribution[0, 0] is not None
+placed = PlacementQuery("d").run(p, workers=1, outputs=costs)
+assert placed.outputs.cost_distribution[0, 0] is not None
 assert "ngraph.analysis.costs" in sys.modules
 model = ForwardingModel(PinnedRoutes(("r",)), routes={"r": RouteSpec(nodes=(0, 1))})
 compiled = prepare(n, demands={"d": (Demand("d", 2, d.flows, forwarding=model),)})

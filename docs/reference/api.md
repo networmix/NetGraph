@@ -278,6 +278,5 @@ the sending node. `answer.native` depends on the question.
 | Question | Native result |
 | --- | --- |
 | Computed placement | Healthy [`PlacementAnalysis`](api-full.md#ngraphplacementanalysis) |
-| Maximum flow | Healthy [`CapacityAnalysis`](api-full.md#ngraphcapacityanalysis) |
 | Maximum scale | One [`MaxScaleAnalysis`](api-full.md#ngraphmaxscaleanalysis) per case in study order |
-| Recorded table | `None` |
+| Maximum flow or recorded table | `None`; read the attached studies |

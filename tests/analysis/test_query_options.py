@@ -7,7 +7,6 @@ import pytest
 
 import ngraph as t3api
 from ngraph import Case, Flow, Outputs
-from ngraph.analysis.capacity import CapacityQuery
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network
@@ -84,60 +83,6 @@ def prepared(request):
     if request.param == "pooled":
         assert result.rosters["pool"]._topology.graph.num_nodes() == 4
     return result
-
-
-def excluded_node(prepared):
-    return 1
-
-
-@pytest.mark.timeout(120)
-def test_capacity_options(prepared):
-    for pairs, offer, cases, outputs, costs, details, workers in product(
-        (COMBINED, PAIRWISE),
-        (None, 3),
-        CASE_BATCHES,
-        OUTPUTS,
-        FLAGS,
-        FLAGS,
-        (1, 2),
-    ):
-        question = CapacityQuery(pairs, declared(ECMP), offer=offer)
-        selected = Outputs(
-            edge_flows=outputs.edge_flows,
-            residual=outputs.residual,
-            edge_reservations=outputs.edge_reservations,
-            saturated_boundary_edges=outputs.saturated_boundary_edges,
-            min_cut=outputs.min_cut,
-            by_source=outputs.by_source or details,
-            forwarding=outputs.program,
-            cost_distribution=costs,
-            by_tunnel=details,
-            plan=details,
-            calls=details,
-            drops_by_edge=details,
-        )
-        result = question.run(prepared, cases=cases, workers=workers, outputs=selected)
-        assert result.cases == cases and result.rows == pairs
-        assert result.delivered.shape == (len(cases), len(pairs))
-        assert result.workers == workers
-        for field in selected.__dataclass_fields__.keys() - {"reference_cost"}:
-            assert (getattr(result.outputs, field) is not None) is getattr(
-                selected, field
-            )
-
-    model = tunnel_model(2)
-    result = CapacityQuery(SINGLE, declared(model), offer=4, design_demand=4).run(
-        prepared, outputs=Outputs(plan=True)
-    )
-    assert result.outputs.plan[0, 0].design_demand == 4
-    if "pool" in prepared.rosters:
-        pooled = CapacityQuery(
-            SHARED,
-            t3api.Mesh(
-                "te-16", 16, t3api.CentralizedTE("optimized", prefer_headroom=True)
-            ),
-        ).run(prepared)
-        assert {edge.owner for edge in pooled.ingress} == {0}
 
 
 @pytest.mark.timeout(120)

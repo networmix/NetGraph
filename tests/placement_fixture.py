@@ -8,7 +8,7 @@ import netgraph_core as ngc
 import numpy as np
 
 from ngraph import Case, Flow, ForwardingModel, Outputs, ShortestPaths, Unavailable
-from ngraph.analysis.placement import PlacementQuery
+from ngraph.analysis.placement import PlacementQuery, remove_policies
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network
 from ngraph.model.demand import Demand
@@ -228,3 +228,15 @@ def named_flows(prepared, row):
         )
         if value
     }
+
+
+def replace_matrix(ledger, policies, requests, outputs=None):
+    """Remove the whole previous matrix, then submit all requests as one batch."""
+    remove_policies(policies)
+    actions = [
+        ngc.Replace(policy, request)
+        for policy, request in zip(policies, requests, strict=True)
+    ]
+    return tuple(
+        ngc.apply_actions(ledger, actions, mode=ngc.BatchMode.ORDERED, outputs=outputs)
+    )

@@ -179,20 +179,6 @@ def demand_amounts(demands, path: InputPath):
         yield from forwarding_amounts(demand.forwarding, (*at, "forwarding"))
 
 
-def question_inputs(query, path: InputPath):
-    """A capacity question's ordered physical operands, before binding."""
-    if query.offer is not None:
-        yield "offer", query.offer, (*path, "offer")
-    if query.design_demand is not None:
-        yield "design", query.design_demand, (*path, "design_demand")
-    yield from forwarding_amounts(query.forwarding, (*path, "forwarding"))
-
-
-def check_amounts(q: Number, inputs) -> None:
-    """Check all declared amounts at this quantum before binding their owner."""
-    amount_units_at(q, dict(enumerate(inputs)))
-
-
 _Amount = tuple[_InputKind, Number, InputPath]
 
 

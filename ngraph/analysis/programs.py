@@ -32,37 +32,6 @@ from ngraph.model.demand import (
 from ngraph.results import Endpoints
 
 
-def rebind_native_config(config, topology, previous):
-    """Rebind a native support DAG to a case graph's edge IDs."""
-    model = config.routing
-    if not isinstance(model, ngc.CentralizedTE) or model.support is None:
-        return config
-    support = model.support
-    if support.graph_uid() != previous.graph.uid():
-        raise ValueError("support belongs to another graph")
-    return ngc.FlowPolicyConfig(
-        routing=ngc.CentralizedTE(
-            source_allocation=model.source_allocation,
-            source_weights=None
-            if model.source_weights is None
-            else (
-                *model.source_weights,
-                *([0] * (topology.graph.num_nodes() - previous.graph.num_nodes())),
-            ),
-            support=dag_from_edges(
-                topology.graph,
-                tuple(
-                    topology._edge_id_by_ref[previous.edge_refs[edge]]
-                    for edge in support.via_edges()
-                ),
-            ),
-            tunnel_count=model.tunnel_count,
-            prefer_headroom=model.prefer_headroom,
-        ),
-        admission=config.admission,
-    )
-
-
 def directed_label(topology: _Topology, ref: DirectedLink) -> str:
     link = topology._link_label(ref.link)
     return f"{link} from {topology._public_names[ref.from_]}"

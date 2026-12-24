@@ -4,11 +4,9 @@ import numpy as np
 import pytest
 
 from ngraph import Flow
-from ngraph.analysis.capacity import CapacityQuery
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network
-from tests.forwarding_inputs import OPTIMIZED
-from tests.prepared import prepare
+from tests.prepared import MaxFlow, prepare
 
 
 @pytest.mark.parametrize("kind,stored", [(np.int64, int), (np.float32, float)])
@@ -19,7 +17,7 @@ def test_numpy_link_capacity_normalizes_at_construction_and_routes(kind, stored)
         and network.link_capacity[0, 0] == 10.0
     )
     prepared = prepare(network, units=UnitsSettings(1))
-    result = CapacityQuery((Flow((0,), (1,)),), OPTIMIZED).run(prepared, workers=1)
+    result = MaxFlow((Flow((0,), (1,)),)).run(prepared, workers=1)
     # One s-t link: its capacity is both a feasible flow and the source cut.
     assert result.delivered[0, 0] == 10
     assert type(prepared.network.link_capacity.tolist()[0][0]) is stored

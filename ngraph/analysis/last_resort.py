@@ -7,9 +7,6 @@ from heapq import heapify, heappop, heappush
 import netgraph_core as ngc
 import numpy as np
 
-from ngraph.analysis.topology import _case_topology
-from ngraph.analysis.units import LIMIT
-
 
 def te_config(config, marks, *, support=None):
     """Pass the case's directed marks to the native TE admission and cost rules."""
@@ -374,54 +371,4 @@ class ShortestRoutes:
             allowed,
             path_costs,
             selected,
-        )
-
-    def first_hop_topology(self, topology, allowed, selected):
-        """Realize the selected DAG for Core's implicit first-hop injection.
-
-        Core only offers this experiment with ShortestPaths. Give every edge
-        a positive difference of topological ranks so SPF keeps the full
-        installed DAG, even when its actual walk metrics differ.
-        """
-        ranks = {node: 0 for node in self.targets}
-        metrics = {}
-        for node in self.order:
-            if node in selected:
-                children = [
-                    (edge, ranks[int(self.ends[edge])]) for edge in selected[node]
-                ]
-                ranks[node] = max(rank for _, rank in children) + 1
-                metrics.update((edge, ranks[node] - rank) for edge, rank in children)
-        costs = topology.graph.edge_costs()
-        total = topology._cost_sum + sum(
-            cost - int(costs[edge]) for edge, cost in metrics.items()
-        )
-        # The temporary graph only routes on the selected DAG. If re-ranking
-        # would overflow the graph sum, lower the unused arcs to unit cost.
-        # Each retained rank difference is bounded by the node count, so
-        # the resulting sum fits within the Core graph's int32 dimensions.
-        weights = (
-            {edge: metrics.get(edge, 1) for edge in range(topology.graph.num_edges())}
-            if total >= LIMIT
-            else metrics
-        )
-        variant = _case_topology(topology, (), tuple(weights.items()))
-        positions = variant._edge_id_by_ref
-        route = np.ones(variant.graph.num_edges(), dtype=bool)
-        route[[positions[topology.edge_refs[edge]] for edge in metrics]] = False
-        removed = [
-            positions[topology.edge_refs[edge]]
-            for edge in np.flatnonzero(~allowed.edge_allowed())
-        ]
-        physical_mask = variant.graph.eligibility(
-            excluded_nodes=np.flatnonzero(~allowed.node_allowed()),
-            excluded_edges=removed,
-        )
-        return (
-            variant,
-            physical_mask,
-            ngc.Eligibility.intersect(
-                physical_mask,
-                variant.graph.eligibility(excluded_edges=np.flatnonzero(route)),
-            ),
         )

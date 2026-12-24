@@ -3,10 +3,9 @@
 import pytest
 from netlab_model import DenseReading, DirectedEdge, ask, attach, build_model
 
-from ngraph import Outputs, Termination
+from ngraph import Outputs
 from ngraph.frontend import run
 from tests.frontend.readings import loads_by_end
-from tests.prepared import prepare_request as prepare
 
 
 def test_capacity_uses_model_rows_and_keeps_pairwise_diagonals():
@@ -54,21 +53,14 @@ def test_capacity_uses_model_rows_and_keeps_pairwise_diagonals():
     )
     request = ask(model, "pairs")
     value = run(request, outputs=Outputs(edge_flows=True))
-    topology = prepare(request)._topology
-    assert topology.node_names == ("A/b", "A-z", "T")
-    assert [pair.sources for pair in value.native.rows] == [(0,), (1,), (2,)]
     (study,) = attach(model, request, value).studies
     assert study.pairs == ((("A/b",), ("T",)), (("A-z",), ("T",)), (("T",), ("T",)))
     assert study.value("flow", 0) == [2, 14, 0]
     assert value.studies[0].from_a[0].tolist() == [[2, 0], [0, 14], [0, 0]]
     assert study.value("flow", 1) == [2, 12, 0]
     assert value.studies[0].from_a[1].tolist() == [[2, 0], [0, 12], [0, 0]]
-    assert value.native.termination[0, -1] == Termination.NOT_RUN
-    shared = run(ask(model, "shared")).native
-    (pair,) = shared.rows
-    assert (pair.sources, pair.destinations) == ((0, 1), (2,))
-    assert not shared.ingress  # Authored max_flow uses uncounted centralized TE.
-    assert shared.delivered.tolist() == [[16]]
+    shared = run(ask(model, "shared"))
+    assert shared.studies[0].flow.tolist() == [[16]]
 
 
 def test_grouped_capacity_keeps_group_order_and_pair_loads_in_each_case():
@@ -108,7 +100,6 @@ def test_grouped_capacity_keeps_group_order_and_pair_loads_in_each_case():
 
     rack = ask(model, "by_rack")
     result = run(rack, outputs=Outputs(edge_flows=True))
-    assert [pair.sources for pair in result.native.rows] == [(1,), (0,)]
     (by_rack,) = attach(model, rack, result).studies
     assert by_rack.pairs == ((("b",), ("t",)), (("a",), ("t",)))
     assert by_rack.value("flow", 0) == [2, 10]

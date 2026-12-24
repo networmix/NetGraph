@@ -7,14 +7,13 @@ import pytest
 
 import ngraph as ng
 from ngraph import frontend
-from ngraph.analysis.capacity import CapacityQuery
 from ngraph.analysis.max_scale import MaxScaleQuery
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network
-from ngraph.model.demand import Demand, PinnedDAG
+from ngraph.model.demand import Demand
+from tests.prepared import MaxFlow, prepare_request, run_scale
 from tests.prepared import prepare as ng_prepare
-from tests.prepared import prepare_request, run_scale
 
 
 @pytest.mark.parametrize(
@@ -96,23 +95,20 @@ def _limit_cases(reverse=1):
     return at_limit, below
 
 
-@pytest.mark.parametrize("query_type", [CapacityQuery])
 @pytest.mark.parametrize("attachment", ["ingress", "egress"])
-def test_case_metric_sum_checks_effective_graphs_in_caller_order(
-    query_type, attachment
-):
+def test_case_metric_sum_checks_effective_graphs_in_caller_order(attachment):
     if attachment == "ingress":
         net = Network(tuple("ABC"), (0, 1), (2, 2), (1, 1), (1, 1))
         pair = ng.Flow((0, 1), (2,))
         forwarding = ng.Mesh("m", 1, ng.CentralizedTE("optimized"), admission="none")
-        options = {"offer": 2}
+        rosters = {"r": (Demand("d", 2, pair, forwarding),)}
+        query = PlacementQuery("r")
     else:
         net = Network(tuple("ABC"), (0, 0), (1, 2), (1, 1), (1, 1))
         pair = ng.Flow((0,), (1, 2))
-        forwarding = ng.ForwardingModel(ng.CentralizedTE("optimized"))
-        options = {}
-    prepared = ng_prepare(net, units=UnitsSettings(1))
-    query = query_type((pair,), forwarding, **options)
+        rosters = {}
+        query = MaxFlow((pair,))
+    prepared = ng_prepare(net, demands=rosters, units=UnitsSettings(1))
     at_limit, below = _limit_cases(int(net.link_target[0]))
     if attachment == "egress":
         from dataclasses import replace
@@ -137,49 +133,6 @@ def test_case_metric_sum_checks_effective_graphs_in_caller_order(
     assert caught.value.path == ("cases", 1, "links", 0)
 
 
-def test_same_metric_override_fits_the_graph_without_private_arcs():
-    net = Network(tuple("ABC"), (0, 1), (2, 2), (1, 1), (1, 1))
-    prepared = ng_prepare(net, units=UnitsSettings(1))
-    query = CapacityQuery(
-        (ng.Flow((0,), (2,)),), ng.ForwardingModel(ng.ShortestPaths())
-    )
-    at_limit, _ = _limit_cases()
-    assert query.run(prepared, cases=(at_limit,)).delivered.tolist() == [[1]]
-
-
-def test_first_hop_reranking_does_not_spend_metric_range_on_an_unused_arc():
-    # A and X have two shortest routes of cost 3 to Z.
-    # A-B-Z and X-B-Z have two hops, the common suffix through C-D three.
-    # The synthesized first-hop graph increases A-B and X-B by one but
-    # decreases B-Z only once, reaching the limit unless the unused Q-R
-    # metric is lowered. The authored case graph itself is one below.
-    wire_data = (
-        (0, 2, 1),
-        (1, 2, 1),
-        (2, 5, 2),
-        (0, 3, 1),
-        (1, 3, 1),
-        (3, 4, 1),
-        (4, 5, 1),
-    )
-    a, b, metrics = zip(*wire_data, strict=True)
-    unused = 2**62 - 2 * sum(metrics) - 2
-    network = Network(
-        ("A", "X", "B", "C", "D", "Z", "Q", "R"),
-        (*a, 6),
-        (*b, 7),
-        (1,) * 8,
-        (*metrics, (unused, 1)),
-    )
-    prepared = ng_prepare(network, units=UnitsSettings(1))
-    query = CapacityQuery(
-        (ng.Flow((0, 1), (5,)),),
-        ng.ForwardingModel(ng.ShortestPaths(), admission="none"),
-    )
-    case = ng.Case(prefix_metrics={5: 1})
-    assert query.run(prepared, cases=(case,)).delivered.tolist() == [[2]]
-
-
 def test_egress_capacity_sum_refuses_the_first_case_before_a_later_bad_link():
     net = Network(
         ("A", "B", "C"),
@@ -189,10 +142,7 @@ def test_egress_capacity_sum_refuses_the_first_case_before_a_later_bad_link():
         (1, 1),
     )
     prepared = ng_prepare(net, units=UnitsSettings(1))
-    query = CapacityQuery(
-        (ng.Flow((0,), (1, 2)),),
-        ng.ForwardingModel(ng.CentralizedTE("optimized")),
-    )
+    query = MaxFlow((ng.Flow((0,), (1, 2)),))
     marks = ng.Elements(nodes=(1,))
     overflow = ng.Case(last_resort=marks)
     valid = ng.Case(
@@ -212,8 +162,6 @@ _QUERY_SHAPES = (
     (PlacementQuery, True),
     (MaxScaleQuery, False),
     (MaxScaleQuery, True),
-    (CapacityQuery, False),
-    (CapacityQuery, True),
 )
 _QUERY_IDS = [
     f"{kind.__name__}-{'pool' if pooled else 'physical'}"
@@ -235,96 +183,13 @@ def _typed_query(shape, *, wrong_name=False, offer=2):
         if pooled
         else ng.ForwardingModel(ng.ShortestPaths(), admission="none")
     )
-    if kind in (PlacementQuery, MaxScaleQuery):
-        return kind("unknown" if wrong_name else "r"), {
-            "r": (Demand("d", 2, flow, forwarding),)
-        }
-    if wrong_name:
-        flow = ng.Flow(flow.sources, (3,))
-    return kind((flow,), forwarding, offer=offer), {}
+    return kind("unknown" if wrong_name else "r"), {
+        "r": (Demand("d", offer, flow, forwarding),)
+    }
 
 
 def _typed_network(capacity=1):
     return Network(("A", "B", "C"), (0, 1), (2, 2), (capacity,) * 2, (1, 1))
-
-
-@pytest.mark.parametrize("shape", _QUERY_SHAPES, ids=_QUERY_IDS)
-@pytest.mark.parametrize("entry", ["plan", "run"])
-def test_typed_query_entries_check_names(shape, entry):
-    query, rosters = _typed_query(shape, wrong_name=True)
-    net = _typed_network()
-    units = UnitsSettings(1)
-    if entry == "plan":
-
-        def call():
-            return ng_prepare(net, demands=rosters, queries=(query,), units=units)
-
-        root = ("queries", 0)
-    else:
-        prepared = ng_prepare(net, demands=rosters, units=units)
-
-        def call():
-            return _evaluate_query(query, prepared)
-
-        root = ("query",)
-    with pytest.raises(ng.InputError) as caught:
-        call()
-    field = (
-        ("demands",)
-        if shape[0] in (PlacementQuery, MaxScaleQuery)
-        else ("pairs", 0, "destinations", 0)
-    )
-    assert caught.value.path == (*root, *field)
-
-
-@pytest.mark.parametrize("shape", _QUERY_SHAPES, ids=_QUERY_IDS)
-def test_typed_query_planning_checks_the_physical_sum(shape):
-    query, rosters = _typed_query(shape)
-    with pytest.raises(ng.UnitRangeError) as caught:
-        ng_prepare(
-            _typed_network(2**60),
-            demands=rosters,
-            queries=(query,),
-            units=UnitsSettings(1),
-        )
-    assert caught.value.path == ("network", "link_capacity")
-    assert caught.value.units == 2**62
-
-
-@pytest.mark.parametrize("shape", _QUERY_SHAPES, ids=_QUERY_IDS)
-def test_each_typed_query_rejects_an_overflowing_case_graph(shape):
-    query, rosters = _typed_query(shape)
-    prepared = ng_prepare(_typed_network(), demands=rosters, units=UnitsSettings(1))
-    # The physical arcs contribute 2*M + 2. A pool adds two more unit costs.
-    bound = ng.Case(metrics={0: 2**61 - (2 if shape[1] else 1)})
-    with pytest.raises(ng.InputError) as caught:
-        _evaluate_query(query, prepared, cases=(ng.Case(), bound, ng.Case(links=(3,))))
-    assert caught.value.path == ("cases", 1, "metrics")
-    assert caught.value.value == 2**62
-
-
-@pytest.mark.parametrize("shape", _QUERY_SHAPES[4:8], ids=_QUERY_IDS[4:8])
-@pytest.mark.parametrize("entry", ["plan", "run"])
-def test_capacity_check_amount_ranges_in_each_pool_mode(shape, entry):
-    query, _ = _typed_query(shape, offer=2**62)
-    net = _typed_network()
-    units = UnitsSettings(1)
-    if entry == "plan":
-
-        def call():
-            return ng_prepare(net, units=units, queries=(query,))
-
-        path = ("queries", 0, "offer")
-    else:
-        prepared = ng_prepare(net, units=units)
-
-        def call():
-            return query.run(prepared)
-
-        path = ("query", "offer")
-    with pytest.raises(ng.UnitRangeError) as caught:
-        call()
-    assert caught.value.path == path and caught.value.units == 2**62
 
 
 @pytest.mark.parametrize("kind", [PlacementQuery, MaxScaleQuery])
@@ -673,43 +538,6 @@ def test_installed_forwarding_checks_each_case_before_the_next(pooled, workers):
     )
     for masked in (ng.Case(edges=(link,)), ng.Case(links=(0,)), ng.Case(nodes=(0,))):
         assert installed._run(cases=(masked,), workers=workers).cases == (masked,)
-
-
-@pytest.mark.parametrize("kind", [PlacementQuery, MaxScaleQuery, CapacityQuery])
-def test_pinned_case_residual_refuses_before_a_later_invalid_case(kind):
-    net = Network(("A", "B"), (0,), (1,), (10,), (1,))
-    pair = ng.Flow((0,), (1,))
-    forwarding = ng.ForwardingModel(
-        PinnedDAG("s", allocation="weighted", residual=((4, 0),)),
-        supports={"s": (ng.DirectedLink(0, 0),)},
-    )
-    roster = {"r": (Demand("d", 1, pair, forwarding),)}
-    prepared = ng_prepare(net, demands=roster, units=UnitsSettings(1))
-    query = (
-        kind("r")
-        if kind in (PlacementQuery, MaxScaleQuery)
-        else kind((pair,), forwarding)
-    )
-    with pytest.raises(ng.InputError) as caught:
-        _evaluate_query(
-            query,
-            prepared,
-            cases=(ng.Case(capacities={ng.DirectedLink(0, 0): 3}), ng.Case(links=(1,))),
-        )
-    assert caught.value.path == ("cases", 0, "capacities", 0, 0)
-    assert "below the residual snapshot" in caught.value.reason
-
-
-@pytest.mark.parametrize("kind", [CapacityQuery])
-def test_capacity_refuse_roster_only_controllers(kind):
-    with pytest.raises(ng.InputError) as caught:
-        kind(
-            (ng.Flow((0,), (1,)),),
-            ng.ForwardingModel(ng.WCMPController()),
-        )
-    prefix = ("query",) if kind is CapacityQuery else ()
-    assert caught.value.path == (*prefix, "forwarding", "routing")
-    assert "programs a roster" in caught.value.reason
 
 
 @pytest.mark.parametrize("kind", ["placement", "max_scale", "max_flow", "replay"])

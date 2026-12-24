@@ -6,24 +6,29 @@ from functools import partial
 import pytest
 
 from ngraph import Flow, Outputs
-from ngraph.analysis.capacity import CapacityQuery
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network
-from tests.forwarding_inputs import OPTIMIZED
-from tests.prepared import link_columns, prepare
+from tests.prepared import MaxFlow, link_columns, prepare
 from tests.result_values import fail_after, snapshot
 
 CASES = [
-    ("capacity", "ngraph.analysis.capacity", "pair_endpoints", 1),
-    ("capacity", "netgraph_core", "evaluate_pairs", 1),
-    ("capacity", "ngraph.analysis.capacity", "_CapacityRow", 5),
-    ("capacity", "ngraph.analysis.capacity", "CaseState", 1),
-    ("capacity", "ngraph.analysis.capacity", "CaseResult", 1),
-    ("capacity", "ngraph.analysis.capacity", "_CapacityCapture", 1),
+    ("ngraph.analysis.capacity", "resolve_cases", 1),
+    ("netgraph_core", "evaluate_pairs", 1),
+    ("ngraph.analysis.capacity", "PairFlow", 5),
 ]
 
 
-def fixture(kind, workers):
+def readings(table):
+    return snapshot(
+        [
+            (row.result, row.total_cost, row.saturated_boundary)
+            for rows in table.rows
+            for row in rows
+        ]
+    )
+
+
+def fixture(workers):
     network = Network(
         ("m", *(f"s{i}" for i in range(8)), *(f"t{i}" for i in range(8))),
         *link_columns(
@@ -35,7 +40,7 @@ def fixture(kind, workers):
     pairs = tuple(
         Flow((source,), (target,)) for source in range(1, 9) for target in range(9, 17)
     )
-    query = CapacityQuery(pairs, OPTIMIZED)
+    query = MaxFlow(pairs)
     return prepared, partial(
         query.run, prepared, workers=workers, outputs=Outputs(edge_flows=True)
     )
@@ -43,19 +48,19 @@ def fixture(kind, workers):
 
 @pytest.mark.parametrize("grown", [False, True])
 @pytest.mark.parametrize(
-    "workers,kind,module,attribute,occurrence",
+    "workers,module,attribute,occurrence",
     [(workers, *case) for case in CASES for workers in (1, 2)],
 )
 def test_query_publication_failure_keeps_previous_result_and_same_thread_retry(
-    monkeypatch, grown, workers, kind, module, attribute, occurrence
+    monkeypatch, grown, workers, module, attribute, occurrence
 ):
-    prepared, call = fixture(kind, workers)
+    prepared, call = fixture(workers)
     previous = call()
-    expected = snapshot(previous)
+    expected = readings(previous)
     capacities = tuple(int(v) for v in prepared._topology.graph.edge_capacity_units())
     report = prepared.units_report
     if grown:
-        assert snapshot(call()) == expected
+        assert readings(call()) == expected
     with monkeypatch.context() as patch:
         calls = fail_after(
             patch, importlib.import_module(module), attribute, occurrence
@@ -64,18 +69,14 @@ def test_query_publication_failure_keeps_previous_result_and_same_thread_retry(
         with pytest.raises(MemoryError, match="injected"):
             published.append(call())
         assert not published
-        if attribute == "_collect_capacity" and workers > 1:
-            # Other submitted deletion jobs may finish before the error returns.
-            assert len(calls) >= occurrence
-        else:
-            assert len(calls) == occurrence
+        assert len(calls) == occurrence
     assert (
         tuple(int(v) for v in prepared._topology.graph.edge_capacity_units())
         == capacities
     )
     assert prepared.units_report is report
-    assert snapshot(previous) == expected
-    assert snapshot(call()) == expected
+    assert readings(previous) == expected
+    assert readings(call()) == expected
 
 
 @pytest.mark.parametrize("warm", [False, True])
@@ -93,7 +94,7 @@ def test_preparation_publication_failure_and_retry(
 ):
     names = tuple(f"site/{i}" for i in range(48))
     network = Network(names, *link_columns(tuple((i, i + 1, 10, 2) for i in range(47))))
-    query = CapacityQuery((Flow((0,), (47,)),), OPTIMIZED)
+    query = MaxFlow((Flow((0,), (47,)),))
     control = prepare(network, units=UnitsSettings(1))
     inputs = tuple(
         getattr(network, name).tolist()
@@ -108,7 +109,7 @@ def test_preparation_publication_failure_and_retry(
 
     def answer(bound):
         result = query.run(bound)
-        return snapshot(result), snapshot(bound.units_report)
+        return readings(result), snapshot(bound.units_report)
 
     expected = answer(control)
     if warm:

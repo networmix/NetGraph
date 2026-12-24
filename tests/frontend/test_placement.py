@@ -5,6 +5,7 @@ from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 
+import numpy as np
 import pytest
 import yaml
 from netlab_model import (
@@ -32,7 +33,6 @@ from netlab_model import (
 
 from ngraph import Outputs, frontend
 from ngraph.frontend import run
-from ngraph.frontend._outputs import _ArrayBuffer
 from tests.frontend._composition_inputs import compose_files
 from tests.frontend.readings import from_a, loads_by_end
 from tests.prepared import prepare_request as prepare
@@ -78,21 +78,13 @@ def test_literal_question_scale_reaches_the_exact_placement(
 
 
 def test_frontend_dense_output_reuses_the_immutable_publication() -> None:
-    buffer = _ArrayBuffer((1, 2, 1))
-    buffer.values[0, 1, 0] = 3
-    published = buffer.read_only()
+    published = np.frombuffer(np.array([0, 3]).tobytes(), np.int64).reshape(1, 2, 1)
     output = DenseOutput(published, (0,), (7,))
     assert output.values is published
     reading = output.at(0)
     assert isinstance(reading, DenseReading) and reading.link(7) == (0, 3)
     with pytest.raises(ValueError):
         output.values.setflags(write=True)
-
-    unfinished = _ArrayBuffer((1,))
-    view = unfinished.values[:]
-    with pytest.raises(BufferError):
-        unfinished.read_only()
-    assert view.tolist() == [0]
 
 
 @pytest.mark.parametrize(

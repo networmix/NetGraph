@@ -571,13 +571,9 @@ questions:
 
 
 def test_capacity_cuts_and_failed_case_are_not_measurements(tmp_path, monkeypatch):
-    from dataclasses import replace
-    from types import MappingProxyType
-
     from netlab_model import ForwardingFailure
 
-    from ngraph.analysis import capacity
-    from ngraph.results import CaseState
+    from ngraph.frontend import _bridge
 
     path = _write(
         tmp_path,
@@ -600,34 +596,19 @@ questions:
     assert same["min_cut"] == {"unavailable": "inapplicable"}
     assert "min_cut" not in _case(_answers(path)["flow"], case=1)["pairs"][0]
 
-    original = capacity._collect_capacity
+    original = _bridge._max_flows
 
-    def fail_down(*args, **kwargs):
-        result = original(*args, **kwargs)
-        return replace(
-            result,
-            cases=tuple(
-                replace(
-                    case,
-                    states=MappingProxyType(
-                        {
-                            "converged": CaseState(
-                                (),
-                                None,
-                                ForwardingFailure(
-                                    "loss_iteration", "native diagnostic"
-                                ),
-                            ),
-                        }
-                    ),
-                )
-                if case.case.pattern.edges
-                else case
-                for case in result.cases
-            ),
+    def fail_down(prepared, query, cases, *args):
+        return tuple(
+            ((), ForwardingFailure("loss_iteration", "native diagnostic"))
+            if case.edges
+            else answer
+            for case, answer in zip(
+                cases, original(prepared, query, cases, *args), strict=True
+            )
         )
 
-    monkeypatch.setattr(capacity, "_collect_capacity", fail_down)
+    monkeypatch.setattr(_bridge, "_max_flows", fail_down)
     answer = _answers(path, "--min-cut", "--edge-flows")["flow"]
     high, failed = answer["result"]["studies"][0]["cases"]
     assert high["pairs"][0]["result"]["delivered_units"] == 6

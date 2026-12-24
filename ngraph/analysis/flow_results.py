@@ -15,7 +15,7 @@ from numpy.typing import NDArray
 
 from ngraph._errors import InputTypeError
 from ngraph.model._typed_network import EdgeRef, SyntheticIngress
-from ngraph.model.demand import Flow, ForwardingModel, Mesh
+from ngraph.model.demand import ForwardingModel, Mesh
 from ngraph.results import (
     ExpansionAccounting,
     Leaf,
@@ -300,10 +300,3 @@ class PlacementAnalysis(FlowAnalysis):
 
     reference_cost: tuple[int | None, ...] | None = None
     """Least healthy physical path cost per placement row, or None for an unreachable row."""
-
-
-@dataclass(frozen=True, slots=True, eq=False)
-class CapacityAnalysis(FlowAnalysis):
-    """Independent capacity answers indexed by case and endpoint pair."""
-
-    rows: tuple[Flow, ...]

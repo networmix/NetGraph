@@ -13,7 +13,6 @@ def test_public_module_exports_are_explicit_and_resolve_to_the_owned_types():
 
     assert set(ngraph.__all__) == {
         "CallValues",
-        "CapacityAnalysis",
         "Case",
         "Cells",
         "CentralizedTE",

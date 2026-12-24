@@ -12,13 +12,12 @@ import pytest
 import ngraph as t3api
 from ngraph import Case, DirectedLink, Flow, InputError, InputTypeError, Outputs
 from ngraph.analysis import cases as case_module
-from ngraph.analysis.capacity import CapacityQuery
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network
-from ngraph.model.demand import Demand, PinnedDAG
-from tests.forwarding_inputs import OPTIMIZED, declared
-from tests.prepared import prepare, prepare_network
+from ngraph.model.demand import Demand
+from tests.forwarding_inputs import OPTIMIZED
+from tests.prepared import MaxFlow, prepare_network
 from tests.prepared import prepare as t3api_prepare
 
 AB, BA = Flow((0,), (1,)), Flow((1,), (0,))
@@ -60,10 +59,6 @@ def indexed(amounts=(2, 10), *, disabled=None, q=1, repair=None, **fields):
     )
 
 
-def state(result, index=0):
-    return result.cases[index].states["converged"]
-
-
 def test_reuses_effective_sets_with_stable_edges_and_input_order(monkeypatch):
     base = indexed()
     requested = {0: 1, 1: 4}
@@ -90,7 +85,7 @@ def test_reuses_effective_sets_with_stable_edges_and_input_order(monkeypatch):
         return variant
 
     monkeypatch.setattr(case_module, "_case_topology", track)
-    query = CapacityQuery((AB, BA), OPTIMIZED)
+    query = MaxFlow((AB, BA))
     result = query.run(
         base,
         cases=(
@@ -104,13 +99,6 @@ def test_reuses_effective_sets_with_stable_edges_and_input_order(monkeypatch):
         outputs=CAPACITY_OUTPUTS,
     )
     assert result.delivered.tolist() == [[5, 5], [12, 12], [5, 5], [2, 2], [12, 12]]
-    assert result.cases == (
-        reduced,
-        Case(),
-        Case(capacities={1: 4, 0: 1}),
-        Case(capacities={1: 0}),
-        Case(capacities={1: 10}),
-    )
     assert len({uid for uid, _ in seen}) == len(seen) == 2
     assert all(graph() is None for graph in graphs)
 
@@ -160,11 +148,11 @@ def test_invalid_amount_is_located_before_building_variants(
     with monkeypatch.context() as patch:
         patch.setattr(case_module, "_case_topology", unexpected)
         with pytest.raises(error_type, match=reason) as failure:
-            CapacityQuery((AB,), OPTIMIZED).run(
+            MaxFlow((AB,)).run(
                 base, cases=(Case(capacities={0: 1}), Case(capacities=capacities))
             )
         assert failure.value.path == ("cases", 1, *tail)
-    assert CapacityQuery((AB,), OPTIMIZED).run(
+    assert MaxFlow((AB,)).run(
         base, cases=(Case(capacities={0: 1}),)
     ).delivered.tolist() == [[11]]
 
@@ -204,10 +192,10 @@ def test_exact_capacity_limit_at_auto_resolution_and_near_native_bound():
         over, q, ("capacity",)
     )
     with pytest.raises(InputError) as error:
-        CapacityQuery((AB,), OPTIMIZED).run(base, cases=(Case(capacities={0: over}),))
+        MaxFlow((AB,)).run(base, cases=(Case(capacities={0: over}),))
     assert error.value.reason == ("capacity exceeds the prepared link capacity")
     large = indexed((2**61 - 1,))
-    assert CapacityQuery((AB,), OPTIMIZED).run(
+    assert MaxFlow((AB,)).run(
         large, cases=(Case(capacities={0: np.int64(2**61 - 2)}),)
     ).delivered.tolist() == [[2**61 - 2]]
 
@@ -216,92 +204,29 @@ def test_fixed_quantum_single_wire_cut_and_exact_export():
     q = 2.0**-10
     base = indexed((Fraction(31104, 3125),), q=q)
     loss = Fraction(23328, 3125)
-    result = CapacityQuery((AB,), OPTIMIZED).run(
+    result = MaxFlow((AB,)).run(
         base,
         cases=(Case(), Case(capacities={0: loss})),
         outputs=CAPACITY_OUTPUTS,
     )
     assert result.delivered.tolist() == [[10192], [7644]]
-    assert result.outputs.min_cut[1, 0] == (DirectedLink(0, 0),)
-    assert result.outputs.edge_flows.links[1, 0, 0, 0] == 7644
-    assert result.cases[1].capacities == {0: loss}
+    assert result.edges("min_cut")[1, 0] == (DirectedLink(0, 0),)
+    assert result.links("edge_flows")[1, 0, 0, 0] == 7644
 
 
-def test_masked_pool_direction_uses_effective_capacity_for_ingress():
-    preset = t3api.Mesh(
-        "te-16", 16, t3api.CentralizedTE("optimized", prefer_headroom=True)
-    )
-    shared = Flow((0, 2), (1,))
-    query = CapacityQuery(
-        (shared,), forwarding=declared(preset), offer=32, design_demand=32
-    )
+def test_case_capacity_and_closed_links_join_in_each_direction():
     for disabled, mask in (
         ([False, True], Case()),
         ([False, False], Case(links=(1,))),
         ([False, False], Case(edges=(DirectedLink(1, 0),))),
     ):
-        network = Network(("A", "B", "spare"), (0, 0), (1, 1), (32, 160), (1, 1))
+        network = Network(("A", "B"), (0, 0), (1, 1), (32, 160), (1, 1))
         base = prepare_network(
-            network,
-            excluded_links=tuple(i for i, down in enumerate(disabled) if down),
-            queries=(query,),
+            network, excluded_links=tuple(i for i, down in enumerate(disabled) if down)
         )
-        result = query.run(
-            base,
-            cases=(mask, replace(mask, capacities={1: 64})),
-            workers=1,
-            outputs=CAPACITY_OUTPUTS,
-        )
-        assert result.delivered.tolist() == [[32], [32]]
-        assert result.ingress == (
-            t3api.SyntheticIngress(0, 0),
-            t3api.SyntheticIngress(0, 2),
-        )
-        assert result.outputs.residual.ingress is None
-        # The retained installed graph keeps each case's own ingress capacity.
-        installed = query.run(
-            base,
-            cases=(mask, replace(mask, capacities={1: 64})),
-            workers=1,
-            outputs=Outputs(forwarding=True, residual=True),
-        ).outputs.forwarding
-        assert [
-            f._pairs[0].row._topology.graph.edge_capacity_units()[
-                f._pairs[0].row._topology._edge_id_by_ref[result.ingress[0]]
-            ]
-            for f in installed
-        ] == [193, 97]
-    reverse = CapacityQuery((AB, BA), OPTIMIZED)
-    assert reverse.run(
-        base, cases=(replace(mask, capacities={1: 64}),)
-    ).delivered.tolist() == [[32, 96]]
-
-
-def test_declared_pinned_and_support_rebind_on_reduced_capacity():
-    base = indexed()
-    refs = {"only": (t3api.DirectedLink(1, 0),)}
-    fixed = t3api.ForwardingModel(PinnedDAG("only"), supports=refs)
-    support = t3api.ForwardingModel(
-        t3api.CentralizedTE("optimized", support="only"), supports=refs
-    )
-    changed = Case(capacities={1: 4})
-    for model in (fixed, support):
-        q = CapacityQuery((AB,), model, offer=8)
-        answer = q.run(
-            base,
-            cases=(Case(), changed),
-            outputs=CAPACITY_OUTPUTS,
-        )
-        assert answer.delivered.tolist() == [[8], [4]]
-        assert answer.outputs.edge_flows.links[1, 0, 1, 0] == 4
-    base = prepare(
-        base.network,
-        units=UnitsSettings(base.q),
-        demands={"late": (Demand("p", 8, AB, fixed),)},
-    )
-    roster = base.rosters["late"]
-    result = PlacementQuery(roster.name).run(base, cases=(changed,))
-    assert result.delivered.tolist() == [[4]]
+        result = MaxFlow((AB, BA)).run(base, cases=(replace(mask, capacities={1: 64}),))
+        # A link closed from one end keeps its reduced capacity from the other.
+        assert result.delivered.tolist() == [[32, 96 if mask.edges else 32]]
 
 
 @pytest.mark.parametrize("workers", (1, 2))
@@ -350,18 +275,7 @@ def test_full_capacity_sensitive_rows_match_fixed_quantum_repreparation(workers)
 
 
 def test_failure_in_second_variant_can_retry_original_preparation(monkeypatch):
-    base = indexed(
-        demands={
-            "d": (
-                Demand(
-                    "d",
-                    12,
-                    Flow((0,), (1,)),
-                    forwarding=t3api.ForwardingModel(t3api.CentralizedTE("optimized")),
-                ),
-            )
-        }
-    )
+    base = indexed(demands={"d": (Demand("d", 12, Flow((0,), (1,)), OPTIMIZED),)})
     query = PlacementQuery("d")
     cases = (Case(capacities={0: 1}), Case(capacities={0: 1}), Case(capacities={1: 4}))
     rebuild = case_module._case_topology
@@ -384,29 +298,3 @@ def test_failure_in_second_variant_can_retry_original_preparation(monkeypatch):
         [6],
     ]
     assert query.run(base).delivered.tolist() == [[12]]
-
-
-def test_positive_subunit_case_capacity_is_refused_and_exact_zero_is_allowed():
-    net = Network(("x", "y", "z"), (0, 0, 2), (1, 2, 1), (10, 100, 100), (1, 1, 1))
-    fixed = t3api_prepare(net, units=UnitsSettings(1))
-    query = CapacityQuery((AB,), t3api.ForwardingModel(t3api.ShortestPaths()), offer=5)
-    reduced = Case(capacities={DirectedLink(0, 0): Fraction(9, 10)})
-    zero = Case(capacities={0: 0})
-    with pytest.raises(InputError, match="below one unit of the quantum 1") as refused:
-        query.run(fixed, cases=(Case(), reduced), workers=1)
-    assert refused.value.path == ("cases", 1, "capacities", 0, 0)
-    assert refused.value.value == Fraction(9, 10)
-    assert query.run(fixed, cases=(Case(), zero), workers=1).delivered.tolist() == [
-        [5],
-        [5],
-    ]
-
-    auto = t3api_prepare(net)
-    assert auto.q == Fraction(1, 512)
-    # 0.9 * 512 = 460.8, while an exact zero still excludes the direct path.
-    assert query.run(
-        auto, cases=(Case(), reduced, zero), workers=1
-    ).delivered.tolist() == [[2560], [460], [2560]]
-    too_small = Case(capacities={0: Fraction(1, 1024)})
-    with pytest.raises(InputError, match="below one unit of the quantum 1/512"):
-        query.run(auto, cases=(too_small,), workers=1)
