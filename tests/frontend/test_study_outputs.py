@@ -1,7 +1,7 @@
 """Case coordinates of optional outputs on a fully discarded placement roster."""
 
 import pytest
-from netlab_model import DenseReading, ask, attach, build_model
+from netlab_model import DenseReading, DirectedEdge, ask, attach, build_model
 
 from ngraph import Outputs, Termination
 from ngraph.frontend import run
@@ -434,3 +434,49 @@ def test_circuit_cases_keep_one_preparation_and_publish_empty_roster_residual(
         residual = study.output("residual", index)
         assert isinstance(residual, DenseReading)
         assert residual.values.tolist() == [[expected], [expected]]
+
+
+def test_max_flow_boundary_of_a_drained_source_is_empty_when_a_failure_drops():
+    model = build_model(
+        {
+            "units": {"resolution": 1},
+            "network": {
+                "nodes": {"a": {}, "b": {}, "z": {}},
+                "links": {
+                    "az": {"ends": ["a", "z"], "capacity": 4},
+                    "bz": {"ends": ["b", "z"], "capacity": 4},
+                },
+            },
+            "domains": {
+                "net": {
+                    "nodes": "**",
+                    "forwarding": {"routing": "shortest_paths"},
+                    "drain": {"hard": "exclude"},
+                }
+            },
+            "failures": {"loss": {"nodes": "b", "effect": "drop"}},
+            "maintenance": {
+                "work": {"select": {"nodes": "a"}, "phases": [{"drain": "hard"}]}
+            },
+            "questions": {
+                "q": {
+                    "type": "max_flow",
+                    "source": "a",
+                    "destination": "z",
+                    "failures": "loss",
+                    "maintenance": ["work"],
+                }
+            },
+        }
+    )
+    request = ask(model, "q")
+    result = run(request, outputs=Outputs(saturated_boundary_edges=True))
+    readings = [
+        (study.value("flow", case), row.value)
+        for study in attach(model, request, result).studies
+        for case in range(len(study.cases.causes))
+        for row in study.output("saturated_boundary_edges", case)
+    ]
+    # The healthy network and the lost `b`, then the same two during the work.
+    full = (DirectedEdge(0, 0),)
+    assert readings == [([4], full), ([4], full), ([0], ()), ([0], ())]

@@ -135,14 +135,17 @@ class _CapacityForwarding(Forwarding):
                     )
                 ),
             )
-            ledger = ngc.FlowLedger(graph, remaining)
-            boundary = ledger.saturated_boundary_edges(
-                tuple(
-                    topology.node_id_by_name[source]
-                    for source in row.endpoints.sources
-                    if mask.node_allowed()[topology.node_id_by_name[source]]
-                ),
-                boundary_mask,
+            live = tuple(
+                topology.node_id_by_name[source]
+                for source in row.endpoints.sources
+                if mask.node_allowed()[topology.node_id_by_name[source]]
+            )
+            boundary = (
+                ngc.FlowLedger(graph, remaining).saturated_boundary_edges(
+                    live, boundary_mask
+                )
+                if live
+                else []
             )
         policy = self._query.forwarding
         cost = None
