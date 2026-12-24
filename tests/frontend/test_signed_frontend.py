@@ -458,8 +458,8 @@ demands:
   gold: {source: A, destination: D, rate: 6, priority: 0}
   bulk: {source: A, destination: D, rate: 4, priority: 1}
 questions:
-  each-task: {type: placement, demands: '**', failures: [one-cut], maintenance: {upgrade: {any: 1}}, max_loss: {gold: 0}}
-  plan-worst: {type: placement, demands: '**', failures: [one-cut], maintenance: [upgrade], max_loss: {gold: 0}}
+  each-task: {type: placement, demands: '**', failures: [one-cut], maintenance: {upgrade: {any: 1}}, max_loss: [{demands: gold, limit: 0}]}
+  plan-worst: {type: placement, demands: '**', failures: [one-cut], maintenance: [upgrade], max_loss: [{demands: gold, limit: 0}]}
 """
     )
     model = nm.build_model(doc)
@@ -475,15 +475,15 @@ questions:
                     next(i for i, s in enumerate(plan.studies) if s.state == v.state)
                 ].cases.causes[v.case]
             ),
-            v.demands,
+            v.key,
             v.value,
         )
         for v in plan.violating
     ] == [
-        (("B", "E"), (("one-cut", "ac"),), "gold", 6),
-        (("B", "E"), (("one-cut", "cd"),), "gold", 6),
-        (("C", "E"), (("one-cut", "ab"),), "gold", 6),
-        (("C", "E"), (("one-cut", "bd"),), "gold", 6),
+        (("B", "E"), (("one-cut", "ac"),), 0, 6),
+        (("B", "E"), (("one-cut", "cd"),), 0, 6),
+        (("C", "E"), (("one-cut", "ab"),), 0, 6),
+        (("C", "E"), (("one-cut", "bd"),), 0, 6),
     ]
 
 

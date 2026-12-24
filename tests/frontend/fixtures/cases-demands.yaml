@@ -1301,7 +1301,7 @@ cases:
       d1: {source: a, rate: 1, destination: c}
       d2: {source: a, rate: 1, destination: c}
     questions:
-      fit: {type: placement, demands: '**', max_loss: {d2: 0}}
+      fit: {type: placement, demands: '**', max_loss: [{demands: d2, limit: 0}]}
     domains:
       net: {nodes: '**', forwarding: {routing: shortest_paths}}
   expect:

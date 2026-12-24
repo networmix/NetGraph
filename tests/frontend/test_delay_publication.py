@@ -41,10 +41,10 @@ def test_summary_all_eight_cases_attach_and_publish(histogram, tmp_path):
     assert answer.q == 1
     assert answer.verdict == "violated"
     assert [
-        (v.case, v.study, v.state, v.bound, v.demands, v.value, v.limit)
+        (v.case, v.study, v.state, v.bound, v.key, v.value, v.limit)
         for v in answer.violating
     ] == [
-        (case, "cable-cut", (), "max_delay", "ny-chi", value, F(1, 20))
+        (case, "cable-cut", (), "max_delay", 0, value, F(1, 20))
         for case, value in ((3, 1), (5, F(1, 2)), (6, 1))
     ]
 
@@ -69,9 +69,7 @@ def test_summary_all_eight_cases_attach_and_publish(histogram, tmp_path):
     for i, (count, arrived, paths) in enumerate(
         zip(within, delivered, bins, strict=True)
     ):
-        assert study.delay_within(i) == (
-            n.DelayWithin("ny-chi", 10, count, arrived, 80),
-        )
+        assert study.delay_within(i) == (n.DelayWithin(0, 10, count, arrived, 80),)
         assert study.output("delay_distribution", i) == (
             (_histogram(*paths),) if histogram else None
         )
@@ -100,7 +98,7 @@ def test_summary_all_eight_cases_attach_and_publish(histogram, tmp_path):
             "study": "cable-cut",
             "state": [],
             "bound": "max_delay",
-            "demands": "ny-chi",
+            "key": 0,
             "value": value,
             "limit": "1/20",
         }
@@ -108,9 +106,7 @@ def test_summary_all_eight_cases_attach_and_publish(histogram, tmp_path):
     ]
     block = saved["result"]
     assert block["time_unit"] == "ms" and block["delay_percentile"] == 95
-    assert block["delay_bounds"] == [
-        {"key": "ny-chi", "limit": 10, "demands": ["ny-chi"]}
-    ]
+    assert block["delay_bounds"] == [{"key": 0, "limit": 10, "demands": ["ny-chi"]}]
     (saved_study,) = block["studies"]
     assert len(saved_study["cases"]) == 8
     for i, case in enumerate(saved_study["cases"]):
@@ -123,7 +119,7 @@ def test_summary_all_eight_cases_attach_and_publish(histogram, tmp_path):
         )
         assert case["delay_within"] == [
             {
-                "key": "ny-chi",
+                "key": 0,
                 "within": within[i],
                 "delivered": delivered[i],
                 "offered": 80,
@@ -166,7 +162,13 @@ def test_overlapping_groups_count_all_and_only_their_leaves(monkeypatch):
         }
     }
     question = doc["questions"]["placed"]
-    question.update(max_delay={"gold/multi": 2, "gold": 0.1}, delay_percentile=60)
+    question.update(
+        max_delay=[
+            {"demands": "gold/*", "limit": 0.1},
+            {"demands": "gold/multi", "limit": 2},
+        ],
+        delay_percentile=60,
+    )
     model = n.build_model(doc)
     request = n.ask(model, "placed")
     assert tuple(model.demands.address(request.demands.rows)) == (
@@ -175,8 +177,8 @@ def test_overlapping_groups_count_all_and_only_their_leaves(monkeypatch):
         "gold/multi",
     )
     assert request.delay_bounds == (
-        n.DelayBound("gold", F(1, 10), (1, 2)),
-        n.DelayBound("gold/multi", 2, (2,)),
+        n.DemandBound(0, F(1, 10), (1, 2)),
+        n.DemandBound(1, 2, (2,)),
     )
     result = frontend.run(request, outputs=HISTOGRAM, workers=1, evidence=True)
     answer = n.attach(model, request, result)
@@ -189,8 +191,8 @@ def test_overlapping_groups_count_all_and_only_their_leaves(monkeypatch):
     )
     (saved,) = n.project_answers(model, [answer], versions=VERSIONS)["answers"]
     assert saved["result"]["delay_bounds"] == [
-        {"key": "gold", "limit": "1/10", "demands": ["gold/reverse", "gold/multi"]},
-        {"key": "gold/multi", "limit": 2, "demands": ["gold/multi"]},
+        {"key": 0, "limit": "1/10", "demands": ["gold/reverse", "gold/multi"]},
+        {"key": 1, "limit": 2, "demands": ["gold/multi"]},
     ]
 
     def unexpected(*args):
@@ -201,12 +203,12 @@ def test_overlapping_groups_count_all_and_only_their_leaves(monkeypatch):
     answer = n.attach(model, request, result)
     assert answer.q == F(1, 2)
     assert answer.verdict == "violated"
-    assert [(v.demands, v.value, v.limit) for v in answer.violating] == [
-        ("gold", F(7, 10), F(2, 5))
+    assert [(v.key, v.value, v.limit) for v in answer.violating] == [
+        (0, F(7, 10), F(2, 5))
     ]
     assert answer.studies[0].delay_within(0) == (
-        n.DelayWithin("gold", F(1, 10), 3, 10, 10),
-        n.DelayWithin("gold/multi", 2, 6, 6, 6),
+        n.DelayWithin(0, F(1, 10), 3, 10, 10),
+        n.DelayWithin(1, 2, 6, 6, 6),
     )
 
 
@@ -304,9 +306,9 @@ def test_bound_refusal_is_case_data_and_located_by_attach(
             }
         },
     }
-    doc["questions"]["placed"]["max_delay"] = {"group": limit}
+    doc["questions"]["placed"]["max_delay"] = [{"demands": "group/*", "limit": limit}]
     model, request = _ask_placement(doc, tmp_path / "stages.yaml")
-    assert request.delay_bounds == (n.DelayBound("group", limit, (1, 2)),)
+    assert request.delay_bounds == (n.DemandBound(0, limit, (1, 2)),)
     result = frontend.run(request, workers=2, evidence=True)
     (raw,) = result.studies
     assert raw.delay_within[0] == ((6 if second_refusal else 5),)
@@ -346,7 +348,9 @@ def test_bound_refusal_is_case_data_and_located_by_attach(
     assert cut["delay_within"] == [
         {"kind": kind, "demand": 1, "message": entry.message}
     ]
-    doc["questions"]["placed"]["max_delay"] = {"group/later": limit}
+    doc["questions"]["placed"]["max_delay"] = [
+        {"demands": "group/later", "limit": limit}
+    ]
     _, later_request = _ask_placement(doc, tmp_path / "later.yaml")
     later_result = frontend.run(later_request, workers=1)
     (later,) = later_result.studies[0].delay_within[1]
@@ -521,7 +525,10 @@ def test_replay_bound_and_histogram_refusals_are_located(recorded):
         del doc["questions"]["replayed"]
         question, reason = "placed", "installed forwarding replay is not covered"
         bad_cases = ((0, 1),)
-    doc["questions"][question].update(demands="**", max_delay={"d": 2, "idle": 2})
+    doc["questions"][question].update(
+        demands="**",
+        max_delay=[{"demands": name, "limit": 2} for name in ("d", "idle")],
+    )
     model = n.build_model(doc)
     request = n.ask(model, question)
     result = frontend.run(request, workers=1)
@@ -533,7 +540,7 @@ def test_replay_bound_and_histogram_refusals_are_located(recorded):
         n.attach(model, request, result)
     assert bound.value.cases == bad_cases
     assert bound.value.studies[0].delay_within(bad_cases[0][1])[1] == n.DelayWithin(
-        "idle", 2, 0, 0, 0
+        1, 2, 0, 0, 0
     )
     with pytest.raises(n.Refused, match=reason) as histogram:
         frontend.run(request, outputs=HISTOGRAM, evidence=True, workers=1)
