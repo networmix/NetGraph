@@ -264,13 +264,10 @@ def _network_link_refusal(request: _Request, error: _InputError, row: int, field
     return _engine_refusal(error, site, table.identity(row))
 
 
-def _question_place(request: _Request, field: str = "place") -> _Place:
+def _question_place(request: _Request) -> _Place:
     table = request.model.questions
     row = int(table.rows((request.question,))[0])
-    if field == "place":
-        place = _cast(_NumericColumn, table.column(field)).ints[row]
-    else:
-        place = table.column(field).place[row]
+    place = _cast(_NumericColumn, table.column("place")).ints[row]
     return request.model.place(int(place))
 
 
