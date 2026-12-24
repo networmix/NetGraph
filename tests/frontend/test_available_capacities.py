@@ -1,5 +1,6 @@
 """The capacity left in a case is the one that `max_utilization` is judged by."""
 
+import math
 from fractions import Fraction
 
 import pytest
@@ -190,9 +191,28 @@ def test_the_unit_is_checked_against_the_new_capacity():
         frontend.available_capacities(model, case, 32, [(row, 16) for row in rows])
 
 
-def test_a_new_capacity_needs_the_row_of_a_link():
-    with pytest.raises(InputError, match=r"capacities.*999"):
-        frontend.available_capacities(_model(), CaseRows(), 1, [(999, 10)])
+@pytest.mark.parametrize(
+    ("pairs", "place", "message"),
+    [
+        ([(999, 10)], (0, 0), "999"),
+        ([(0, 10), (1, -1)], (1, 1), "-1"),
+        ([(0, math.nan)], (0, 1), "nan"),
+        ([(0, math.inf)], (0, 1), "inf"),
+        ([(0, "10")], (0, 1), "real number"),
+        ([(0, 20), (0, 24)], (1,), "one capacity for each link"),
+        ([(0, 20), (0, 20)], (1,), "one capacity for each link"),
+    ],
+)
+def test_new_capacities_are_checked_where_they_are_given(pairs, place, message):
+    with pytest.raises(InputError, match=message) as refused:
+        frontend.available_capacities(_model(), CaseRows(), 1, pairs)
+    assert refused.value.path == ("capacities", *place)
+
+
+def test_a_new_capacity_of_zero_closes_the_link():
+    model = _model()
+    even = _row(model, "even")
+    assert _by_name(model, CaseRows(), capacities=[(even, 0)])["even"] == (0, 0)
 
 
 def test_the_bound_of_a_gate_reads_the_capacity_that_a_campaign_installed():

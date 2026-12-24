@@ -18,7 +18,7 @@ from numpy.typing import NDArray
 
 from ngraph._errors import InputError
 from ngraph.analysis.units import _capacity_units, validate_resolution
-from ngraph.utils.values import Number
+from ngraph.utils.values import Number, physical_amount
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,17 +72,26 @@ def available_capacities(
     **Raises**
 
     - `ngraph.InputError` for an invalid quantum or a positive capacity below it.
-    - `ngraph.InputError` for a row in `capacities` that is not in `link_rows`.
+    - `ngraph.InputError` for a row in `capacities` that `link_rows` lacks.
+    - `ngraph.InputError` for a row in `capacities` that is given twice.
+    - `ngraph.InputError` for a new capacity that is negative or not finite.
     """
     network = resolved_network(model)
     quantum = Fraction(validate_resolution(q))
     columns = network.capacity.from_a, network.capacity.from_b
     rows = network.link_rows
     positions = {int(row): i for i, row in enumerate(rows)}
-    installed = dict(capacities)
-    for row in installed:
+    installed: dict[int, Fraction] = {}
+    for i, (row, value) in enumerate(capacities):
         if row not in positions:
-            raise InputError(("capacities",), "expected rows of forwarding links", row)
+            raise InputError(
+                ("capacities", i, 0), "expected the row of a forwarding link", row
+            )
+        if row in installed:
+            raise InputError(
+                ("capacities", i), "expected one capacity for each link", row
+            )
+        installed[row] = Fraction(physical_amount(value, ("capacities", i, 1)))
 
     def units(value: Number, index: int, side: int) -> int:
         path = ("network", "link_capacity", index, side)
