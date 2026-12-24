@@ -213,7 +213,10 @@ def test_refusal_names_the_study_case_and_expansion_across_batches(kind, monkeyp
     doc["demands"]["d"].update(source=["N", "Q", "R"], mode="pairwise")
     doc["domains"]["net"]["drain"] = {"soft": "last_resort", "hard": "exclude"}
     doc["maintenance"] = {
-        "work": {"select": {"links": ["np", "nr", "pt"]}, "drain": "soft"},
+        "work": {
+            "select": {"links": ["np", "nr", "pt"]},
+            "phases": [{"drain": "soft"}],
+        },
     }
     doc["failures"] = {"cut": {"links": ["safe", "nr"], "any": 1}}
     doc["questions"]["placed"].update(type=kind, maintenance=["work"], failures=["cut"])

@@ -351,8 +351,9 @@ def test_projected_leaf_values_and_failed_destination_accounting():
         nm.attach(model, request, replace(result, studies=(faulty, result.studies[1])))
 
 
-def _maintenance_bounds():
-    return yaml.safe_load(
+def _maintenance_bounds(*, in_turn=False):
+    """Work on two parallel links: at once, or one link at a time under a limit."""
+    doc = yaml.safe_load(
         """
 network:
   nodes: {A: {}, B: {}, C: {}}
@@ -367,27 +368,37 @@ demands:
 failures:
   any-link: {links: '**', any: 1}
 maintenance:
-  swap: {select: {links: [ab-small, ab-large]}, drain: hard}
-  swap-in-turn: {select: {links: [ab-small, ab-large]}, drain: hard, limits: [{group_by: attrs.bundle, per_group: 1}]}
+  swap: {select: {links: [ab-small, ab-large]}, phases: [{drain: hard}]}
 questions:
   survive-one-cut: {type: placement, demands: ac, failures: [any-link], max_loss: 5}
   each-swap: {type: placement, demands: ac, maintenance: {swap: {any: 1}}, max_loss: 5}
   whole-swap: {type: placement, demands: ac, maintenance: [swap], max_loss: 5}
-  in-turn: {type: placement, demands: ac, maintenance: [swap-in-turn], max_loss: 5}
 """
     )
+    if in_turn:
+        doc["domains"]["bundle"] = {
+            "links": {"links": "**", "match": {"attrs.bundle": "ab"}},
+            "max_unavailable": {"links": 1},
+        }
+    return doc
 
 
 def test_maintenance_loss_bounds():
     model = nm.build_model(_maintenance_bounds())
-    expected = {
-        "survive-one-cut": ("violated", [((), "any-link", 3, 9, 5)]),
-        "each-swap": ("held", []),
-        "whole-swap": ("violated", [(("ab-large", "ab-small"), None, 0, 9, 5)]),
-        "in-turn": ("held", []),
-    }
-    for name, (verdict, rows) in expected.items():
-        answer = _attach(model, name, workers=2)
+    in_turn = nm.build_model(_maintenance_bounds(in_turn=True))
+    expected = [
+        (model, "survive-one-cut", "violated", [((), "any-link", 3, 9, 5)]),
+        (model, "each-swap", "held", []),
+        (
+            model,
+            "whole-swap",
+            "violated",
+            [(("ab-large", "ab-small"), None, 0, 9, 5)],
+        ),
+        (in_turn, "whole-swap", "held", []),
+    ]
+    for source, name, verdict, rows in expected:
+        answer = _attach(source, name, workers=2)
         assert answer.verdict == verdict
         assert all(v.bound == "max_loss" for v in answer.violating)
         assert [
@@ -447,11 +458,10 @@ network:
     ed: {ends: [E, D], capacity: 6}
 domains:
   net: {nodes: '**', forwarding: {routing: shortest_paths}, drain: {hard: exclude}}
+  west: {nodes: {nodes: '**', match: {attrs.site: west}}, max_unavailable: {nodes: 1}}
+  east: {nodes: {nodes: '**', match: {attrs.site: east}}, max_unavailable: {nodes: 1}}
 maintenance:
-  upgrade:
-    select: {nodes: [B, C, E]}
-    drain: hard
-    limits: [{group_by: attrs.site, per_group: 1}]
+  upgrade: {select: {nodes: [B, C, E]}, phases: [{drain: hard}]}
 failures:
   one-cut: {links: '**', any: 1}
 demands:
@@ -517,7 +527,9 @@ def test_query_entries_refuse_an_invalid_preparation_before_dereferencing(entry)
 def test_scale_searches_each_maintenance_state_with_its_drains():
     doc = _diamond(capacity=10)
     doc["domains"]["net"]["drain"] = {"hard": "exclude"}
-    doc["maintenance"] = {"drain": {"select": {"nodes": "B"}, "drain": "hard"}}
+    doc["maintenance"] = {
+        "drain": {"select": {"nodes": "B"}, "phases": [{"drain": "hard"}]}
+    }
     doc["questions"]["most"]["maintenance"] = ["drain"]
     model = nm.build_model(doc)
     request = nm.ask(model, "most")

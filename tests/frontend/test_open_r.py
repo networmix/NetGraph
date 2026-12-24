@@ -38,7 +38,9 @@ def test_combined_receivers_charge_a_node_drain_once(other, expected):
                     "drain": {"soft": {"metric": 10}},
                 }
             },
-            "maintenance": {"work": {"select": {"nodes": "B"}, "drain": "soft"}},
+            "maintenance": {
+                "work": {"select": {"nodes": "B"}, "phases": [{"drain": "soft"}]}
+            },
             "demands": {
                 "d": {
                     "source": "S",

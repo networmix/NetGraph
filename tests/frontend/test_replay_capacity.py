@@ -46,7 +46,9 @@ def test_recorded_diamond_keeps_its_split_under_drains(drain, soft, delivered):
         },
     }
     doc["domains"]["one"].update(nodes="**", drain={"hard": "exclude", "soft": soft})
-    doc["maintenance"] = {"work": {"select": {"links": "bt"}, "drain": drain}}
+    doc["maintenance"] = {
+        "work": {"select": {"links": "bt"}, "phases": [{"drain": drain}]}
+    }
     doc["questions"]["replay"]["maintenance"] = ["work"]
     doc["questions"]["kept"] = {
         "type": "placement",
@@ -1108,7 +1110,7 @@ def test_recorded_zero_witness_uses_the_target_hard_drain():
     doc = _network(8, 0, 1)
     doc["domains"]["one"]["drain"] = {"hard": "exclude"}
     doc["maintenance"] = {
-        "work": {"select": {"links": "st", "from": "s"}, "drain": "hard"}
+        "work": {"select": {"links": "st", "from": "s"}, "phases": [{"drain": "hard"}]}
     }
     doc["questions"]["replay"].update(maintenance=["work"], max_utilization=0)
     _snapshot(doc)

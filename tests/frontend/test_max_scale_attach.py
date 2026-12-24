@@ -202,7 +202,9 @@ def test_down_ends_are_excused_in_scale_but_drains_and_drops_are_not():
                 "drop": {"nodes": "M3", "effect": "drop"},
                 "cut": {"links": "M3"},
             },
-            "maintenance": {"work": {"select": {"nodes": "M3"}, "drain": "hard"}},
+            "maintenance": {
+                "work": {"select": {"nodes": "M3"}, "phases": [{"drain": "hard"}]}
+            },
             "questions": {
                 "placement": {
                     "type": "placement",

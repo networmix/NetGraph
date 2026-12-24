@@ -410,7 +410,9 @@ def test_histogram_only_reads_the_asked_maintenance_state(tmp_path):
     del question["failures"], question["max_delay"]
     question["maintenance"] = {"drain": {"any": 1}}
     doc["domains"]["net"]["drain"] = {"hard": "exclude"}
-    doc["maintenance"] = {"drain": {"select": {"links": "sb"}, "drain": "hard"}}
+    doc["maintenance"] = {
+        "drain": {"select": {"links": "sb"}, "phases": [{"drain": "hard"}]}
+    }
     model = n.build_model(doc)
     request = n.ask(model, "placed")
     result = frontend.run(request, outputs=HISTOGRAM, workers=1)

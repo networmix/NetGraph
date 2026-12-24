@@ -186,7 +186,9 @@ def test_max_flow_reference_and_drain_only_fallback(monkeypatch, exclude):
     if not exclude:
         del data["questions"]["flow"]["exclude"]
     data["domains"]["net"]["drain"] = {"hard": "exclude"}
-    data["maintenance"] = {"cut": {"select": {"links": "ab"}, "drain": "hard"}}
+    data["maintenance"] = {
+        "cut": {"select": {"links": "ab"}, "phases": [{"drain": "hard"}]}
+    }
     drained = {**data["questions"]["flow"], "maintenance": {"cut": {"any": 1}}}
     del drained["failures"]
     data["questions"]["flow-drained"] = drained
@@ -248,7 +250,7 @@ def test_max_flow_hard_drain_keeps_the_reverse_direction_open():
     del data["demands"]["bulk"]["exclude"]
     data["domains"]["net"]["drain"] = {"hard": "exclude"}
     data["maintenance"] = {
-        "work": {"select": {"links": "L", "from": "A"}, "drain": "hard"}
+        "work": {"select": {"links": "L", "from": "A"}, "phases": [{"drain": "hard"}]}
     }
     data["questions"] = {
         name: {

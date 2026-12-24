@@ -492,10 +492,9 @@ def test_verdict_records_the_plan_state_and_each_break(tmp_path):
             "limit": 5,
         }
     ]
-    assert (
-        answers["in-turn"]["verdict"] == "held"
-        and answers["in-turn"]["violations"] == []
-    )
+    limited = n.build_model(_maintenance_bounds(in_turn=True))
+    in_turn = _answers(_write(tmp_path, limited))["whole-swap"]
+    assert in_turn["verdict"] == "held" and in_turn["violations"] == []
     cuts = answers["survive-one-cut"]
     assert cuts["violations"] == [
         {
