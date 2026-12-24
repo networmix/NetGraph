@@ -5,6 +5,10 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Capacity left in a case**: `ngraph.frontend.available_capacities` gives the capacity that failures and drains leave in each link direction, in whole units. `max_utilization` divides the load by the same number.
+
 ### Changed
 
 - **Answers file**: With NetLab-Model 0.4.1, `ngraph run` writes `netlab-answers/6` if any case has `cause_weights`. Otherwise it writes `netlab-answers/2`. NetLab-Model 0.4.0 cannot open version 6. The other fields do not change. See [Find a case](docs/reference/answers.md#find-a-case).

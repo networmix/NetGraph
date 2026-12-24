@@ -60,6 +60,15 @@ The answer is that of a placement on the same topology. Meshes are placed in
 priority order, and later ones use the capacity the earlier ones leave. The
 metrics and capacities come from the given topology and not from the model.
 
+## Capacity left in a case
+
+[`frontend.available_capacities`](api-full.md#ngraphfrontendavailable_capacities)
+gives what a case leaves of each direction's capacity. Divide a load by it to get
+the share that `max_utilization` bounds. With `resolution: 1`, a link of 41 Gb/s
+over two circuits has 20 Gb/s left when one of them fails, so a load of 20 Gb/s
+fills it. The call reads only the model, the failed elements and the quantum, so
+it also serves an answer that was saved earlier.
+
 ## Capacity
 
 `max_flow` finds the maximum flow of each endpoint pair independently.

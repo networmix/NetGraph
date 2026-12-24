@@ -636,6 +636,25 @@ The version of the loaded NetGraph package, a string.
 
 ## ngraph.frontend
 
+### ngraph.frontend.available_capacities
+
+`available_capacities(model: netlab_model.Model, case: netlab_model.CaseRows, q: int | fractions.Fraction | float) -> tuple[tuple[fractions.Fraction, fractions.Fraction], ...]`
+
+Read the capacity that a case leaves in each direction, as a placement uses it.
+
+`max_utilization` divides the load of a direction by this capacity. The
+live circuits of a link keep their share of its capacity, rounded down to
+whole units of the answer's quantum `q`. A direction has zero if the case
+takes away its link, one of its ends or the direction itself, or drops the
+traffic there. Add the elements under a hard drain to `case`.
+
+The pairs follow `link_rows` of `netlab_model.resolved_network`. Each gives
+the direction from `end_a`, then from `end_b`, in the model's unit of rate.
+
+**Raises**
+
+- `ngraph.InputError` for an invalid quantum or a positive capacity below it.
+
 ### ngraph.frontend.place_tunnels
 
 `place_tunnels(request: netlab_model.Request, topology: collections.abc.Sequence[netlab_model.TopologyEdge], offers: collections.abc.Sequence[netlab_model.TunnelOffer]) -> tuple[netlab_model.Tunnel, ...]`

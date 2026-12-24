@@ -40,6 +40,7 @@ from ngraph.analysis.demands import _leaf_expansions
 from ngraph.analysis.flow_results import Unavailable
 from ngraph.analysis.placement import _excused_leaves, _place
 from ngraph.analysis.units import _check_capacity_quantum, capacity_units
+from ngraph.frontend._capacities import withdraw
 from ngraph.frontend._capacity_refusal import reduced_capacity_refusal
 from ngraph.frontend._evidence import placement_evidence
 from ngraph.frontend._outputs import _Edges
@@ -193,14 +194,15 @@ def _capacity_grid(bound, case):
             )
         else:
             values[key] = capacity_units(amount, quantum, ("cases", "capacities", key))
-    for edge in case.edges:
-        values[edge.link, bound._topology._link_side(edge)] = 0
-    values[list(case.links)] = 0
-    if case.nodes:
-        values[
-            np.isin(network.link_source, case.nodes)
-            | np.isin(network.link_target, case.nodes)
-        ] = 0
+    withdraw(
+        values,
+        (network.link_source, network.link_target),
+        nodes=case.nodes,
+        links=case.links,
+        directions=(
+            (edge.link, bound._topology._link_side(edge)) for edge in case.edges
+        ),
+    )
     return values
 
 
