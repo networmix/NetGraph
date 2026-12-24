@@ -3,6 +3,7 @@
 from concurrent.futures import ProcessPoolExecutor
 from fractions import Fraction
 from multiprocessing import get_context
+from pickle import dumps, loads
 
 import numpy as np
 import pytest
@@ -13,7 +14,6 @@ from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network
 from ngraph.model.demand import Demand
-from tests.forwarding_inputs import OPTIMIZED
 from tests.prepared import MaxFlow, physical_statistics, prepare
 
 LIMIT = 2**62
@@ -169,9 +169,12 @@ def test_resolution_and_precision_are_checked_exactly_in_signature_order():
     )
 
 
-def range_offer():
-    prepared = prepare(line(), units=UnitsSettings(1))
-    MaxFlow((PAIR,), OPTIMIZED, offer=LIMIT).run(prepared)
+ALMOST = Fraction(2 * LIMIT - 1, 2)
+"""Half a unit below the bound, so it rounds up to the bound."""
+
+
+def over_range():
+    placed(1, ALMOST)
 
 
 def test_prepared_graph_capacity_and_cost_sums_have_distinct_refusals():
@@ -199,20 +202,46 @@ def test_prepared_graph_capacity_and_cost_sums_have_distinct_refusals():
     )
 
 
+@pytest.mark.parametrize(
+    "step,kind,path,value",
+    [
+        (lambda: UnitsSettings(3), InputError, ("resolution",), 3),
+        (lambda: line(True), InputTypeError, ("link_capacity", 0), True),
+        (over_range, UnitRangeError, ("query", "scale"), ALMOST),
+    ],
+)
+def test_public_input_errors_pickle(step, kind, path, value):
+    with pytest.raises(kind) as err:
+        step()
+    error = loads(dumps(err.value))
+    assert type(err.value) is type(error) is kind
+    assert isinstance(error, TypeError) == (kind is InputTypeError)
+    assert (error.path, error.value, error.reason, str(error)) == (
+        path,
+        value,
+        err.value.reason,
+        str(err.value),
+    )
+    if kind is UnitRangeError:
+        assert error.q == Fraction(1) and error.units == LIMIT
+        assert "2^62" in error.reason
+        assert placed(1, 1).reference_request_units == 1
+
+
 def test_range_error_crosses_a_spawned_worker():
     with ProcessPoolExecutor(
         max_workers=1, mp_context=get_context("spawn")
     ) as executor:
         with pytest.raises(UnitRangeError) as err:
-            executor.submit(range_offer).result(timeout=20)
+            executor.submit(over_range).result(timeout=20)
     assert type(err.value) is UnitRangeError
     assert (err.value.path, err.value.value, err.value.q, err.value.units) == (
-        ("query", "offer"),
-        LIMIT,
+        ("query", "scale"),
+        ALMOST,
         Fraction(1),
         LIMIT,
     )
-    assert str(err.value) == f"query.offer: {err.value.reason}, got {LIMIT}"
+    assert str(err.value) == f"query.scale: {err.value.reason}, got {ALMOST}"
 
 
 def test_amount_range_names_first_bad_column_position_across_numeric_lanes():
