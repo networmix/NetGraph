@@ -766,7 +766,7 @@ def _capacity_result(request, bound, query, outputs, workers, *, evidence=False)
             if pairs != actual_pairs:
                 raise ValueError("capacity case changed its pair axis")
             if outputs.residual:
-                rows = _mask_residual_rows(rows, edges.down(cases[case_index]))
+                rows = _mask_residual_rows(edges, rows, cases[case_index])
             case_rows.append(rows)
             flow[case_index] = [
                 0 if isinstance(row, _SelfPair) else row.result.delivered

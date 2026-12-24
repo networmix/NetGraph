@@ -19,6 +19,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - **Missing weight during work of several phases**: the refusal names the router, the link and the effect of the task, such as `during work: A (soft)`. It used to fail with a Python `ValueError`.
+- **Residual capacity of `max_flow`**: with a drain that raises a metric, `residual` could show capacity on a failed link and none on a working one. It now reads 0 exactly on the directions that the case removes.
 
 ## [0.29.0] - 2026-12-23
 

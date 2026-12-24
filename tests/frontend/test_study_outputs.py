@@ -215,6 +215,49 @@ def test_batches_publish_the_amount_and_residual_of_each_case(monkeypatch):
             assert residual.values.tolist() == [[0] * 4, reverse]
 
 
+def test_max_flow_residual_masks_the_failed_link_when_a_drain_raises_its_metric():
+    model = build_model(
+        {
+            "units": {"resolution": 1},
+            "network": {
+                "nodes": {"a": {}, "b": {}},
+                "links": {
+                    "thin": {"ends": ["a", "b"], "capacity": 2, "metric": 1},
+                    "wide": {"ends": ["a", "b"], "capacity": 9, "metric": 3},
+                },
+            },
+            "domains": {
+                "net": {
+                    "nodes": "**",
+                    "forwarding": {"routing": "shortest_paths"},
+                    "drain": {"soft": {"metric": 8}, "hard": "exclude"},
+                }
+            },
+            "failures": {"cut": {"links": "thin"}},
+            "maintenance": {
+                "work": {"select": {"links": "thin"}, "phases": [{"drain": "soft"}]}
+            },
+            "questions": {
+                "most": {
+                    "type": "max_flow",
+                    "source": "a",
+                    "destination": "b",
+                    "failures": "cut",
+                    "maintenance": ["work"],
+                }
+            },
+        }
+    )
+    request = ask(model, "most")
+    result = run(request, outputs=Outputs(residual=True))
+    # The flow fills both links from a to b. A failed link has nothing left.
+    whole, without_thin = [[0, 0], [2, 9]], [[0, 0], [0, 9]]
+    for study in attach(model, request, result).studies:
+        for case, expected in enumerate((whole, without_thin)):
+            (row,) = study.output("residual", case)
+            assert row.value.values.tolist() == expected
+
+
 def test_residual_of_placed_demand_masks_zero_and_failed_links_in_rows():
     model = build_model(
         {

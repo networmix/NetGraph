@@ -186,13 +186,13 @@ class _MaskedResidual:
 
 
 def _mask_residual_rows(
-    rows: tuple[_Row, ...], down: _DownEdges | None
+    edges: _Edges, rows: tuple[_Row, ...], case: _Case
 ) -> tuple[_Row, ...]:
-    if down is None:
-        return rows
+    # A case's graph can number the directions in its own order.
     return tuple(
         row
         if isinstance(row, _SelfPair)
+        or (down := edges.for_capacity_row(row).down(case)) is None
         else _replace(
             row,
             result=_cast(
