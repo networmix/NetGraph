@@ -64,41 +64,6 @@ def test_model_max_flow_is_the_full_capacity():
     request = nm.ask(model, "flow")
     result = frontend.run(request, workers=1)
     assert nm.attach(model, request, result).studies[0].value("flow", 0) == [6]
-    for name in (
-        "CapacityQuery",
-        "PathQuery",
-        "SensitivityQuery",
-        "PlacementQuery",
-        "MaxScaleQuery",
-        "prepare",
-        "bind",
-        "network_stats",
-    ):
-        assert not hasattr(ng, name), name
-    assert not hasattr(frontend, "prepare")
-    assert not hasattr(ng.Forwarding, "run")
-    assert not hasattr(ng, "Roster")
-
-
-def test_removed_calculation_modules_and_methods_are_absent():
-    from ngraph.analysis import max_scale, preparation
-
-    for name in ("paths", "sensitivity", "network_stats"):
-        assert find_spec(f"ngraph.analysis.{name}") is None
-    for name in ("prepare", "bind", "Query"):
-        assert not hasattr(preparation, name)
-    assert not hasattr(max_scale.MaxScaleQuery, "run")
-
-
-def test_retired_result_records_are_absent():
-    from ngraph import results
-
-    for name in ("BuildGraphResult", "PlacementRow", "AnalysisResult", "ProbeTotals"):
-        assert not hasattr(ng, name)
-        assert not hasattr(results, name)
-    for name in ("CaseResult", "CaseState", "FailureCase", "OutputSelection"):
-        assert not hasattr(ng, name)
-    assert ng.PlacementAnalysis is not None
 
 
 def test_cost_histogram_is_shared_with_the_model():

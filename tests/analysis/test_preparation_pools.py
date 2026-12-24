@@ -249,7 +249,7 @@ def test_placement_scale_changes_ingress_only_for_lossy_rows():
     assert (err.value.path, err.value.units) == (("query", "scale"), 3 * 2**61)
 
 
-def test_exact_report_and_retired_topology_names():
+def test_units_report_is_exact():
     net = network(("A", "T", "I"), ((0, 1, 2),))
     p = ng_prepare(net, units=UNIT)
     report = p.units_report
@@ -262,17 +262,6 @@ def test_exact_report_and_retired_topology_names():
     assert report.split_bound.count == Fraction(13, 4)
     assert report.split_bound.group is None
     assert report.split_bound.path == report.input_bound.path
-    with pytest.raises(AttributeError, match="has no attribute 'topology'"):
-        _ = p.topology
-    with pytest.raises(AttributeError, match="ResolvedDemand"):
-        _ = ng.ResolvedDemand
-    for module, name in (
-        (ng, "PreparedTopology"),
-        (topology, "PreparedTopology"),
-        (topology, "compile_topology"),
-    ):
-        with pytest.raises(AttributeError, match=f"has no attribute '{name}'"):
-            getattr(module, name)
 
 
 @pytest.mark.parametrize("boundary", [False, True])

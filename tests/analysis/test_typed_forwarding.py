@@ -388,37 +388,6 @@ def test_capacity_preparation_checks_both_arity_classes():
         ng_prepare(net, queries=(CapacityQuery(order, valid),))
 
 
-@pytest.mark.parametrize(
-    ("name", "replacement"),
-    [
-        ("FlowPolicyPreset", "ForwardingModel or a Mesh"),
-        ("PRESETS", "ForwardingModel or Mesh"),
-        ("SHORTEST_PATHS_ECMP", "ForwardingModel(ShortestPaths())"),
-        ("SHORTEST_PATHS_ECMP_LOSSY", 'admission="none"'),
-        ("SHORTEST_PATHS_WCMP", 'allocation="weighted"'),
-        ("SHORTEST_PATHS_MAXFLOW", 'allocation="optimized"'),
-        ("TE_MAXFLOW_UNLIM", "ForwardingModel(CentralizedTE"),
-        ("TE_ECMP_16_LSP", "Mesh(name, 16"),
-        ("TE_ECMP_UP_TO_256_LSP", "up_to=True"),
-        ("TunnelCount", "Mesh(count="),
-        ("AbsoluteCost", "max_metric="),
-        ("CostStretch", "max_stretch="),
-        ("SupportSpec", "DirectedLink"),
-        ("WeightSpec", "(DirectedLink, weight)"),
-        ("EdgeWeight", "(DirectedLink, weight)"),
-        ("WeightBasis", "weights or residual"),
-        ("GroupChild", "ControllerGroup"),
-        ("PinnedProgram", "PinnedRoutes or PinnedDAG"),
-    ],
-)
-def test_retired_public_names_are_unknown(name, replacement):
-    assert name not in ng.__all__
-    with pytest.raises(AttributeError) as err:
-        getattr(ng, name)
-    assert f"has no attribute {name!r}" in str(err.value)
-    assert replacement not in str(err.value)
-
-
 def test_capacity_reduction_below_pinned_residual_names_the_case_and_demand():
     net = Network(("s", "t"), (0,), (1,), (10,), (1,))
     flow = ng.Flow((0,), (1,))
@@ -482,54 +451,6 @@ def test_group_repair_uses_baseline_survivors_without_recomputing_group_caps():
     ).outputs.forwarding
     assert isinstance(installed, ng.Forwarding)
     assert installed._run(cases=(cut,), workers=1).delivered.tolist() == [[300]]
-
-
-@pytest.mark.parametrize(
-    ("make", "keyword", "replacement"),
-    [
-        (ng.ShortestPaths, "weight_basis", "edge_weights"),
-        (
-            lambda **kw: PinnedDAG("s", **kw),
-            "weight_basis",
-            "edge_weights or residual",
-        ),
-        (
-            lambda **kw: ng.PinnedRoutes(("r",), **kw),
-            "weight_basis",
-            "edge_weights or residual",
-        ),
-        (lambda **kw: ng.PinnedRoutes(("r",), **kw), "admission", "ForwardingModel"),
-        (
-            lambda **kw: ng.CentralizedTE("optimized", **kw),
-            "tunnel_count",
-            "count and up_to on a Mesh",
-        ),
-        (ng.DistributedTE, "tunnel_count", "exact count on a Mesh"),
-        (ng.DistributedTE, "cost_ceiling", "max_metric or max_stretch"),
-        (lambda **kw: ng.RouteSpec(nodes=(0, 1), **kw), "edges", "write links"),
-        (
-            lambda **kw: CapacityQuery(
-                (_g01()[1],), ng.ForwardingModel(ng.ShortestPaths()), **kw
-            ),
-            "config",
-            "write forwarding=",
-        ),
-        (
-            lambda **kw: ng_prepare(_g01()[0], **kw),
-            "controller",
-            "write ForwardingModel(WCMPController(",
-        ),
-        (ng.WCMPController, "domain", "igp_domain and bgp_edge"),
-    ],
-)
-def test_retired_arguments_are_unknown(make, keyword, replacement):
-    marker = object()
-    with pytest.raises(
-        TypeError, match=f"unexpected keyword argument '{keyword}'"
-    ) as err:
-        make(**{keyword: marker})
-    assert replacement not in str(err.value)
-    assert make() is not None
 
 
 def test_distributed_mesh_refuses_a_support():

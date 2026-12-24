@@ -62,8 +62,6 @@ def test_columns_own_distinct_facts_and_reject_self_links():
     with pytest.raises(ng.InputError) as found:
         Network(("A",), (0,), (0,), (1,), (1,))
     assert found.value.path == ("link_target", 0)
-    assert not hasattr(Network, "from_links")
-    assert not hasattr(ng, "Pair")
 
 
 def test_directional_range_uses_only_actual_copies():

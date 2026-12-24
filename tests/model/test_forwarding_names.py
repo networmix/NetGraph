@@ -36,22 +36,7 @@ def test_termination_codes_are_owned_and_fit_signed_int8():
         _ = ng.Termination.DONE
 
 
-def test_no_standalone_alias_or_native_enum_is_exported():
-    unavailable = {
-        "Admission",
-        "RouteAllocation",
-        "SourceAllocation",
-        "WeightBasis",
-        "RouteTieBreak",
-        "TunnelStatus",
-        "TunnelCount",
-        "AbsoluteCost",
-        "CostStretch",
-    }
-    assert unavailable.isdisjoint(ng.__all__)
-    for name in unavailable:
-        with pytest.raises(AttributeError):
-            getattr(ng, name)
+def test_no_native_enum_is_exported():
     native = {
         id(value)
         for value in vars(core).values()

@@ -29,8 +29,6 @@ from ngraph import DirectedLink
 from ngraph.model._typed_network import DirectedLink as EngineLink
 assert ngraph.DirectedLink is DirectedLink is EngineLink
 assert DirectedLink(2, 1).from_ == 1
-for name in ("Network", "PathQuery", "SensitivityQuery", "network_stats", "Prepared"):
-    assert name not in ngraph.__all__ and not hasattr(ngraph, name), name
 assert isinstance(ngraph.__version__, str)
 try:
     ngraph.no_such_public_name

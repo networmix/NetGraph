@@ -893,7 +893,6 @@ def bind_plans(
                     config,
                     pool,
                     pair,
-                    None,
                     barred,
                     excluded,
                 )

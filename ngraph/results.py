@@ -217,8 +217,6 @@ class ResolvedDemand(_ResultRecord):
     config: ngc.FlowPolicyConfig
     pool: PoolMetadata | None
     _native_endpoints: tuple[tuple[int, ...], tuple[int, ...]]
-    # The YAML declaration that labels this demand's refusals, if any.
-    yaml_label: str | None = None
     _barred_nodes: tuple[int, ...] = ()
     _excluded: tuple[tuple[int, ...], tuple[int, ...]] = ((), ())
 

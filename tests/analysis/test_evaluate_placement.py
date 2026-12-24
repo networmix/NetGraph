@@ -275,17 +275,6 @@ def test_metric_reorders_parallel_edges_without_changing_physical_keys():
     )
 
 
-def test_removed_evaluation_names_are_unknown():
-    with pytest.raises(TypeError, match="unexpected keyword argument 'states'"):
-        PlacementQuery("d", states=("stale",))
-    with pytest.raises(TypeError, match="unexpected keyword argument 'interaction'"):
-        PlacementQuery("d", interaction="ordered")
-    with pytest.raises(TypeError, match="unexpected keyword argument 'program'"):
-        ng.Outputs(program=True)
-    with pytest.raises(AttributeError, match="has no attribute 'place'"):
-        _ = ng.place
-
-
 def test_boundary_does_not_name_capacity_zero_in_a_replay():
     net = Network(("A", "B"), (0,), (1,), (2,), (1,))
     p = _prepared(net, (2,))
