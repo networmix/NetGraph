@@ -304,3 +304,73 @@ questions: {fit: {type: placement, demands: '**'}}
     assert study.value("delivered", 0, scope=gold) == 16
     dc1, dc2 = map(int, model.nodes.rows(["DC1", "DC2"]))
     assert study.loads(0, model.links.rows(["wan"]), scope=gold) == [{dc1: 16, dc2: 0}]
+
+
+# Two LSPs from S to T carry `large` and `small` together, 18 in all, so each LSP
+# offers 9. The set from M to T carries `local`.
+OVERSUBSCRIBED = """\
+units: {{resolution: 1}}
+network:
+  nodes: {{S: {{}}, M: {{}}, T: {{}}}}
+  links:
+    direct: {{ends: [S, T], capacity: 6, metric: 1}}
+    first: {{ends: [S, M], capacity: 10, metric: 1}}
+    last: {{ends: [M, T], capacity: {last}, metric: 1}}
+domains:
+  net:
+    nodes: '**'
+    meshes:
+      gold: {{demands: '**', routing: {routing}, count: 2, admission: none}}
+demands:
+  large: {{source: S, destination: T, rate: 12}}
+  small: {{source: S, destination: T, rate: 6}}
+  local: {{source: M, destination: T, rate: 3}}
+failures:
+  cut: {{links: first, effect: down}}
+questions:
+  fit: {{type: placement, demands: '**', failures: cut}}
+"""
+
+
+def _uncontrolled(tmp_path, routing, last):
+    model, request = _read(
+        tmp_path, OVERSUBSCRIBED.format(routing=routing, last=last), "fit"
+    )
+    result = run(request, outputs=Outputs(loads=True), workers=1)
+    (study,) = n.attach(model, request, result).studies
+    names = model.demands.address(request.demands.rows)
+    delivered = [
+        dict(zip(names, case, strict=True))
+        for case in result.studies[0].delivered.tolist()
+    ]
+    links = model.links.rows(["direct", "first", "last"])
+    loads = [
+        [sum(values.values()) for values in study.loads(case, links)]
+        for case in range(len(delivered))
+    ]
+    return delivered, loads
+
+
+def test_uncontrolled_centralized_mesh_drops_what_the_links_cannot_take(tmp_path):
+    """Each LSP offers its share, and a link splits its loss over the claims on it."""
+    delivered, loads = _uncontrolled(tmp_path, "centralized_te", last=8)
+    # One LSP takes each path: 6 + 3 units meet 6 on `direct`, so 4 + 2 pass.
+    # On `last`, 6 + 3 + 3 units meet 8, so 4 + 2 + 2 pass.
+    # Without `first`, all 12 + 6 units meet 6 on `direct`.
+    assert delivered == [
+        {"large": 8, "small": 4, "local": 2},
+        {"large": 4, "small": 2, "local": 3},
+    ]
+    assert loads == [[6, 9, 8], [6, 0, 3]]
+
+
+def test_uncontrolled_distributed_mesh_loses_the_share_of_a_down_lsp(tmp_path):
+    """An LSP that cannot reserve its nominal share carries nothing."""
+    delivered, loads = _uncontrolled(tmp_path, "distributed_te", last=14)
+    # No LSP of 9 fits on `direct`. One fits on `first` and `last`, the other is down.
+    # Without `first`, both are down.
+    assert delivered == [
+        {"large": 6, "small": 3, "local": 3},
+        {"large": 0, "small": 0, "local": 3},
+    ]
+    assert loads == [[0, 9, 12], [0, 0, 3]]
