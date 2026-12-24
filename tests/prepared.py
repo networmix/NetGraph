@@ -98,7 +98,6 @@ def run_scale(
     resolution=Fraction(1, 100),
     up_to=None,
     outputs=None,
-    probe_results=False,
     workers=1,
 ):
     """Run the same search used by the model bridge on an indexed fixture."""
@@ -113,7 +112,6 @@ def run_scale(
         resolution,
         up_to,
         _DEFAULT_OUTPUTS if outputs is None else outputs,
-        probe_results,
         workers,
     )
 

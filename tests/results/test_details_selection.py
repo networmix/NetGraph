@@ -4,14 +4,13 @@ import pytest
 
 import ngraph as t3api
 from ngraph import Case, Flow, Outputs
-from ngraph.analysis.max_scale import MaxScaleQuery
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network
 from ngraph.model.demand import Demand
 from tests.forwarding_inputs import declared
 from tests.placement_fixture import placement_readings
-from tests.prepared import MaxFlow, prepare, run_scale
+from tests.prepared import MaxFlow, prepare
 
 PAIR = (Flow((0,), (1,)),)
 
@@ -73,7 +72,6 @@ def test_compact_and_detailed_rows_keep_native_values_and_pool_cost_domain(
         if kind == "pool":
             assert row.pool.head.owner == 0
             assert row.pool.physical_sources == ("a", "spare")
-            assert row.pool.synthetic_ingress_cost == 1
         else:
             assert row.pool is None
     assert (native.by_source is not None) is details
@@ -98,24 +96,6 @@ def test_detail_native_flags_and_cost_report_are_independent(details, flags, cos
     assert (row.result.edge_flows is not None) is flags
     assert (row.cost_distribution is not None) is costs
     assert (row.result.delivered, row.total_cost) == (32, 96)
-
-
-@pytest.mark.parametrize("details", [False, True])
-@pytest.mark.parametrize("retained", [False, True])
-def test_max_scale_details_do_not_change_probe_retention(details, retained):
-    p = prepared()
-    (value,) = run_scale(
-        MaxScaleQuery("load"),
-        p,
-        outputs=Outputs(by_source=details),
-        probe_results=retained,
-    )
-    assert (value.probes is not None) is retained
-    assert (value.best.outputs.by_source is not None) is details
-    assert all(
-        (probe.outputs.by_source is not None) is details
-        for probe in (value.probes or {}).values()
-    )
 
 
 @pytest.mark.parametrize("bad", [None, 0, 1, "true", [], {}])

@@ -156,8 +156,7 @@ def test_wholly_excluded_pooled_declaration_owns_no_pool_or_budget(admission, ex
         "discarded_and_zero",
     ],
 )
-@pytest.mark.parametrize("retain", [False, True])
-def test_max_scale_nothing_offered_is_one_probe_with_accounting(kind, retain):
+def test_max_scale_nothing_offered_is_one_probe_with_accounting(kind):
     live_zero = Demand(
         "zero",
         0,
@@ -188,7 +187,6 @@ def test_max_scale_nothing_offered_is_one_probe_with_accounting(kind, retain):
         MaxScaleQuery(ds.name),
         prepared,
         up_to=4,
-        probe_results=retain,
     )
     assert (result.scale, result.best_probe, result.stop_reason) == (
         4,
@@ -207,9 +205,6 @@ def test_max_scale_nothing_offered_is_one_probe_with_accounting(kind, retain):
     )
     assert result.best.delivered.tolist() == (
         [[0]] if kind in ("zero", "discarded_and_zero") else [[]]
-    )
-    assert (dict(result.probes) if retain else result.probes) == (
-        {0: result.best} if retain else None
     )
     expected = []
     for spec in specs:

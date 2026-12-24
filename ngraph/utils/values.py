@@ -1,4 +1,4 @@
-"""Validation of domain input values and their immutable JSON form."""
+"""Validation of domain input values."""
 
 from __future__ import annotations
 
@@ -14,13 +14,6 @@ from ngraph._errors import InputError, InputPath, InputTypeError
 
 Number: TypeAlias = int | Fraction | float
 """An amount, ratio or factor. A float denotes the exact binary64 value it holds."""
-
-JSONValue: TypeAlias = (
-    None | bool | int | float | str | list["JSONValue"] | dict[str, "JSONValue"]
-)
-"""JSON data: null, a boolean, a number, a string, or lists and string-keyed mappings
-of these.
-"""
 
 _READ_ONLY = "read-only: records are immutable. Edit the model to change this value"
 
@@ -48,35 +41,10 @@ class _FrozenDict(dict):
         return frozen_dict, (dict(self),)
 
 
-class _FrozenList(list):
-    """A list whose contents cannot change; it compares and encodes as a list."""
-
-    __slots__ = ()
-
-    __init__ = __setitem__ = __delitem__ = append = clear = extend = insert = pop = (
-        remove
-    ) = reverse = sort = __iadd__ = __imul__ = _refuse
-
-    def __copy__(self):
-        return self
-
-    def __deepcopy__(self, memo):
-        return self
-
-    def __reduce__(self):
-        return _frozen_list, (list(self),)
-
-
 def frozen_dict(items: Mapping[Any, Any] = {}) -> dict:
     """Return a read-only dict holding the given references."""
     result = dict.__new__(_FrozenDict)
     dict.update(result, items)
-    return result
-
-
-def _frozen_list(items: list) -> list:
-    result = list.__new__(_FrozenList)
-    list.extend(result, items)
     return result
 
 
@@ -100,8 +68,8 @@ def text(value: object, path: InputPath, *, empty: bool = False) -> str:
     return plain
 
 
-def optional_text(value: object, path: InputPath, *, empty: bool = False) -> str | None:
-    return None if value is None else text(value, path, empty=empty)
+def optional_text(value: object, path: InputPath) -> str | None:
+    return None if value is None else text(value, path)
 
 
 def flag(value: object, path: InputPath) -> bool:
@@ -230,96 +198,3 @@ def own(record: object, **values: object) -> None:
     for name, value in values.items():
         if getattr(record, name) is not value:
             object.__setattr__(record, name, value)
-
-
-def _type_name(value: object) -> str:
-    kind = type(value)
-    return (
-        kind.__name__
-        if kind.__module__ == "builtins"
-        else f"{kind.__module__}.{kind.__name__}"
-    )
-
-
-def _plain(value):
-    """Normalize accepted JSON scalars to their plain built-in values."""
-    if isinstance(value, (bool, np.bool_)):
-        return bool(value)
-    if isinstance(value, (int, np.integer)):
-        return int(value)
-    if isinstance(value, (float, np.floating)):
-        return float(value)
-    if isinstance(value, str):
-        return str.__str__(value)
-    return value
-
-
-def frozen_json(
-    value: object, path: InputPath = ("attrs",), *, strict_objects: bool = False
-) -> JSONValue:
-    """Validate finite JSON data and return an immutable copy."""
-    if value is None:
-        return None
-    if type(value) in (bool, str, int, float):
-        if not isinstance(value, float) or math.isfinite(value):
-            return cast(JSONValue, value)
-    if isinstance(value, np.timedelta64):
-        amount = value.item()
-        if isinstance(amount, int):
-            return amount
-        raise InputTypeError(
-            path, "expected finite JSON data (numpy.timedelta64)", value
-        )
-    if isinstance(value, (bool, str, int, float, np.bool_, np.integer, np.floating)):
-        plain = _plain(value)
-        if not isinstance(plain, float) or math.isfinite(plain):
-            return plain
-    elif isinstance(value, list):
-        items = [
-            frozen_json(item, (*path, i), strict_objects=strict_objects)
-            for i, item in enumerate(value)
-        ]
-        if type(value) is _FrozenList and all(
-            new is old for new, old in zip(items, value, strict=True)
-        ):
-            return value
-        return _frozen_list(items)
-    elif isinstance(value, Mapping):
-        if strict_objects and not isinstance(value, dict):
-            raise InputTypeError(path, "JSON objects must be dict values", value)
-        result, same = {}, type(value) is _FrozenDict
-        for key, item in value.items():
-            if not isinstance(key, str):
-                raise InputTypeError(path, "JSON object keys must be strings", key)
-            plain = str.__str__(key)
-            result[plain] = frozen_json(
-                item, (*path, plain), strict_objects=strict_objects
-            )
-            same = same and plain is key and result[plain] is item
-        return cast(dict, value) if same else frozen_dict(result)
-    error = InputError if isinstance(value, (float, np.floating)) else InputTypeError
-    raise error(path, f"expected finite JSON data ({_type_name(value)})", value)
-
-
-def json_copy(
-    value: object, path: InputPath = ("attrs",), *, strict_objects: bool = False
-) -> JSONValue:
-    """Validate finite JSON data and return an editable plain copy."""
-    if isinstance(value, list):
-        return [
-            json_copy(item, (*path, i), strict_objects=strict_objects)
-            for i, item in enumerate(value)
-        ]
-    if isinstance(value, Mapping):
-        if strict_objects and not isinstance(value, dict):
-            raise InputTypeError(path, "JSON objects must be dict values", value)
-        result = {}
-        for key, item in value.items():
-            if not isinstance(key, str):
-                raise InputTypeError(path, "JSON object keys must be strings", key)
-            plain = str.__str__(key)
-            result[plain] = json_copy(
-                item, (*path, plain), strict_objects=strict_objects
-            )
-        return result
-    return frozen_json(value, path, strict_objects=strict_objects)

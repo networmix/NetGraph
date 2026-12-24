@@ -124,7 +124,6 @@ def test_units_report_is_exact():
     report = p.units_report
     assert report.q == Fraction(1) and isinstance(report.q, Fraction)
     assert report.precision == Fraction(1, 1000)
-    assert report.input_convention == "offer_up_capacity_down"
     assert report.input_bound == InputConstraint(
         ("network", "link_capacity", 0), Fraction(2), Fraction(1, 500), False
     )

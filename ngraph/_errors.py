@@ -145,20 +145,17 @@ class _PlacementDelayRefusal(InputError):
         demand: str,
         kind: str,
         detail: str,
-        probe: tuple[int, Fraction] | None = None,
         study: int | None = None,
     ):
         self.case = case
         self.demand = demand
         self.kind = kind
         self.detail = detail
-        self.probe = probe
         self.study = study
-        probe_label = "" if probe is None else f"probe {probe[0]} (scale {probe[1]}): "
         study_label = "" if study is None else f"study {study}, "
         super().__init__(
             ("outputs", "delay_distribution"),
-            f"{study_label}case {case}: {probe_label}demand {demand!r}: {kind}: {detail}",
+            f"{study_label}case {case}: demand {demand!r}: {kind}: {detail}",
             True,
         )
 
@@ -166,7 +163,6 @@ class _PlacementDelayRefusal(InputError):
         self,
         *,
         offset: int = 0,
-        probe: tuple[int, Fraction] | None = None,
         study: int | None = None,
     ):
         return _PlacementDelayRefusal(
@@ -174,7 +170,6 @@ class _PlacementDelayRefusal(InputError):
             self.demand,
             self.kind,
             self.detail,
-            self.probe if probe is None else probe,
             self.study if study is None else study,
         )
 
@@ -184,7 +179,6 @@ class _PlacementDelayRefusal(InputError):
             self.demand,
             self.kind,
             self.detail,
-            self.probe,
             self.study,
         )
 

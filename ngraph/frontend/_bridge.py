@@ -744,7 +744,6 @@ def _max_scale_result(request, bound, query, outputs, workers, *, evidence=False
                 request.scale_resolution,
                 request.scale_up_to,
                 outputs,
-                False,
                 workers,
                 down_nodes=tuple(down for _, _, down in conditions),
                 deliveries=tuple(

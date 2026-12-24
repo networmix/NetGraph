@@ -1,6 +1,5 @@
 """Typed inputs retain exact bounds, ordinary scalar values and refusal details."""
 
-import json
 from fractions import Fraction
 
 import numpy as np
@@ -21,7 +20,6 @@ from ngraph.analysis.max_scale import MaxScaleQuery
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network, RoutingDomain
-from ngraph.utils.values import frozen_json, json_copy
 from tests.prepared import MaxFlow, prepare
 
 PAIR = (Flow((0,), (1,)),)
@@ -37,36 +35,6 @@ COLLECTIONS = [
     (lambda value: ControllerGroup(children=value), "children"),
     (lambda value: ForwardingGroup(0, value), "forwarding_group.groups"),
 ]
-
-
-@pytest.mark.parametrize(
-    "value,expected",
-    [
-        (np.bool_(True), True),
-        (np.int64(-2), -2),
-        (np.uint64(2**63), 2**63),
-        (np.float32(1.5), 1.5),
-        (np.float64(2.5), 2.5),
-        (np.str_("x"), "x"),
-    ],
-)
-def test_json_numpy_scalars_are_builtin_on_all_paths(value, expected):
-    stored = frozen_json({"nested": [value]})
-    assert stored["nested"][0] == expected
-    assert type(stored["nested"][0]) is type(expected)
-    assert json.loads(json.dumps(stored)) == {"nested": [expected]}
-    stored = json_copy({np.str_("x"): [value]})
-    assert type(next(iter(stored))) is str
-    assert stored["x"][0] == expected and type(stored["x"][0]) is type(expected)
-
-
-@pytest.mark.parametrize(
-    "value", [np.float32("nan"), np.float32("inf"), np.float64("-inf")]
-)
-def test_json_numpy_nonfinite_is_refused(value):
-    for build in (frozen_json, json_copy):
-        with pytest.raises(ValueError, match="expected finite JSON data"):
-            build(value)
 
 
 @pytest.mark.parametrize("build,label", COLLECTIONS)

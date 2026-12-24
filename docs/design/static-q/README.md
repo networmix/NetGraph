@@ -118,7 +118,6 @@ See [examples.py](examples.py) for the network cases and
 [boundaries.py](boundaries.py) for the [counterexamples](PROOFS.md#counterexamples).
 
 The independent DC-BB calculation reads the
-[expanded graph](fixtures/dcbb12.graph.json.gz). If the
-[compressed fixture](scenarios/dcbb12.yml.gz) changes, verify the expanded
-node and link order, capacities and costs before updating the digests in
-`examples.py`. Hash the decompressed YAML and the compressed graph.
+[expanded graph](fixtures/dcbb12.graph.json.gz). If it
+changes, verify the node and link order, capacities and costs before you
+update the digest of the compressed graph in `examples.py`.

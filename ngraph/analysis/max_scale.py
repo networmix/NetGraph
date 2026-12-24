@@ -6,7 +6,6 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from math import ceil
-from types import MappingProxyType
 from typing import TYPE_CHECKING, cast
 
 from netlab_model import ForwardingFailure, PlacementTotals
@@ -66,7 +65,6 @@ def _run_searches(
     resolution,
     up_to,
     outputs,
-    probe_results,
     workers,
     *,
     deliveries=(),
@@ -120,7 +118,6 @@ def _run_searches(
                 last,
                 physical,
                 outputs,
-                probe_results,
                 excused,
                 delivery=delivery,
                 search_rosters=search_rosters,
@@ -281,7 +278,6 @@ def _search(
     last: int | None,
     physical: int | None,
     outputs: Outputs,
-    probe_results: bool,
     excused: tuple[bool, ...],
     *,
     delivery: Case | None,
@@ -289,7 +285,6 @@ def _search(
 ) -> MaxScaleAnalysis:
     history: list[MaxScaleProbe] = []
     by_index: dict[int, MaxScaleProbe] = {}
-    retained: dict[int, PlacementAnalysis] | None = {} if probe_results else None
     best: PlacementAnalysis | None = None
 
     def place(scale: Fraction, selected: Outputs) -> tuple[PlacementAnalysis, bool]:
@@ -368,8 +363,6 @@ def _search(
                 ),
             )
         totals = _totals(placed, 0, excused)
-        if retained is not None:
-            retained[number] = placed
         if totals.feasible and (best is None or scale > best.scale):
             best = placed
         return record(
@@ -391,12 +384,10 @@ def _search(
             else reason.failure
         )
         assert failure is not None
-        return MaxScaleAnalysis(
-            None, None, None, tuple(history), None, None, failure, None
-        )
+        return MaxScaleAnalysis(None, None, None, tuple(history), None, failure, None)
 
     if physical is None and last is None:
-        return MaxScaleAnalysis(None, None, "unbounded", (), None, None, None, None)
+        return MaxScaleAnalysis(None, None, "unbounded", (), None, None, None)
 
     # An upper bound from capacity cuts excludes every larger index, even
     # when route selection or admission makes feasibility nonmonotone.
@@ -458,24 +449,14 @@ def _search(
         assert outcome in ("infeasible", "range")
         reason = "offer_range" if outcome == "range" else "resolution"
     best_probe = None if chosen is None else chosen.index
-    if outputs != _DEFAULT_OUTPUTS:
-        if retained is not None:
-            for index, placed in retained.items():
-                try:
-                    retained[index], _ = place(placed.scale, outputs)
-                except _PlacementDelayRefusal as error:
-                    raise error.located(probe=(index, placed.scale)) from error
-            if best_probe is not None:
-                best = retained[best_probe]
-        elif best is not None:
-            best, _ = place(best.scale, outputs)
+    if outputs != _DEFAULT_OUTPUTS and best is not None:
+        best, _ = place(best.scale, outputs)
     return MaxScaleAnalysis(
         None if chosen is None else chosen.scale,
         best_probe,
         reason,
         tuple(history),
         best,
-        None if retained is None else MappingProxyType(retained),
         None,
         None if reason == "offer_range" else bound,
     )

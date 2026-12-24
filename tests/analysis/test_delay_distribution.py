@@ -544,7 +544,6 @@ def test_typed_scale_keeps_cost_bins_and_refusals():
     (delayed,) = run_scale(query, p, **search, outputs=BOTH)
     assert ordinary.scale == delayed.scale == F(3, 2)
     assert ordinary.history == delayed.history
-    assert ordinary.probes is delayed.probes is None
     assert (
         ordinary.best.outputs.cost_distribution[0, 0].bins
         == (PathCostBin(3, 3, 6),)
@@ -651,32 +650,6 @@ def test_scale_delay_does_not_read_discarded_probes():
     assert answer.best.outputs.delay_distribution[0, 0].bins == _expected(
         (3, 2), (6, 2)
     )
-    assert answer.probes is None
-    with pytest.raises(ng.InputError) as found:
-        run_scale(query, p, **search, outputs=DELAY, probe_results=True)
-    assert found.value.path == ("outputs", "delay_distribution")
-    assert found.value.reason.startswith(
-        "case 0: probe 0 (scale 2): demand 'd': not-covered: node 'M'"
-    )
-
-
-def test_scale_delay_is_also_read_on_returned_probe_placements():
-    p = _prepare(
-        Network(tuple("ST"), (0,), (1,), (6,), (3,), link_delay=(3,)), (0,), (1,), 4
-    )
-    search = dict(resolution=F(1, 2), up_to=2)
-    (result,) = run_scale(
-        MaxScaleQuery("d"), p, outputs=DELAY, **search, probe_results=True
-    )
-    assert [(probe.scale, probe.outcome) for probe in result.history] == [
-        (2, "infeasible"),
-        (F(3, 2), "feasible"),
-    ]
-    assert result.best is result.probes[result.best_probe]
-    assert [
-        placement.outputs.delay_distribution[0, 0].bins
-        for placement in result.probes.values()
-    ] == [_expected((3, 6)), _expected((3, 6))]
 
 
 def test_scale_delay_refusal_names_the_returned_placements_case():

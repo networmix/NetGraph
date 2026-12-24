@@ -89,8 +89,8 @@ A retained installation, bound to its source graph and injections.
 **Attributes:**
 
 - `case` (Case)
-- `programs` (tuple[Program | Unavailable, ...]) — The public program of each row on the source case.
-- `rows` (tuple[Leaf | Flow, ...]) — The placement leaves or capacity pairs in result order.
+- `programs` (tuple[Program, ...]) — The public program of each row on the source case.
+- `rows` (tuple[Leaf, ...]) — The placement leaves in result order.
 
 ### ngraph.ForwardingFailure
 
@@ -436,7 +436,6 @@ A search on one case, reporting the greatest fitting factor on the declared grid
 - `stop_reason` (Literal['resolution', 'up_to', 'offer_range', 'unbounded'] | None)
 - `history` (tuple[MaxScaleProbe, ...])
 - `best` (PlacementAnalysis | None)
-- `probes` (Mapping[int, PlacementAnalysis] | None)
 - `failure` (ForwardingFailure | None)
 - `bound` (Fraction | None)
 

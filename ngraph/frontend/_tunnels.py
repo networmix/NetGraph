@@ -94,15 +94,14 @@ def place_tunnels(
     tunnels = []
     for offer, program in zip(offers, placed.programs, strict=True):
         weights: dict[tuple[int, ...], int] = {}
-        if not isinstance(program, Unavailable):
-            for tunnel in program.tunnels:
-                if tunnel.hops:
-                    path = tuple(
-                        int(cols.link_rows[hop.link])
-                        for hop in tunnel.hops
-                        if isinstance(hop, DirectedLink)
-                    )
-                    weights[path] = weights.get(path, 0) + tunnel.weight
+        for tunnel in program.tunnels:
+            if tunnel.hops:
+                path = tuple(
+                    int(cols.link_rows[hop.link])
+                    for hop in tunnel.hops
+                    if isinstance(hop, DirectedLink)
+                )
+                weights[path] = weights.get(path, 0) + tunnel.weight
         tunnels += [
             Tunnel(offer.mesh, offer.head, offer.tail, path, weight)
             for path, weight in weights.items()

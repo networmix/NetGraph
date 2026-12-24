@@ -115,7 +115,6 @@ def test_max_scale_uses_the_same_roster_policies():
             query,
             prepared,
             **settings,
-            probe_results=True,
             outputs=ng.Outputs(saturated_boundary_edges=True),
         )
         assert answer.scale == scale

@@ -1,6 +1,6 @@
 # NetGraph development tasks. Run `make help` for the list.
 
-.PHONY: help venv clean-venv dev install check check-ci docs-check lint format test qt build clean check-dist publish-test publish info hooks check-python docs docs-serve docs-diagrams validate perf
+.PHONY: help venv clean-venv dev install check check-ci docs-check lint format test qt build clean check-dist publish-test publish info hooks check-python docs docs-serve validate
 
 .DEFAULT_GOAL := help
 
@@ -45,7 +45,6 @@ help:
 	@echo "  make format        - Auto-format code with ruff"
 	@echo "  make test          - Run tests with coverage (includes slow tests)"
 	@echo "  make qt            - Run quick tests only (excludes slow tests)"
-	@echo "  make perf          - Scenario comparison driver (PERF_ARGS='--help')"
 	@echo "  make validate      - Check a CLI answer with the module reader"
 	@echo ""
 	@echo "Documentation:"
@@ -148,36 +147,14 @@ qt:
 	@echo "⚡ Running quick tests only (excludes slow tests)..."
 	@$(PYTEST) --no-cov -m "not slow"
 
-PERF_ARGS ?= --help
-perf:
-	@$(PYTHON) dev/scenario_perf.py $(PERF_ARGS)
-
-.PHONY: perf-tool-test
-perf-tool-test:
-	@$(PYTEST) -o addopts= tests/dev/test_scenario_perf.py
-
 validate:
 	@$(PYTEST) -o addopts= tests/cli/test_cli.py::test_capacity_units_and_stdout
 
 # Documentation
 docs:
 	@echo "📚 Generating API documentation..."
-	@$(MAKE) docs-diagrams
 	@echo "ℹ️  This regenerates docs/reference/api-full.md from source code"
 	@$(PYTHON) dev/generate_api_docs.py --write-file
-
-docs-diagrams:
-	@echo "🖼️  Generating diagram SVGs from DOT (if any)..."
-	@if ls docs/assets/diagrams/*.dot >/dev/null 2>&1; then \
-		if command -v dot >/dev/null 2>&1; then \
-			dot -Tsvg docs/assets/diagrams/*.dot -O; \
-			echo "✅ Generated diagram SVGs"; \
-		else \
-			echo "⚠️  graphviz 'dot' not installed. Skipping diagram generation"; \
-		fi; \
-	else \
-		echo "ℹ️  No .dot files found in docs/assets/diagrams/"; \
-	fi
 
 docs-serve:
 	@echo "🌐 Serving documentation locally..."
@@ -257,7 +234,6 @@ info:
 	@echo "  MkDocs: $$($(PYTHON) -m mkdocs --version 2>/dev/null | sed 's/mkdocs, version //' | sed 's/ from.*//' || echo 'Not installed')"
 	@echo "  Build: $$($(PYTHON) -m build --version 2>/dev/null | sed 's/build //' | sed 's/ (.*//' || echo 'Not installed')"
 	@echo "  Twine: $$($(PYTHON) -m twine --version 2>/dev/null | grep -o 'twine version [0-9.]*' | cut -d' ' -f3 || echo 'Not installed')"
-	@echo "  JsonSchema: $$($(PYTHON) -c 'import importlib.metadata; print(importlib.metadata.version("jsonschema"))' 2>/dev/null || echo 'Not installed')"
 	@echo ""
 	@echo "📂 Git Repository:"
 	@echo "  Current branch: $$(git branch --show-current 2>/dev/null || echo 'Not a git repository')"

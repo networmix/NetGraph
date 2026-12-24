@@ -6,7 +6,7 @@ are retained only when requested by the corresponding output option.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import MISSING, FrozenInstanceError, dataclass, field, fields, replace
 from enum import IntEnum
 from fractions import Fraction
@@ -157,7 +157,7 @@ class PoolHead(_ResultRecord):
     """The head of a pool, shared by claims on the same placement mesh pair."""
 
     owner: int
-    """First row using the placement pool, or position of an independent capacity pair."""
+    """First row that uses the placement pool."""
 
 
 @_record
@@ -167,7 +167,6 @@ class PoolMetadata(_ResultRecord):
     head: PoolHead
     physical_sources: tuple[str, ...]
     _tail: int | None = field(default=None, repr=False)
-    synthetic_ingress_cost: ClassVar[Literal[1]] = 1
 
 
 @_record
@@ -300,7 +299,6 @@ class Roster(_ResultRecord):
     _expansion_template: tuple[ExpansionParent, ...]
     _destination_tables: tuple[tuple[str, DestinationTable], ...] = ()
     controller_tables: tuple[TableReport, ...] | None = None
-    _graph_uid: int | None = None
     _plans: tuple[_Expansion, ...] = field(default=(), compare=False, repr=False)
 
     _setup: ControllerSetup | None = field(default=None, compare=False, repr=False)
@@ -419,14 +417,6 @@ class UnitsReport(_ResultRecord):
     """The target input/count budget, greater than zero and at most 0.5."""
     target_met: bool
     """Whether both present input/count bounds hold at q; this does not certify arbitrary analysis answers."""
-    input_convention: ClassVar[Literal["offer_up_capacity_down"]] = (
-        "offer_up_capacity_down"
-    )
-    """Available capacity rounds down. Offers, design amounts, and minimum unreserved bandwidth round up."""
-    display_convention: ClassVar[Literal["units_authoritative_binary64_display"]] = (
-        "units_authoritative_binary64_display"
-    )
-    """Whole-unit counts are authoritative when displaying rounded binary64 rates."""
     scope: PreparationScope
     """What the preparation covered."""
     limited_by: Literal[
@@ -545,8 +535,6 @@ class MaxScaleAnalysis(_ResultRecord):
     history: tuple[MaxScaleProbe, ...]
     best: PlacementAnalysis | None
     """The best probe's placement, if any."""
-    probes: Mapping[int, PlacementAnalysis] | None
-    """In-range, completed placements by history index when requested."""
     failure: ForwardingFailure | None
     """The reason the maximum could not be established for this case."""
     bound: Fraction | None
@@ -575,7 +563,6 @@ class ExpansionLeaf(_ResultRecord):
 class ExpansionSplit(_ResultRecord):
     """A node of a demand's expansion tree whose units split over its children."""
 
-    label: str
     children: tuple[ExpansionSplit | ExpansionLeaf, ...]
 
 

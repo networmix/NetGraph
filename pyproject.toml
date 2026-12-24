@@ -46,7 +46,6 @@ dev = [
     "pytest>=8",
     "pytest-cov",
     "pytest-timeout",
-    "jsonschema>=4.0",
     "networkx>=3.0",
 
     "pyyaml>=6.0",

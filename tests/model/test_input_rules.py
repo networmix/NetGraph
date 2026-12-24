@@ -14,7 +14,6 @@ from ngraph import (
     Flow,
     ForwardingGroup,
     ForwardingModel,
-    InputTypeError,
     Outputs,
     PinnedRoutes,
     RouteSpec,
@@ -24,7 +23,6 @@ from ngraph import (
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network
 from ngraph.model.demand import Demand, Split, Unplaced
-from ngraph.utils.values import frozen_json, json_copy
 from tests.prepared import physical_statistics
 
 EDGE = DirectedLink(0, 0)
@@ -111,18 +109,8 @@ def test_text_enum_fields_store_their_plain_values(kind, build, field, literal):
     assert member.value == literal
 
 
-@pytest.mark.parametrize("kind", ["strenum", "mixin"])
-def test_text_enum_attributes_keys_bounds_and_exact_shares(kind):
-    member = enum_text(kind, "spine")
-    key = enum_text(kind, "role")
-    attrs = frozen_json({key: member})
-    assert attrs == {"role": "spine"}
-    assert type(next(iter(attrs))) is str
-    assert type(attrs["role"]) is str
-
-
 @pytest.mark.parametrize("form", ["intenum", "int-mixin", "float-mixin"])
-def test_numeric_enums_store_plain_integer_and_json_values(form):
+def test_numeric_enums_store_plain_integers(form):
     if form == "intenum":
         member = IntEnum("Number", {"VALUE": 2}).VALUE
     else:
@@ -131,50 +119,13 @@ def test_numeric_enums_store_plain_integer_and_json_values(form):
         ).VALUE
     cost = physical_cost(member)
     assert type(cost) is int and cost == 2 == member.value
-    scalar = frozen_json(member)
-    assert type(scalar) is (float if form == "float-mixin" else int)
-    assert scalar == 2 == member.value
-    assert frozen_json({"value": member})["value"] == scalar
 
 
-def test_a_fractional_float_enum_is_json_but_not_an_integer():
+def test_a_fractional_float_enum_is_not_an_integer():
     member = Enum("Ratio", {"HALF": 2.5}, type=float).HALF
-    stored = frozen_json(member)
-    assert type(stored) is float and stored == 2.5
     with pytest.raises(ValueError, match="expected an integer"):
         physical_cost(member)
     assert physical_cost(2.0) == 2
-
-
-@pytest.mark.parametrize("entry", ["frozen-json", "json-copy"])
-@pytest.mark.parametrize("nested", [False, True])
-@pytest.mark.parametrize(
-    "duration",
-    [np.timedelta64(2, "D"), np.timedelta64("NaT", "D"), np.timedelta64("NaT", "ns")],
-)
-def test_numpy_duration_conversion_failures_keep_the_json_label(
-    entry, nested, duration
-):
-    def convert(value):
-        data = {"elapsed": [value]} if nested else value
-        return (frozen_json if entry == "frozen-json" else json_copy)(
-            data, ("payload",)
-        )
-
-    label = "payload.elapsed[0]" if nested else "payload"
-    with pytest.raises(InputTypeError) as error:
-        convert(duration)
-    assert (
-        str(error.value)
-        == f"{label}: expected finite JSON data (numpy.timedelta64), got {duration!r}"
-    )
-    assert error.value.path == (("payload", "elapsed", 0) if nested else ("payload",))
-    assert error.value.value is duration
-    assert error.value.__cause__ is None
-    for valid in (np.int64(2), np.timedelta64(2, "ns")):
-        stored = convert(valid)
-        scalar = stored["elapsed"][0] if nested else stored
-        assert type(scalar) is int and scalar == 2
 
 
 @pytest.mark.parametrize(("build", "field", "label"), TEXT)

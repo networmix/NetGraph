@@ -122,7 +122,6 @@ def verify(topology, demand, native, expected, count, design, cheap, wide):
     assert plan.design_by_head == ((head, design),)
     assert plan.heads_with_capacity == ((head,) if cheap + wide else ())
     assert demand.pool.physical_sources == ("s1", "s2")
-    assert demand.pool.synthetic_ingress_cost == 1
     assert native.delivered == min(design, maximum_offer)
     assert native.unadmitted == design - native.delivered
     assert native.admitted == native.delivered

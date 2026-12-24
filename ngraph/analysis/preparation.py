@@ -8,8 +8,6 @@ from functools import cache
 from types import MappingProxyType
 from typing import Callable
 
-import netgraph_core as ngc
-
 from ngraph._errors import InputError, InputPath, InputTypeError
 from ngraph.analysis.capacity import (
     CapacityQuery,
@@ -56,12 +54,6 @@ def _declared_counts(declaration, heads):
     if isinstance(declaration, Mesh):
         return 0, heads * declaration.count
     model = declaration.routing
-    if isinstance(model, ngc.ShortestPaths):
-        return int(
-            model.allocation == ngc.RouteAllocation.EQUAL
-            and model.source_allocation in (None, ngc.SourceAllocation.EQUAL)
-            and declaration.admission == ngc.Admission.LOSSLESS
-        ), 0
     return int(
         isinstance(model, ShortestPaths)
         and model.allocation == "equal"

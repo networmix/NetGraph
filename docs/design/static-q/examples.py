@@ -12,7 +12,6 @@ NetGraph. Keys starting with `reading_` are the numbers a plausible wrong readin
 
 from __future__ import annotations
 
-import gzip
 import sys
 from fractions import Fraction as F
 from pathlib import Path
@@ -22,17 +21,9 @@ import boundaries
 import reference as ref
 
 HERE = Path(__file__).resolve().parent
-SC = HERE / "scenarios"
-DCBB_YAML = SC / "dcbb12.yml.gz"
-DCBB_YAML_SHA256 = "33bd5af6058e05d0d3b4572612a60467f9a4cf2159f7ed981cad55c7293bc9be"
 DCBB_GRAPH = HERE / "fixtures" / "dcbb12.graph.json.gz"
 DCBB_GRAPH_SHA256 = "7634843751ef4cbce69bb35e6b424a13c88554186bfe157fa74382ee7b702c08"
 P = F(1, 1000)
-
-
-def scenario_bytes(path: Path) -> bytes:
-    payload = path.read_bytes()
-    return gzip.decompress(payload) if path.suffix == ".gz" else payload
 
 
 # ---------------------------------------------------------------- expected values, derived by hand

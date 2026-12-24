@@ -165,20 +165,17 @@ def typed_plans(
                 )
                 continue
         order = 0
-        label = f"demands.{name}[{ordinal}]({demand.id})"
 
         def resolve(
             node: Flow | Split | Unplaced,
             path: InputPath,
             *,
-            label=label,
             demand=demand,
             forwarding_path=("demands", name, ordinal, "forwarding"),
         ):
             nonlocal order
             if isinstance(node, Split):
                 return ExpansionSplit(
-                    label,
                     tuple(
                         resolve(child, (*path, "children", i))
                         for i, child in enumerate(node.children)
@@ -932,7 +929,6 @@ def bind_plans(
         tuple(parents),
         tables,
         reports,
-        topology.graph.uid(),
         tuple(plans),
         controller,
         topology,

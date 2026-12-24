@@ -4,6 +4,7 @@ import netgraph_core as ngc
 
 from ngraph._errors import InputError
 
+
 def check_config(config: ngc.FlowPolicyConfig, heads: int = 0) -> None:
     """Check configuration combinations that depend on the bound head set."""
     routing = config.routing

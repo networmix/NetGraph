@@ -38,7 +38,6 @@ from ngraph.analysis.flow_results import (
     Outputs,
     PlacementAnalysis,
     Program,
-    Unavailable,
 )
 from ngraph.analysis.last_resort import (
     ShortestRoutes,
@@ -77,7 +76,6 @@ from ngraph.analysis.workers import (
 )
 from ngraph.model._typed_network import DirectedLink, SyntheticIngress
 from ngraph.model.demand import (
-    Flow,
     ForwardingModel,
     Mesh,
     PinnedDAG,
@@ -208,14 +206,14 @@ class Forwarding:
         return result
 
     @property
-    def rows(self) -> tuple[Leaf | Flow, ...]:
-        """The placement leaves or capacity pairs in result order."""
+    def rows(self) -> tuple[Leaf, ...]:
+        """The placement leaves in result order."""
         return self._work.roster.leaves
 
     @property
-    def programs(self) -> tuple[Program | Unavailable, ...]:
+    def programs(self) -> tuple[Program, ...]:
         """The public program of each row on the source case."""
-        programs: dict[int, Program | Unavailable] = {}
+        programs: dict[int, Program] = {}
         for indices, installed in zip(
             self._work.groups, self._installations, strict=True
         ):

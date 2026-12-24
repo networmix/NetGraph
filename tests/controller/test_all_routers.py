@@ -177,8 +177,8 @@ def test_the_table_is_fixed_when_searching_scales():
     t = table(prep, "t")
     _, scaled = delivered(prep, scale=2.0)
     assert table(scaled._prepared, "t") is t
-    (search,) = run_scale(MaxScaleQuery("d"), prep, probe_results=True)
-    assert all(table(probe._prepared, "t") is t for probe in search.probes.values())
+    (search,) = run_scale(MaxScaleQuery("d"), prep)
+    assert table(search.best._prepared, "t") is t
     # Proportions from rounded probe units would give [0, 1] at alpha 1.
     assert source_weights(prep) == {"A": (Fraction(1, 4), 1), "B": (Fraction(1, 2), 2)}
 

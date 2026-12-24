@@ -495,7 +495,7 @@ def test_mixed_empty_branch_keeps_its_share_without_redistribution():
 
     active = ExpansionLeaf("d|0", 0, Endpoints(("A",), ("B",)), None)
     empty = ExpansionLeaf("d|1", 1, None, "empty_selection")
-    root = ExpansionSplit("root", (active, empty))
+    root = ExpansionSplit((active, empty))
     assert expand_units(root, 5) == ((active, 3), (empty, 2))
     assert leaf_amounts(root, 5) == {"d|0": Fraction(5, 2), "d|1": Fraction(5, 2)}
 

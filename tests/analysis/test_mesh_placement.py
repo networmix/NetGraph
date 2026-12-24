@@ -489,7 +489,6 @@ def test_max_scale_searches_a_shared_mesh_pair():
         prepared,
         **search,
         outputs=ng.Outputs(plan=True),
-        probe_results=True,
     )
     assert declared.scale == 1 and declared.best.delivered.tolist() == [[8, 8]]
     assert (

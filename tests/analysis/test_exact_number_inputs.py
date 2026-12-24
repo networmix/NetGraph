@@ -13,7 +13,6 @@ from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network
 from ngraph.model.demand import Demand
-from ngraph.utils.values import frozen_json
 from tests.forwarding_inputs import OPTIMIZED
 from tests.prepared import MaxFlow, physical_statistics, prepare
 
@@ -206,15 +205,6 @@ def test_prepared_graph_capacity_and_cost_sums_have_distinct_refusals():
         prepare(line(1, LIMIT // 2 - 1), units=units)._topology.graph.edge_costs().sum()
         == LIMIT - 2
     )
-
-
-def test_nested_json_preserves_key_as_one_path_segment():
-    control = {"a.b": [0, 1]}
-    assert frozen_json(control) == control
-    with pytest.raises(InputTypeError) as err:
-        frozen_json({"a.b": [0, (1,)]})
-    assert err.value.path == ("attrs", "a.b", 1)
-    assert err.value.value == (1,)
 
 
 def test_range_error_crosses_a_spawned_worker():
