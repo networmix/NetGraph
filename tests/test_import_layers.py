@@ -118,6 +118,7 @@ def test_only_shared_names_cross_the_model_frontend_boundary():
         "PathDelayBin",
         "PlacementTotals",
         "address_order",
+        "flow_excused",
     }
     frontend = PACKAGE / "frontend"
     test_sources = ROOT / "tests"

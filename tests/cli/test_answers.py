@@ -563,7 +563,7 @@ questions:
     document = n.read_answers(path.with_suffix(".json"))
     rows = _case(document["answers"][0])["rows"]
     rows[0]["demand"], rows[1]["demand"] = rows[1]["demand"], rows[0]["demand"]
-    with pytest.raises(ValueError, match="delivered units disagree with the leaves"):
+    with pytest.raises(ValueError, match="offered units disagree with the leaves"):
         n.build_answers(document)
 
 

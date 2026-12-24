@@ -1,7 +1,6 @@
 """Locate sub-quantum capacity refusals in the model that supplied them."""
 
 from collections.abc import Mapping, Sequence
-from decimal import Decimal, Inexact, localcontext
 from fractions import Fraction
 from typing import cast
 
@@ -14,25 +13,13 @@ from netlab_model import (
     Request,
     ValueColumn,
     cause_labels,
+    number_text,
 )
 
 from ngraph._errors import _MissingWeightRefusal, _SubQuantumCapacityError
 from ngraph.analysis.units import RESOLUTIONS
 from ngraph.model._typed_network import DirectedLink
 from ngraph.utils.values import Number, as_fraction
-
-
-def _decimal(value: Number) -> str:
-    fraction = Fraction(value)
-    with localcontext() as context:
-        context.prec = (
-            fraction.numerator.bit_length() + fraction.denominator.bit_length()
-        )
-        context.traps[Inexact] = True
-        try:
-            return str(Decimal(fraction.numerator) / Decimal(fraction.denominator))
-        except Inexact:
-            return str(fraction)
 
 
 def _quantum_message(
@@ -45,7 +32,7 @@ def _quantum_message(
                 f"below one unit of the quantum {q} (auto coarsened it to fit the 2^62-unit range); "
                 "a finer resolution would exceed the units range"
             )
-        source = f"the quantum {q} that auto chose from precision {_decimal(units.precision)}"
+        source = f"the quantum {q} that auto chose from precision {number_text(units.precision)}"
         alternative = ", or a smaller precision"
     elif units.inherited_quantum_description is not None:
         source = units.inherited_quantum_description
@@ -59,9 +46,9 @@ def _quantum_message(
     if finer is None:
         hint = "even the smallest supported resolution is too coarse"
     else:
-        number = _decimal(finer)
+        number = number_text(finer)
         spelling = number if finer.denominator == 1 else f"{number} ({finer})"
-        effective = _decimal((as_fraction(value) // finer) * finer)
+        effective = number_text((as_fraction(value) // finer) * finer)
         hint = (
             f"write resolution: {spelling} or finer{alternative}; "
             f"at resolution {number} this capacity reads as {effective}"
@@ -111,7 +98,7 @@ def written_capacity_refusal(
     element, link = _link(request, index)
     place, sender = _capacity_place(request, index, side)
     message = (
-        f"capacity {_decimal(value)} on {_subject(link, sender)} is "
+        f"capacity {number_text(value)} on {_subject(link, sender)} is "
         f"{_quantum_message(request, value, error.q, range_limited=error.range_limited)}"
     )
     return Refused((Refusal("engine-refused", message, (place,), (element,)),))
@@ -195,8 +182,8 @@ def reduced_capacity_refusal(
     authored = (capacity.from_a, capacity.from_b)[side].value_at(index)
     value = cast(Number, error.value)
     message = (
-        f"{case} {_decimal(value)} on {_subject(link, sender)} "
-        f"({live} of {count} circuits of {_decimal(authored)}), "
+        f"{case} {number_text(value)} on {_subject(link, sender)} "
+        f"({live} of {count} circuits of {number_text(authored)}), "
         f"{_quantum_message(request, value, error.q, range_limited=range_limited)}"
     )
     return Refused((Refusal("engine-refused", message, places, (element,)),))

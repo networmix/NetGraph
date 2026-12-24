@@ -160,8 +160,7 @@ def _run(args: argparse.Namespace) -> None:
             if args.question:
                 # question_order has already checked that each name selects one leaf.
                 delay_questions = {
-                    table.addresses[int(table.rows((name,))[0])]
-                    for name in args.question
+                    table.addresses[table.row(name)] for name in args.question
                 }
             else:
                 delay_questions = {

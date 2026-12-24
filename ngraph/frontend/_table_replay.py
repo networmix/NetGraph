@@ -18,7 +18,6 @@ from netlab_model import (
     InstalledBefore,
     Picked,
     Place,
-    ReferenceColumn,
     Refusal,
     Refused,
     ReplayAmounts,
@@ -31,6 +30,7 @@ from netlab_model import (
     ValueColumn,
     address_order,
     case_capacities,
+    open_capacities,
 )
 from numpy.typing import NDArray
 
@@ -42,9 +42,8 @@ from ngraph.analysis._table_replay import (
     deliver,
 )
 from ngraph.analysis.units import _capacity_units
-from ngraph.frontend._capacities import load_rank, scope_keys
 from ngraph.frontend._capacity_refusal import reduced_capacity_refusal
-from ngraph.frontend._placement_reader import _unsupported_delay
+from ngraph.frontend._placement_reader import _unsupported_delay, load_rank
 from ngraph.model._typed_network import _read_only
 from ngraph.results import UnitsReport
 
@@ -63,7 +62,7 @@ _QUANTITIES = (
 def forwarding_place(request: Request, key: str) -> Place:
     """Locate a question's ``forwarding.<key>``, or where it would be written."""
     questions = request.model.questions
-    row = int(questions.rows((request.question,))[0])
+    row = questions.row(request.question)
     column = questions.column("forwarding")
     assert isinstance(column, ValueColumn)
     if column.entries is not None:
@@ -147,7 +146,6 @@ def _fullest(
     case: CaseRows,
     state: int,
     q: Fraction,
-    reduced: dict[int, int],
 ) -> Fullest | None:
     network = request.network
     model = request.model
@@ -166,40 +164,16 @@ def _fullest(
     if winner is not None:
         return winner
 
-    # All surviving directions tie at zero, including those outside the walks.
-    hard = request.states[state].exclude
-    nodes = set(case.nodes).union(case.drop_nodes, hard.nodes)
-    links = set(case.links).union(case.drop_links, hard.links)
-    edges = set(case.edges).union(case.drop_edges, hard.edges)
-
-    def available(wires) -> Iterator[int]:
-        for index, wire, a, b in wires:
-            if wire in links or a in nodes or b in nodes:
-                continue
-            for side, sender in enumerate((a, b)):
-                if (wire, sender) not in edges:
-                    yield 2 * index + side
-
-    member = model.links.column("member")
-    assert isinstance(member, ReferenceColumn)
-    members = member.targets
-    physical = zip(
-        range(len(network.link_rows)), network.link_rows, *senders, strict=True
+    # Every open direction ties at zero, including those outside the walks.
+    drained = request.states[state].exclude
+    left = open_capacities(model, network, case, q, drained=drained)
+    idle = (
+        Fullest(edge(2 * index + side), 0, int(amount / q))
+        for index, pair in enumerate(left)
+        for side, amount in enumerate(pair)
+        if amount
     )
-    # Model orders wires by member address and then by canonical endpoints.
-    # For one sender, wire order is receiver address order.
-    for _, wires in groupby(physical, key=lambda row: members[row[1]]):
-        unloaded = (
-            Fullest(edge(wire), 0, capacity)
-            for wire, capacity in _direction_capacities(
-                request, available(wires), q, reduced
-            )
-            if capacity > 0
-        )
-        winner = min(unloaded, key=lambda item: item.edge[1], default=None)
-        if winner is not None:
-            return winner
-    return None
+    return min(idle, key=partial(load_rank, model), default=None)
 
 
 def _counts(
@@ -458,7 +432,6 @@ def replay(
                 case=plan.case,
                 state=state,
                 q=q,
-                reduced=reduced,
             )
             if request.max_utilization is not None
             else None
@@ -532,7 +505,7 @@ def replay(
             tables=tuple(item.table for item in cases),
             scope_from_a=scope_amount(0),
             scope_from_b=scope_amount(1),
-            load_scopes=scope_keys(request),
+            load_scopes=request.scope_keys,
             leaves=request.leaves,
             leaf_amounts={
                 name: _counts(tuple(value[1][name] for value in computed))

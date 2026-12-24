@@ -7,7 +7,6 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- **Capacity left in a case**: `ngraph.frontend.available_capacities` gives the capacity that failures and drains leave in each link direction, in whole units. `max_utilization` divides the load by the same number. Its `capacities` takes the capacities that a campaign gave links during a time run.
 - **Uncertain demand**: a placement question places every draw of the demand that NetLab-Model supplies as a case of its own, together with its failures. See [Draw uncertain demand](docs/reference/questions.md#draw-uncertain-demand).
 - **Paths laid for a forecast**: `ForwardingModel` and `Mesh` with centralized TE take `traffic_matrix` and `headroom`. With `forecast` the paths are computed once for each failure state, for the declared rates times `headroom`, and each case sends its own offers over them. See [Paths laid for a forecast](docs/reference/api.md#paths-laid-for-a-forecast).
 
@@ -17,7 +16,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Answers file**: `ngraph run` writes `netlab-answers/7`, and NetLab-Model opens no other version. Run the questions again to replace an older file. See [Answers file](docs/reference/answers.md).
 - **Refusals**: the rule of a refusal for traffic that a recorded table cannot replay is `not-implemented`, before `release-1`.
 - **Large shared tunnel designs**: `plan`, `forwarding` and `cost_distribution` answer when the demands of one set ask for more than 2^63 - 1 units together, with the exact design. They used to refuse.
-- **Fractions in refusals**: a refused amount reads `got 1/2` and no longer `got Fraction(1, 2)`. A refusal of the type still shows the type.
+- **Fractions in refusals**: a refused amount reads `got 1/2` and no longer `got Fraction(1, 2)`. A refusal of the type still shows the type. A capacity below the quantum reads `0.000000001` and no longer `1E-9`.
 - **Extra readings of `max_flow`**: `frontend.run` refuses `loads` and `forwarding`, which a maximum flow answer does not have. It refuses `calls` and `cost` unless `evidence=True`, the only place where they appear.
 
 ### Removed

@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 
 import netgraph_core as ngc
 import numpy as np
-from netlab_model import address_order
+from netlab_model import address_order, flow_excused
 
 from ngraph._errors import InputError, InputTypeError, UnitRangeError
 from ngraph.analysis.cases import (
@@ -383,8 +383,7 @@ def _terminal_pools(roster):
 
 def _excused_leaves(rows, down):
     return tuple(
-        down.issuperset(row.flow.sources) or down.issuperset(row.flow.destinations)
-        for row in rows
+        flow_excused(row.flow.sources, row.flow.destinations, down) for row in rows
     )
 
 

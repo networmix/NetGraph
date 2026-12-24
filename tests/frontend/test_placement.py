@@ -1563,7 +1563,6 @@ def test_route_address_refusal_names_the_scope_and_the_bad_node():
 
 def test_optional_engine_module_public_names() -> None:
     assert {name for name in vars(frontend) if not name.startswith("_")} == {
-        "available_capacities",
         "place_tunnels",
         "run",
     }
@@ -1932,10 +1931,10 @@ def test_auto_range_refusal_does_not_suggest_impossible_quantum_or_precision(cut
         run(request, workers=1)
     (issue,) = refused.value.refusals
     subject = (
-        "failure 'cut' leaves 5E-8 on 'xy' (1 of 20 circuits of 0.000001), "
+        "failure 'cut' leaves 0.00000005 on 'xy' (1 of 20 circuits of 0.000001), "
         "below one unit of the quantum 1/2097152"
         if cut
-        else "capacity 1E-9 on 'xy' is below one unit of the quantum 1/4194304"
+        else "capacity 0.000000001 on 'xy' is below one unit of the quantum 1/4194304"
     )
     assert issue.message == (
         subject + " (auto coarsened it to fit the 2^62-unit range); "

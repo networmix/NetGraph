@@ -21,7 +21,6 @@ from netlab_model import Refused as _Refused
 from netlab_model import Request as _Request
 from netlab_model import Result as _Result
 from netlab_model import ResultStudy as _ResultStudy
-from netlab_model import State as _State
 from netlab_model import TopologyEdge as _TopologyEdge
 
 from ngraph._errors import InputError as _InputError
@@ -162,17 +161,8 @@ def _columns(
         with request.answering():
             delays = directional(cols.require_delay(), lambda amount: amount)
     domains = request.model.domains
-    # The request carries router rows and flags in model domain order, but
-    # omits domain addresses. Keep those addresses for authored refusals.
-    present = _np.zeros(len(domains), dtype=bool)
-    for field in ("forwarding", "meshes", "drain", "transit"):
-        present |= domains.column(field).state == _State.STATED
     domain_names = tuple(
-        name
-        for name, domain in zip(
-            domains.address(_np.flatnonzero(present)), cols.routing_domains, strict=True
-        )
-        if domain.nodes
+        domains.addresses[domain.row] for domain in cols.routing_domains if domain.nodes
     )
     try:
         network = _TypedNetwork(
@@ -266,7 +256,7 @@ def _network_link_refusal(request: _Request, error: _InputError, row: int, field
 
 def _question_place(request: _Request) -> _Place:
     table = request.model.questions
-    row = int(table.rows((request.question,))[0])
+    row = table.row(request.question)
     place = _cast(_NumericColumn, table.column("place")).ints[row]
     return request.model.place(int(place))
 

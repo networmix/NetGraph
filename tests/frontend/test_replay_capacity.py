@@ -1668,7 +1668,7 @@ def test_recorded_reduction_refusal_keeps_auto_range_limit():
     (issue,) = refused.value.refusals
     assert issue.places[0].key_path == ("failures", "outage")
     assert issue.message == (
-        "failure 'outage' leaves 5E-8 on 'st' (1 of 20 circuits of 0.000001), "
+        "failure 'outage' leaves 0.00000005 on 'st' (1 of 20 circuits of 0.000001), "
         "below one unit of the quantum 1/2097152 (auto coarsened it to fit the 2^62-unit range); "
         "a finer resolution would exceed the units range"
     )

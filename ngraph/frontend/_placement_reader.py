@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from dataclasses import replace
+from fractions import Fraction
 from functools import partial
 
 import netgraph_core as ngc
@@ -14,6 +15,7 @@ from netlab_model import (
     Fullest,
     InstalledBefore,
     MinCut,
+    Model,
     OutputRow,
     OutputUnavailable,
     Request,
@@ -23,6 +25,7 @@ from netlab_model import (
     TunnelHead,
     TunnelPlan,
     TunnelSource,
+    address_order,
     case_capacities,
 )
 
@@ -38,7 +41,6 @@ from ngraph.analysis.demands import _leaf_expansions
 from ngraph.analysis.flow_results import Unavailable
 from ngraph.analysis.placement import _CaseOffers, _excused_leaves, _forecast, _place
 from ngraph.analysis.units import _check_capacity_quantum, capacity_units
-from ngraph.frontend._capacities import load_rank, scope_keys, withdraw
 from ngraph.frontend._capacity_refusal import reduced_capacity_refusal
 from ngraph.frontend._evidence import placement_evidence
 from ngraph.frontend._outputs import _Edges
@@ -190,16 +192,24 @@ def _capacity_grid(bound, case):
             )
         else:
             values[key] = capacity_units(amount, quantum, ("cases", "capacities", key))
-    withdraw(
-        values,
-        (network.link_source, network.link_target),
-        nodes=case.nodes,
-        links=case.links,
-        directions=(
-            (edge.link, bound._topology._link_side(edge)) for edge in case.edges
-        ),
-    )
+    for edge in case.edges:
+        values[edge.link, bound._topology._link_side(edge)] = 0
+    values[list(case.links)] = 0
+    if case.nodes:
+        closed = tuple(case.nodes)
+        ends = network.link_source, network.link_target
+        values[np.isin(ends[0], closed) | np.isin(ends[1], closed)] = 0
     return values
+
+
+def load_rank(model: Model, item: Fullest):
+    """Order the most loaded direction first; an equal load goes by address."""
+    wire, sender = item.edge
+    return (
+        -Fraction(item.load, item.capacity),
+        address_order(model.links.addresses[wire]),
+        address_order(model.nodes.addresses[sender]),
+    )
 
 
 def _fullest(request, bound, capacities, loads):
@@ -585,7 +595,7 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
     healthy = None
     replay_delay = _unsupported_delay(request, _INSTALLED_DELAY_REASON)
 
-    scopes = scope_keys(request)
+    scopes = request.scope_keys
     scope_index = {key: i for i, key in enumerate(scopes)}
     for study, cases, batches, first in _projection(
         request, bound, query, outputs, workers

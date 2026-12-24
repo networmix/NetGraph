@@ -217,9 +217,9 @@ def inspect(
             label += f"  {kind}"
         if demands:
             label += f"  demands {', '.join(demands)}"
-        scale = model.questions.effective_at("scale", position)
+        scale = model.questions.value("scale", position)
         if scale is not None:
-            label += f"  scale {scale[0]}"
+            label += f"  scale {scale}"
         rows.append(f"  {label}")
         if detail:
             for demand, row in zip(demands, demand_rows, strict=True):
