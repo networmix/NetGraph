@@ -323,7 +323,7 @@ def test_uncontrolled_placement_knows_the_literal_scale(pooled: bool) -> None:
         with pytest.raises(Refused) as refused:
             ask(bad, "fit", answers={"limit": replace(known, scalar=Fraction(1))})
         assert any(
-            issue.rule in {"release-1", "invalid-question"}
+            issue.rule in {"not-implemented", "invalid-question"}
             for issue in refused.value.refusals
         )
 

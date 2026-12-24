@@ -350,6 +350,29 @@ def test_contended_combined_crossing_refuses_at_the_demand():
     )
 
 
+def test_contention_beside_the_crossing_path_refuses_at_the_same_demand():
+    net = Network(("m", "a", "b"), (0, 0, 1), (1, 1, 2), (8, 9, 8), (1, 2, 1))
+    mesh = ng.Mesh("gold", 1, ng.CentralizedTE("equal"))
+    row = Demand("combine", 15, ng.Flow((0,), (1, 2)), mesh)
+    peer = Demand(
+        "other",
+        1,
+        ng.Flow((0,), (1,)),
+        ng.ForwardingModel(ng.ShortestPaths()),
+        exclude=ng.Elements(links=(0,)),
+    )
+    forward = _place(net, (peer, row)).outputs.forwarding[0]
+    paths = {
+        tunnel.destination: tuple(hop.link for hop in tunnel.hops)
+        for tunnel in forward.programs[1].tunnels
+    }
+    assert paths == {1: (1,), 2: (0, 2)}
+    # `other` meets only the LSP to a, on link 1. The LSP to b passes a.
+    with pytest.raises(ng.InputError, match="an LSP to tail b passes tail a") as err:
+        forward._run(cases=(ng.Case(capacities={1: 2}),))
+    assert err.value.path == ("demands", "combine", "destinations")
+
+
 @pytest.mark.parametrize("extra", [0, 1])
 def test_wide_uncontrolled_t1_design_refuses_at_the_set(extra):
     from fractions import Fraction
@@ -545,37 +568,7 @@ def test_senior_carried_service_does_not_spend_junior_reservable_bandwidth():
     assert result.outputs.loads.tolist() == [[[9, 0]]]
 
 
-@pytest.mark.parametrize("routing", [ng.DistributedTE(), ng.CentralizedTE("equal")])
-@pytest.mark.parametrize("output", ["plan", "forwarding", "cost_distribution"])
-def test_wide_set_rejects_capture_but_keeps_placement(routing, output):
-    net = Network(("s", "t"), (0,), (1,), (9,), (1,))
-    mesh = ng.Mesh("gold", 1, routing)
-    ask = (1 << 62) - 1
-    prep = ng_prepare(
-        net,
-        demands={
-            "d": tuple(Demand(name, ask, ng.Flow((0,), (1,)), mesh) for name in "abc")
-        },
-        units=UnitsSettings(1),
-    )
-    query = PlacementQuery("d")
-    plain = query.run(prep, outputs=ng.Outputs(loads=True))
-    assert plain.requested.tolist() == [[ask, ask, ask]]
-    assert plain.delivered.tolist() == [[3, 3, 3]]
-    assert plain.outputs.loads.tolist() == [[[9, 0]]]
-
-    with pytest.raises(ng.UnitRangeError) as raised:
-        query.run(prep, outputs=ng.Outputs(**{output: True}))
-    error = raised.value
-    assert error.path == ("meshes", "gold", "sources", "s", "tail", "t")
-    assert error.units == 3 * ask
-    assert f"total design of {3 * ask} units" in error.reason
-    assert "bound of 9223372036854775807 units (2^63 - 1)" in error.reason
-    assert "Placement and other outputs are still available" in error.reason
-    assert query.run(prep).delivered.tolist() == [[3, 3, 3]]
-
-
-def test_wide_equal_heads_report_the_eligible_share_not_every_offer():
+def test_equal_heads_of_a_wide_design_report_their_own_share():
     net = Network(("s0", "s1", "t"), (0, 1), (2, 2), (9, 9), (1, 1))
     mesh = ng.Mesh("gold", 1, ng.CentralizedTE("equal"))
     ask = (1 << 62) - 1
@@ -588,15 +581,20 @@ def test_wide_equal_heads_report_the_eligible_share_not_every_offer():
         },
         units=UnitsSettings(1),
     )
-    query = PlacementQuery("d")
-    with pytest.raises(ng.UnitRangeError) as raised:
-        query.run(prep, outputs=ng.Outputs(plan=True))
-    assert raised.value.path == ("meshes", "gold", "sources", "s0", "tail", "t")
-    assert raised.value.units == 5 * (1 << 61)
+    result = PlacementQuery("d").run(prep, outputs=ng.Outputs(plan=True))
+    # Each offer of 2^62 - 1 splits into 2^61 for s0 and 2^61 - 1 for s1.
+    for plan in result.outputs.plan[0]:
+        assert plan.design_by_head == ((0, 5 * (1 << 61)), (1, 5 * ((1 << 61) - 1)))
+        assert plan.design_demand == 5 * ask
 
 
 @pytest.mark.parametrize("output", ["plan", "forwarding", "cost_distribution"])
-def test_set_design_at_signed_64_bit_maximum_can_be_captured(output):
+@pytest.mark.parametrize(
+    ("last", "delivered"),
+    [(1, [5, 4, 0]), ((1 << 62) - 1, [3, 3, 3])],
+    ids=["64-bit", "wider"],
+)
+def test_wide_set_design_is_exact(output, last, delivered):
     net = Network(("s", "t"), (0,), (1,), (9,), (1,))
     mesh = ng.Mesh("gold", 1, ng.DistributedTE())
     ask = (1 << 62) - 1
@@ -605,24 +603,23 @@ def test_set_design_at_signed_64_bit_maximum_can_be_captured(output):
         demands={
             "d": tuple(
                 Demand(name, amount, ng.Flow((0,), (1,)), mesh)
-                for name, amount in zip("abc", (ask, ask, 1), strict=True)
+                for name, amount in zip("abc", (ask, ask, last), strict=True)
             )
         },
         units=UnitsSettings(1),
     )
     result = PlacementQuery("d").run(prep, outputs=ng.Outputs(**{output: True}))
-    assert result.delivered.tolist() == [[5, 4, 0]]
+    assert result.delivered.tolist() == [delivered]
     if output == "plan":
-        assert [plan.design_demand for plan in result.outputs.plan[0]] == [
-            (1 << 63) - 1
-        ] * 3
+        design = 2 * ask + last
+        assert [p.design_demand for p in result.outputs.plan[0]] == [design] * 3
     elif output == "forwarding":
-        assert result.outputs.forwarding[0]._run().delivered.tolist() == [[5, 4, 0]]
+        assert result.outputs.forwarding[0]._run().delivered.tolist() == [delivered]
     else:
         assert [
             [(bin.physical_path_cost, bin.delivered_units) for bin in row.bins]
             for row in result.outputs.cost_distribution[0]
-        ] == [[(1, 5)], [(1, 4)], []]
+        ] == [[(1, units)] if units else [] for units in delivered]
 
 
 @pytest.mark.parametrize("count", [3, 5])
@@ -647,12 +644,10 @@ def test_wide_design_reachability_respects_the_declared_support(count):
     )
     query = PlacementQuery("d")
     assert query.run(prep).delivered.sum() == 9
-    for opts in (ng.Outputs(plan=True), ng.Outputs(forwarding=True)):
-        with pytest.raises(ng.UnitRangeError) as raised:
-            query.run(prep, outputs=opts)
-        assert raised.value.path == ("meshes", "gold", "sources", "a", "tail", "t")
-        assert raised.value.units == count * ask
-        assert "bound of 9223372036854775807 units" in raised.value.reason
+    result = query.run(prep, outputs=ng.Outputs(plan=True, forwarding=True))
+    assert result.delivered.sum() == 9
+    for plan in result.outputs.plan[0]:
+        assert dict(plan.design_by_head)[0] == count * ask
 
 
 @pytest.mark.parametrize("names", [("m[2]", "m[10]", "t"), ("m[10]", "m[2]", "t")])

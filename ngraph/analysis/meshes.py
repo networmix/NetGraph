@@ -6,10 +6,10 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from heapq import heapify, heappop, heappush
-from re import fullmatch
 
 import netgraph_core as ngc
 import numpy as np
+from netlab_model import address_order
 
 from ngraph._errors import InputError, InputPath, UnitRangeError
 from ngraph.analysis.demands import materialize_config, mesh_pairs, named_routes
@@ -612,7 +612,7 @@ def _shares(total, weights):
     return amounts
 
 
-def _sets(topology, rows, demands, address, marks, laid):
+def _sets(topology, rows, demands, marks, laid):
     pools = {ingress.pair: ingress.key for ingress in topology._ingresses}
     declarations = {}
     members = defaultdict(list)
@@ -629,9 +629,9 @@ def _sets(topology, rows, demands, address, marks, laid):
     order = sorted(
         members,
         key=lambda key: (
-            tuple(sorted(address(topology._public_names[i]) for i in key[1])),
-            address(topology._public_names[key[2]]),
-            address(key[0]),
+            tuple(sorted(address_order(topology._public_names[i]) for i in key[1])),
+            address_order(topology._public_names[key[2]]),
+            address_order(key[0]),
         ),
     )
     sets = {}
@@ -662,14 +662,14 @@ def _sets(topology, rows, demands, address, marks, laid):
 
 
 def controlled_sets(
-    topology, rows, demands, address, mask, marks, marked_nodes, laid=frozenset()
+    topology, rows, demands, mask, marks, marked_nodes, laid=frozenset()
 ):
     """Bind the physical sets and ingress alternatives of one native priority.
 
     `laid` positions already have their LSPs and need no set.
     """
     graph = topology.graph
-    specs, choices = _sets(topology, rows, demands, address, marks, laid)
+    specs, choices = _sets(topology, rows, demands, marks, laid)
     ranks = {key: i for i, key in enumerate(specs)}
     sets = {}
     marked = set(marked_nodes)
@@ -707,7 +707,7 @@ def controlled_sets(
             )
         )
         bindings[j] = allowed, ingress
-    return sets, bindings, specs
+    return sets, bindings
 
 
 def _set_masks(topology, mask, sets, restrictions):
@@ -722,109 +722,6 @@ def _set_masks(topology, mask, sets, restrictions):
             masks[excluded] = topology._routing_mask(mask, *excluded)
         result[key] = masks[excluded]
     return result
-
-
-def controlled_design_error(
-    error, topology, specs, bindings, mask, eligible, policies, requested
-):
-    """Translate Core's capture-only limit without planning a second installation."""
-    hit = fullmatch(r"LSP set (\d+) design demand does not fit TunnelPlan", str(error))
-    if hit is None or int(hit[1]) >= len(specs):
-        return None
-    rank = int(hit[1])
-    ranked_specs = tuple(specs.items())
-    graph = topology.graph
-    offsets, ends = graph.outgoing_offsets(), graph.edge_destinations()
-    reachable = {}
-
-    def reaches_tail(index):
-        if index in reachable:
-            return reachable[index]
-        _, spec = ranked_specs[index]
-        allowed = mask
-        excluded = set()
-        routing = spec.config.routing
-        if isinstance(routing, ngc.CentralizedTE) and routing.support is not None:
-            kept = np.zeros(graph.num_edges(), dtype=np.bool_)
-            kept[routing.support.via_edges()] = True
-            excluded.update(map(int, np.flatnonzero(~kept)))
-        for j in spec.rows:
-            allowed = ngc.Eligibility.intersect(allowed, eligible[j])
-            attached, ingress = bindings[j]
-            if index not in attached.get(spec.head, ()):
-                keep = set(ingress)
-                excluded.update(
-                    edge
-                    for edge in range(
-                        int(offsets[spec.head]), int(offsets[spec.head + 1])
-                    )
-                    if edge not in keep
-                    or index not in attached.get(int(ends[edge]), ())
-                )
-        if excluded:
-            allowed = ngc.Eligibility.intersect(
-                allowed, graph.eligibility(excluded_edges=sorted(excluded))
-            )
-        nodes = allowed.node_allowed()
-        live = False
-        if nodes[spec.head] and nodes[spec.tail]:
-            costs = ngc.spf(
-                graph,
-                spec.tail,
-                ngc.SpfOptions(ngc.Direction.REVERSE, eligibility=allowed),
-            ).costs
-            assert costs is not None
-            live = int(costs[spec.head]) != ngc.UNREACHABLE
-        reachable[index] = live
-        return live
-
-    (name, sources, tail), spec = ranked_specs[rank]
-    total = 0
-    for j in spec.rows:
-        attached, _ = bindings[j]
-        nodes = eligible[j].node_allowed()
-        live = tuple(
-            source
-            for source, ranks in sorted(attached.items())
-            if nodes[source] and any(map(reaches_tail, ranks))
-        )
-        members = tuple(source for source in live if rank in attached[source])
-        if not members:
-            continue
-        routing = policies[j][0].routing
-        rule = (
-            routing.source_allocation
-            if isinstance(routing, ngc.CentralizedTE)
-            else ngc.SourceAllocation.EQUAL
-        )
-        ask = requested[j]
-        if rule == ngc.SourceAllocation.OPTIMIZED:
-            total += ask
-            continue
-        # Mesh declarations rule out weighted source allocation.
-        assert rule == ngc.SourceAllocation.EQUAL
-        shares = split_units(ask, len(live))
-        total += sum(
-            share
-            for source, share in zip(live, shares, strict=True)
-            if source in members
-        )
-
-    maximum = (1 << 63) - 1
-    assert total > maximum, (rank, total)
-    names = topology._public_names
-    heads = ", ".join(repr(names[s]) for s in sources)
-    q = Fraction(topology.q)
-    return UnitRangeError(
-        ("meshes", name, "sources", *(names[s] for s in sources), "tail", names[tail]),
-        f"LSP set {name!r} from {heads} to {names[tail]!r} has a total design of "
-        f"{total} units, exceeding the bound "
-        f"of {maximum} units (2^63 - 1) for outputs that read the captured installation. "
-        "Placement and other outputs are still available",
-        total * q,
-        q,
-        total,
-    )
 
 
 def _widest(graph, mask, available, sources, targets):
@@ -1062,7 +959,6 @@ def place(
     demands,
     entries,
     asks,
-    address,
     mask,
     available,
     unreserved,
@@ -1082,7 +978,7 @@ def place(
     `laid` positions already have their LSPs, so they are placed like ordinary rows.
     """
     graph = topology.graph
-    sets, choices = _sets(topology, rows, demands, address, marks, laid)
+    sets, choices = _sets(topology, rows, demands, marks, laid)
     restrictions = tuple(demand._restrictions for demand in demands)
     set_masks = _set_masks(topology, mask, sets, restrictions)
     row_masks = tuple(

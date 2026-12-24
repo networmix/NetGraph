@@ -107,7 +107,7 @@ def _model_imports(path):
                 yield node.lineno, module, name
 
 
-def test_only_shared_answer_records_cross_the_model_frontend_boundary():
+def test_only_shared_names_cross_the_model_frontend_boundary():
     shared = {
         "DeliveredByPathCost",
         "ForwardingFailure",
@@ -117,6 +117,7 @@ def test_only_shared_answer_records_cross_the_model_frontend_boundary():
         "PathCostBin",
         "PathDelayBin",
         "PlacementTotals",
+        "address_order",
     }
     frontend = PACKAGE / "frontend"
     test_sources = ROOT / "tests"

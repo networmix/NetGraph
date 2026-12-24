@@ -355,18 +355,3 @@ def json_copy(
             )
         return result
     return frozen_json(value, path, strict_objects=strict_objects)
-
-
-def address_order(value):
-    """Compare address steps, using numeric order for counted children."""
-
-    def part(index):
-        return (0, int(index)) if index.isascii() and index.isdecimal() else (1, index)
-
-    result = []
-    for step in value.split("/"):
-        name, _, indices = step.partition("[")
-        result.append(
-            (name, tuple(map(part, indices[:-1].split("]["))) if indices else ())
-        )
-    return tuple(result)

@@ -24,6 +24,7 @@ from netlab_model import (
     TunnelHead,
     TunnelPlan,
     TunnelSource,
+    address_order,
     case_capacities,
 )
 
@@ -98,7 +99,9 @@ def _conditions(request, bound, study, *, reference: Case = _BASE_CASE):
         down = node_ids(rows(failures.nodes, case))
         caps = {}
         circuits = failures.circuits[case]
-        for wire, amount in case_capacities(request, circuits).items():
+        for wire, amount in case_capacities(
+            request.model, request.network, circuits
+        ).items():
             link = wires[wire]
             directional_amounts = amount if isinstance(amount, tuple) else (amount,)
             for side, capacity in enumerate(directional_amounts):
@@ -208,8 +211,6 @@ def _capacity_grid(bound, case):
 def _fullest(request, bound, capacities, loads):
     network = bound.network
     names = request.model.nodes.addresses
-    from ngraph.analysis.placement import _address
-
     winner = None
     links = tuple(map(int, request.network.link_rows))
     nodes = _Edges(bound, request).nodes
@@ -224,8 +225,8 @@ def _fullest(request, bound, capacities, loads):
             sender = nodes[network.node_names[source]]
             rank = (
                 -Fraction(load, cap),
-                _address(request.model.links.addresses[wire]),
-                _address(names[sender]),
+                address_order(request.model.links.addresses[wire]),
+                address_order(names[sender]),
             )
             if winner is None or rank < winner[0]:
                 winner = (rank, Fullest((wire, sender), load, cap))

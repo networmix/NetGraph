@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 
 import netgraph_core as ngc
 import numpy as np
+from netlab_model import address_order
 
 from ngraph._errors import InputError, InputTypeError, UnitRangeError
 from ngraph.analysis.cases import (
@@ -51,7 +52,6 @@ from ngraph.analysis.meshes import (
     HeadGroups,
     MeshInstall,
     bind_captured,
-    controlled_design_error,
     controlled_plan,
     controlled_sets,
     unassigned_units,
@@ -88,7 +88,6 @@ from ngraph.model.demand import (
 )
 from ngraph.results import ExpansionAccounting, Leaf, ResolvedDemand, Roster
 from ngraph.utils.values import Number, as_fraction, physical_amount
-from ngraph.utils.values import address_order as _address
 
 if TYPE_CHECKING:
     from ngraph.analysis.flow_results import TunnelPlan
@@ -328,7 +327,7 @@ def _check_delay_column(prepared: Prepared, requested: bool) -> None:
 def _describe(prepared, roster, scale, reference, accounting):
     rows = roster.leaves
     ranks = sorted(
-        range(len(rows)), key=lambda i: (_address(rows[i].demand), rows[i].branch)
+        range(len(rows)), key=lambda i: (address_order(rows[i].demand), rows[i].branch)
     )
     rank = [0] * len(rows)
     for position, i in enumerate(ranks):
@@ -1034,19 +1033,18 @@ def _compute_case(
                         policies, bound_demands, strict=True
                     )
                 )
-                sets, bindings, specs = (
+                sets, bindings = (
                     controlled_sets(
                         topology,
                         bound_rows,
                         bound_demands,
-                        _address,
                         mask,
                         marks,
                         job.mark_nodes,
                         frozenset(paths),
                     )
                     if any(isinstance(row.forwarding, Mesh) for row in bound_rows)
-                    else ({}, {}, {})
+                    else ({}, {})
                 )
                 claims, ingresses = {}, []
                 for j, ((config, _, _), demand, allowed, ask) in enumerate(
@@ -1088,30 +1086,15 @@ def _compute_case(
                         lsp_sets=attached,
                         synthetic_ingress=ingress,
                     )
-                try:
-                    result = native_forwarding(
-                        ngc.place_priority,
-                        graph,
-                        claims,
-                        lsp_sets=sets,
-                        service=available,
-                        reservable=unreserved,
-                        outputs=opts,
-                    )
-                except OverflowError as error:
-                    refusal = controlled_design_error(
-                        error,
-                        topology,
-                        specs,
-                        bindings,
-                        mask,
-                        eligible,
-                        policies,
-                        requested,
-                    )
-                    if refusal is None:
-                        raise
-                    raise refusal from error
+                result = native_forwarding(
+                    ngc.place_priority,
+                    graph,
+                    claims,
+                    lsp_sets=sets,
+                    service=available,
+                    reservable=unreserved,
+                    outputs=opts,
+                )
                 available, unreserved = result.service, result.reservable
                 native_rows = tuple(result.rows.values())
                 if outputs.forwarding:
@@ -1181,7 +1164,6 @@ def _compute_case(
                     tuple(active_demands[i] for i in group),
                     tuple(policies),
                     requested,
-                    _address,
                     mask,
                     available,
                     unreserved,
@@ -1478,6 +1460,32 @@ def _placement_replay_target(installed, job, *, check_index=None):
     return mask, available
 
 
+def _contended_tails(topology, rows, replays):
+    """Name the claim that has an LSP through one of its own tails.
+
+    Core refuses any contended link that such a claim uses, so the LSP itself
+    need not cross that link.
+    """
+    ends = topology.graph.edge_destinations()
+    names = topology.node_names
+    row, tail, through = next(
+        (row, tunnel.destination, node)
+        for rank, row in rows.items()
+        for tunnel in replays.programs[rank].tunnels
+        for node in (int(ends[e]) for e in (tunnel.edges or ())[:-1])
+        if node != tunnel.destination
+        and node in topology.native_nodes(row.flow.destinations)
+    )
+    return InputError(
+        ("demands", row.demand, *row.branch, "destinations"),
+        f"mesh {row.forwarding.name}: an LSP to tail {names[tail]} "
+        f"passes tail {names[through]} of the same combined destination. "
+        "Core cannot replay it as one claim on a congested direction. "
+        "Ask for the tails as separate demands or exclude the crossing",
+        tuple(topology._public_names[node] for node in row.flow.destinations),
+    )
+
+
 def _replay_case(installed, job, outputs):
     topology = installed._topology
     work = installed._work
@@ -1497,43 +1505,9 @@ def _replay_case(installed, job, outputs):
                     delivery_capacities,
                     replays,
                 )
-            except ValueError as exc:
-                if not isinstance(replays, _CapturedPriority) or str(exc) != (
-                    "contended through-tail replay is not supported"
-                ):
-                    raise
-                crossings = []
-                tails = topology.graph.edge_destinations()
-                for i, program in zip(group, replays.programs, strict=True):
-                    row = work.roster.leaves[i]
-                    if not isinstance(row.forwarding, Mesh) or program is None:
-                        continue
-                    targets = set(topology.native_nodes(row.flow.destinations))
-                    for tunnel in program.tunnels:
-                        for edge in (tunnel.edges or ())[:-1]:
-                            through = int(tails[edge])
-                            if through != tunnel.destination and through in targets:
-                                crossings.append((i, tunnel.destination, through))
-                if crossings and len({i for i, _, _ in crossings}) == 1:
-                    i, tail, through = crossings[0]
-                    row = work.roster.leaves[i]
-                    names = topology.node_names
-                    raise InputError(
-                        ("demands", row.demand, *row.branch, "destinations"),
-                        f"mesh {row.forwarding.name}: an LSP to tail {names[tail]} "
-                        f"passes tail {names[through]} of the same combined destination. "
-                        "Core cannot replay it as one claim on a congested direction. "
-                        "Ask for the tails as separate demands or exclude the crossing",
-                        tuple(
-                            topology._public_names[node]
-                            for node in row.flow.destinations
-                        ),
-                    ) from exc
-                raise InputError(
-                    ("outputs", "forwarding"),
-                    f"{exc}. Ask for the tails as separate demands or exclude the crossing",
-                    None,
-                ) from exc
+            except ngc.ContendedThroughTailError as error:
+                rows = {rank: work.roster.leaves[group[rank]] for rank in error.claims}
+                raise _contended_tails(topology, rows, replays) from error
             for result in results:
                 for edge, value in result.edge_flows:
                     available[edge] -= value

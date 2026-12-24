@@ -16,9 +16,9 @@ def _read(tmp_path: Path, content: str, question: str):
     return model, n.ask(model, question)
 
 
-def test_wide_set_limit_names_the_authored_set_in_the_frontend(tmp_path):
+def test_a_wide_set_design_is_published_exactly(tmp_path):
     ask = (1 << 62) - 1
-    _, request = _read(
+    model, request = _read(
         tmp_path,
         f"""\
 units: {{resolution: 1}}
@@ -39,14 +39,17 @@ questions:
 """,
         "fit",
     )
-    assert run(request).studies[0].delivered.tolist() == [[3, 3, 3]]
-    with pytest.raises(n.Refused) as refused:
-        run(request, outputs=Outputs(plan=True))
-    (issue,) = refused.value.refusals
-    assert issue.rule == "engine-refused"
-    assert "LSP set 'net/gold' from 's' to 't'" in issue.message
-    assert f"total design of {3 * ask} units" in issue.message
-    assert "bound of 9223372036854775807 units" in issue.message
+    result = run(request, outputs=Outputs(plan=True), evidence=True)
+    assert result.studies[0].delivered.tolist() == [[3, 3, 3]]
+    document = n.project_answers(
+        model,
+        [n.attach(model, request, result)],
+        versions={"ngraph": "test", "netgraph-core": "test"},
+    )
+    (case,) = document["answers"][0]["result"]["studies"][0]["cases"]
+    assert [row["result"]["plan"]["design_demand_units"] for row in case["rows"]] == [
+        3 * ask
+    ] * 3
 
 
 def test_mesh_scopes_keep_their_own_loads_and_losses(tmp_path):

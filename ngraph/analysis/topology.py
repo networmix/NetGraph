@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import netgraph_core as ngc
 import numpy as np
+from netlab_model import address_order
 from numpy.typing import NDArray
 
 from ngraph._errors import InputError, InputTypeError, _CapacitySumRangeError
@@ -23,7 +24,6 @@ from ngraph.analysis.units import (
 )
 from ngraph.model import _typed_network as indexed
 from ngraph.model._typed_network import Network
-from ngraph.utils.values import address_order
 
 __all__: tuple[str, ...] = ()
 

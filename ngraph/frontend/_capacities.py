@@ -1,16 +1,12 @@
 """Capacity that each link direction has left in a case."""
 
 from collections.abc import Collection, Iterable
-from dataclasses import dataclass
 from fractions import Fraction
-from typing import cast
 
 import numpy as np
 from netlab_model import (
     CaseRows,
     Model,
-    Request,
-    RequestNetwork,
     case_capacities,
     resolved_network,
 )
@@ -19,14 +15,6 @@ from numpy.typing import NDArray
 from ngraph._errors import InputError
 from ngraph.analysis.units import _capacity_units, validate_resolution
 from ngraph.utils.values import Number, integer, physical_amount
-
-
-@dataclass(frozen=True, slots=True)
-class _Wires:
-    """The parts of a request that `case_capacities` reads."""
-
-    model: Model
-    network: RequestNetwork
 
 
 def withdraw(
@@ -108,9 +96,8 @@ def available_capacities(
         ],
         dtype=np.int64,
     ).reshape(len(rows), 2)
-    source = cast(Request, _Wires(model, network))
     for row, amount in case_capacities(
-        source, case.circuits, installed.items()
+        model, network, case.circuits, installed.items()
     ).items():
         index = positions[row]
         pair = amount if isinstance(amount, tuple) else (amount, amount)

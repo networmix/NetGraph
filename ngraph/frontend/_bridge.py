@@ -424,7 +424,6 @@ def _forwarding(
 
 def _query(
     request: _Request,
-    names: dict[int, str],
     indices: dict[int, int],
 ):
     name = request.question
@@ -445,13 +444,9 @@ def _query(
             for source, target in flow.pairs
         )
     else:
-        from ngraph.analysis.placement import _address
-
+        # Model gives node rows in address order.
         sources, targets = (
-            tuple(
-                indices[row]
-                for row in sorted(map(int, end), key=lambda row: _address(names[row]))
-            )
+            tuple(indices[int(row)] for row in end)
             for end in (flow.source, flow.destination)
         )
         pairs = (
@@ -545,7 +540,7 @@ def _prepare(request: _Request, *, delay_distribution: bool = False):
                     exclude=_elements(exclude, indices, wires),
                 )
             )
-        query = _query(request, names, indices)
+        query = _query(request, indices)
         prepared = _bind_columns(
             columns,
             settings,
@@ -1007,12 +1002,7 @@ def run(
             ("network", "node_switchover"),
         ):
             names = request.model.nodes.addresses
-            from ngraph.analysis.placement import _address
-
-            ordered = sorted(
-                (names[int(row)] for row in request.network.leaves), key=_address
-            )
-            name = ordered[_cast(int, error.path[2])]
+            name = names[int(request.network.leaves[_cast(int, error.path[2])])]
             raise _Refused(
                 (
                     _Refusal(

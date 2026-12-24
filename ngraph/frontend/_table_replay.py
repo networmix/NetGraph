@@ -27,6 +27,7 @@ from netlab_model import (
     TableReplay,
     TableWalks,
     ValueColumn,
+    address_order,
     case_capacities,
 )
 from numpy.typing import NDArray
@@ -38,7 +39,6 @@ from ngraph.analysis._table_replay import (
     admit,
     deliver,
 )
-from ngraph.analysis.placement import _address
 from ngraph.analysis.units import _capacity_units
 from ngraph.frontend._capacity_refusal import reduced_capacity_refusal
 from ngraph.frontend._placement_reader import _unsupported_delay
@@ -91,7 +91,9 @@ def _reduced_units(
     # across a reduced direction.
     rows = request.network.link_rows
     units = {}
-    for row, amount in case_capacities(request, case.circuits).items():
+    for row, amount in case_capacities(
+        request.model, request.network, case.circuits
+    ).items():
         index = bisect_left(rows, row)
         directions = amount if isinstance(amount, tuple) else (amount, amount)
         for side, capacity in enumerate(directions):
@@ -156,8 +158,8 @@ def _fullest(
     def address(item: Fullest):
         wire, sender = item.edge
         return (
-            _address(model.links.addresses[wire]),
-            _address(model.nodes.addresses[sender]),
+            address_order(model.links.addresses[wire]),
+            address_order(model.nodes.addresses[sender]),
         )
 
     loaded = (
@@ -274,7 +276,7 @@ def replay(
         range(len(asks)),
         key=lambda i: (
             priorities[demands[i]],
-            _address(names[int(pairs.demand[i])]),
+            address_order(names[int(pairs.demand[i])]),
             pairs.expansion[i],
         ),
     )
@@ -284,7 +286,7 @@ def replay(
     injected: dict[str, tuple[int, ...]] = {}
     network = request.network
     link_count = len(network.link_rows)
-    device_order = sorted(range(len(nodes)), key=lambda i: _address(nodes[i]))
+    device_order = sorted(range(len(nodes)), key=lambda i: address_order(nodes[i]))
     device_rank = {node: i for i, node in enumerate(device_order)}
     wires = tuple(
         direction
@@ -404,7 +406,7 @@ def replay(
                     raise Refused(
                         (
                             Refusal(
-                                "release-1",
+                                "not-implemented",
                                 explanation + "Use admission: none or recorded offers.",
                                 _places(request, item),
                                 (item.table.name, demand, node),

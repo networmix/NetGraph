@@ -642,8 +642,8 @@ def test_fair_capture_and_kept_circuit_loss(monkeypatch):
     request = ask(model, "replay")
     reductions = []
 
-    def effective(request, circuits):
-        capacities = case_capacities(request, circuits)
+    def effective(model, network, circuits):
+        capacities = case_capacities(model, network, circuits)
         if circuits:
             reductions.append(capacities)
         return capacities
@@ -1293,7 +1293,7 @@ def test_recorded_domain_walk_can_revisit_a_router_only_without_capture_admissio
             match=r"Walk traffic\[0\] follows s → b → c → b → t and revisits b in amber and blue",
         ) as error:
             frontend.run(request)
-        assert error.value.refusals[0].rule == "release-1"
+        assert error.value.refusals[0].rule == "not-implemented"
         assert (
             "Use admission: none or recorded offers." in error.value.refusals[0].message
         )
@@ -1384,7 +1384,7 @@ def test_recorded_capture_refuses_merging_distinct_contexts(admission, recorded)
         ) as error:
             frontend.run(request)
         (issue,) = error.value.refusals
-        assert issue.rule == "release-1"
+        assert issue.rule == "not-implemented"
         assert "(domain 'left', destination 't')" in issue.message
         assert "(domain 'right', destination 't')" in issue.message
         assert "Use admission: none or recorded offers." in issue.message

@@ -9,7 +9,7 @@ from netlab_model import DeliveredByPathCost, PathCostBin
 from ngraph.analysis.flow_results import Outputs
 from ngraph.analysis.meshes import place
 from ngraph.analysis.outputs import physical_result
-from ngraph.analysis.placement import _address, _as_replay, remove_policies
+from ngraph.analysis.placement import _as_replay, remove_policies
 from ngraph.model._typed_network import SyntheticIngress
 from ngraph.results import Termination, _CapacityRow
 
@@ -71,7 +71,6 @@ def combined_mesh(
         (demand,),
         ((options.config, case_mask, None),),
         (asked,),
-        _address,
         case_mask,
         free,
         free,

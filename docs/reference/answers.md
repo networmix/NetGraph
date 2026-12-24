@@ -1,12 +1,9 @@
 # Answers file
 
 `ngraph run` writes a JSON document in NetLab-Model's answers format. Its
-`read_answers` validates the file without loading the input model. With
-NetLab-Model 0.4.1 the `schema` is `netlab-answers/6` if a case has
-`cause_weights`, otherwise `netlab-answers/2`. NetLab-Model 0.4.0 writes
-only version 2 of these answers and cannot open version 6. Answers with drawn
-demand or `max_loss_ratio` use `netlab-answers/7`, which needs a NetLab-Model
-that reads these fields.
+`read_answers` validates the file without loading the input model. The
+`schema` is `netlab-answers/7`. NetLab-Model refuses a file of another
+version: run the questions again to get a current one.
 
 ## Read the tutorial results
 
