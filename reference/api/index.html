@@ -1,0 +1,1460 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+        <link rel="canonical" href="https://networmix.github.io/NetGraph/reference/api/">
+      
+      
+        <link rel="prev" href="../answers/">
+      
+      
+        <link rel="next" href="../api-full/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Python API - NetGraph</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    <body dir="ltr">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#python-api" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="NetGraph" class="md-header__button md-logo" aria-label="NetGraph" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            NetGraph
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Python API
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/networmix/NetGraph" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../getting-started/installation/" class="md-tabs__link">
+          
+  
+  
+  Getting Started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../concepts/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  How NetGraph computes
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../questions/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="NetGraph" class="md-nav__button md-logo" aria-label="NetGraph" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    NetGraph
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/networmix/NetGraph" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorial
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How NetGraph computes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../questions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model questions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Command Line
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../answers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Answers File
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#netlab-model-questions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        NetLab-Model questions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tunnels-for-a-controller" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tunnels for a controller
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#capacity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Capacity
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#failure-cases" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Failure cases
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Failure cases">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#routing-domain-transit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Routing-domain transit
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#per-demand-exclusions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Per-demand exclusions
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#placement-and-installed-forwarding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Placement and installed forwarding
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Placement and installed forwarding">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#replay" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Replay
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#path-cost" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Path cost
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#healthy-reference-path-cost" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Healthy reference path cost
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#path-delay" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Path delay
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#maximum-scale" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Maximum scale
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#network-values" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Network values
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api-full/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API (generated)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../schemas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schemas
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#netlab-model-questions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        NetLab-Model questions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tunnels-for-a-controller" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tunnels for a controller
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#capacity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Capacity
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#failure-cases" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Failure cases
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Failure cases">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#routing-domain-transit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Routing-domain transit
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#per-demand-exclusions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Per-demand exclusions
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#placement-and-installed-forwarding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Placement and installed forwarding
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Placement and installed forwarding">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#replay" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Replay
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#path-cost" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Path cost
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#healthy-reference-path-cost" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Healthy reference path cost
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#path-delay" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Path delay
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#maximum-scale" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Maximum scale
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#network-values" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Network values
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="python-api">Python API<a class="headerlink" href="#python-api" title="Permanent link">&para;</a></h1>
+<h2 id="netlab-model-questions">NetLab-Model questions<a class="headerlink" href="#netlab-model-questions" title="Permanent link">&para;</a></h2>
+<p>Use <code>ask</code> to resolve a model question, <a href="../api-full/#ngraphfrontendrun"><code>frontend.run</code></a>
+to compute it and <code>attach</code> to read results by model address.
+For <a href="../../getting-started/tutorial/">the tutorial's <code>model.yaml</code></a>, the first
+case has one demand and delivers 4 Gb/s.</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">netlab_model</span><span class="w"> </span><span class="kn">import</span> <span class="n">ask</span><span class="p">,</span> <span class="n">attach</span><span class="p">,</span> <span class="n">read_model</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">ngraph</span><span class="w"> </span><span class="kn">import</span> <span class="n">Outputs</span><span class="p">,</span> <span class="n">frontend</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="n">model</span> <span class="o">=</span> <span class="n">read_model</span><span class="p">(</span><span class="s2">"model.yaml"</span><span class="p">)</span>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="n">request</span> <span class="o">=</span> <span class="n">ask</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="s2">"ecmp"</span><span class="p">)</span>
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="n">result</span> <span class="o">=</span> <span class="n">frontend</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">request</span><span class="p">,</span> <span class="n">outputs</span><span class="o">=</span><span class="n">Outputs</span><span class="p">(</span><span class="n">reference_cost</span><span class="o">=</span><span class="kc">True</span><span class="p">))</span>
+</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="n">answer</span> <span class="o">=</span> <span class="n">attach</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">request</span><span class="p">,</span> <span class="n">result</span><span class="p">)</span>
+</span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="n">study</span> <span class="o">=</span> <span class="n">answer</span><span class="o">.</span><span class="n">studies</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="nb">print</span><span class="p">(</span><span class="n">study</span><span class="o">.</span><span class="n">value</span><span class="p">(</span><span class="s2">"delivered"</span><span class="p">,</span> <span class="mi">0</span><span class="p">))</span>
+</span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="nb">print</span><span class="p">(</span><span class="n">answer</span><span class="o">.</span><span class="n">native</span><span class="o">.</span><span class="n">reference_cost</span><span class="p">)</span>
+</span></code></pre></div>
+<!-- example: output -->
+
+<div class="language-text highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>[4]
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>(1,)
+</span></code></pre></div>
+<p>The list gives delivered rates by demand. The tuple gives a
+<a href="#healthy-reference-path-cost">reference cost</a> of 1 for the single flow.
+A demand can expand into several flows, called <em>leaves</em>. Use
+<code>study.leaves</code> to identify them and <code>study.leaf_value("delivered", 0)</code>
+for their individual rates.</p>
+<table>
+<thead>
+<tr>
+<th>Keyword on <code>frontend.run</code></th>
+<th>Default</th>
+<th>Use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>workers</code></td>
+<td><code>None</code></td>
+<td>Use the CPU count for parallel cases, or supply a positive integer to limit threads.</td>
+</tr>
+<tr>
+<td><a href="../api-full/#ngraphoutputs"><code>outputs</code></a></td>
+<td><code>Outputs()</code></td>
+<td>Request extra readings such as <code>edge_flows=True</code>.</td>
+</tr>
+<tr>
+<td><code>evidence</code></td>
+<td><code>False</code></td>
+<td>Set to <code>True</code> to <a href="../questions/#publish-from-python">publish answers</a>.</td>
+</tr>
+</tbody>
+</table>
+<p>For an <a href="../api-full/#ngraphinputerror"><code>InputError</code></a>, check <code>path</code>,
+<code>reason</code> and <code>value</code>. For example, <code>workers=0</code> fails at <code>("workers",)</code>.
+For <code>netlab_model.Refused</code>, inspect <code>error.refusals</code> for messages and
+model locations. A reading can depend on both the question and the
+publication mode. For <code>max_flow</code>, requesting <code>loads</code> raises <code>Refused</code>
+without evidence and <code>InputError</code> with evidence. Use <code>edge_flows</code>
+to read each pair separately.</p>
+<h2 id="tunnels-for-a-controller">Tunnels for a controller<a class="headerlink" href="#tunnels-for-a-controller" title="Permanent link">&para;</a></h2>
+<p><a href="../api-full/#ngraphfrontendplace_tunnels"><code>frontend.place_tunnels</code></a> is the
+path computation of a centralized controller. A simulator calls it each time
+the controller reads the network. It takes a time question whose demands use
+meshes, the topology the controller sees (<code>TopologyEdge</code> per direction) and the
+traffic each head offers (<code>TunnelOffer</code>). It returns one <code>Tunnel</code> per strict
+path with its weight.</p>
+<p>The answer is that of a placement on the same topology. Meshes are placed in
+priority order, and later ones use the capacity the earlier ones leave. The
+metrics and capacities come from the given topology and not from the model.</p>
+<h2 id="capacity">Capacity<a class="headerlink" href="#capacity" title="Permanent link">&para;</a></h2>
+<p><code>max_flow</code> finds the maximum flow of each endpoint pair independently.
+Pairs can use the same capacity, so adding their maxima can overstate
+what the network can carry at once. For competing demands use placement.</p>
+<p>Read pair rates with <code>study.value("flow", case)</code>. The native reference keeps
+the question's exclusions but omits study failures and maintenance drains.
+The <a href="../questions/#keep-traffic-off-selected-elements">exclusion example</a>
+shows a failed case with zero delivery and a healthy reference of 10.</p>
+<h2 id="failure-cases">Failure cases<a class="headerlink" href="#failure-cases" title="Permanent link">&para;</a></h2>
+<p>Set failures, maintenance and studies on the question. Iterate over
+<code>answer.studies</code> in model order. Case numbers start at zero within each
+study. Check <code>study.failure(case)</code> before interpreting a missing measurement
+as zero. A <code>drop</code> failure tests forwarding installed before the drop.
+A capacity reduction applies before <a href="../../concepts/">rounding</a>.</p>
+<p>To read <code>saturated_boundary_edges</code>, start at the row's sources and follow
+directions with spare capacity. The boundary consists of eligible,
+positive-capacity directions leaving the reachable set. It uses the row's
+snapshot in the delivery case. A <a href="https://github.com/networmix/NetGraph-Core/blob/v0.15.0/docs/semantics.md#the-result">minimum cut</a>
+instead uses the residual network of a maximum flow, including the option
+to undo flow. Its boundary can include directions with zero capacity.</p>
+<h3 id="routing-domain-transit">Routing-domain transit<a class="headerlink" href="#routing-domain-transit" title="Permanent link">&para;</a></h3>
+<p>A router outside all routing domains may carry transit traffic. A router
+in one or more domains may do so if any of them permits transit or contains
+a physical endpoint of the flow. Each leaf uses its own endpoints, even
+when a virtual ingress connects a pool of sources. A shared set of
+label-switched paths (LSPs) may use only routers open to every flow
+that shares it.</p>
+<h3 id="per-demand-exclusions">Per-demand exclusions<a class="headerlink" href="#per-demand-exclusions" title="Permanent link">&para;</a></h3>
+<p><code>exclude</code> on a demand or demand set removes nodes, links or sending
+directions for that traffic in placement and maximum scale. Other demands
+can still use them. If exclusions leave a demand with no permitted path,
+computed placement records the resulting loss in <code>lost_path_units</code>.
+On <code>max_flow</code>, the question's exclusion applies to every pair, including
+the healthy reference.</p>
+<p>A last-resort preference cannot reopen an excluded element. A demand
+cannot exclude its own endpoints, including pool members. Computed WCMP
+controller forwarding refuses per-demand exclusions. An explicit route
+or set of allowed edges that crosses an exclusion is refused at that input.</p>
+<h2 id="placement-and-installed-forwarding">Placement and installed forwarding<a class="headerlink" href="#placement-and-installed-forwarding" title="Permanent link">&para;</a></h2>
+<p>Lower priority numbers go first. Each priority uses the service capacity
+and reservable bandwidth left by earlier traffic and reservations.
+Demands at the same priority must use the same admission mode.</p>
+<ul>
+<li><strong>Controlled admission</strong> grants whole units in turns. Among unfinished
+  requests, the smallest <code>(2x + 1)/(2a)</code> goes first, where <code>x</code> is the current
+  grant and <code>a</code> the offer. Ties follow demand address and branch order.
+  Two offers of 10 on a link of capacity 9 get 5 and 4. The controller
+  releases unused capacity between rounds and retries short requests.
+  See <a href="https://github.com/networmix/NetGraph-Core/blob/v0.15.0/docs/semantics.md#placing-one-controlled-priority">Placing one controlled priority</a>.</li>
+<li>With <strong><code>admission: none</code></strong>, forwarding sends the full offers. A congested
+  direction shares its capacity by <a href="https://github.com/networmix/NetGraph-Core/blob/v0.15.0/docs/semantics.md#losses-on-shared-edges">highest averages</a>.
+  The next unit goes to the demand with the largest
+  <code>arriving_units / (granted_units + 1)</code>. If sharing cycles or reaches the iteration
+  limit, the case has a forwarding failure and no loss measurement.</li>
+</ul>
+<h3 id="replay">Replay<a class="headerlink" href="#replay" title="Permanent link">&para;</a></h3>
+<p><code>forwarding: {from: question}</code> uses an earlier installation under new
+failures or drains. Traffic that cannot reach its destination after a route is cut counts
+as path loss.
+Traffic turned away at admission for lack of capacity counts as capacity
+loss. Device settings can enable local repair or LSP switchover. If the
+outcome depends on a missing setting, NetGraph refuses the question.</p>
+<p>The two settings divide the failures of a tunnel head between them:</p>
+<table>
+<thead>
+<tr>
+<th>The LSP fails</th>
+<th>Setting</th>
+<th>On</th>
+<th>Off</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>on the head's own link</td>
+<td><code>local_repair</code></td>
+<td>the head splits its traffic over the other LSPs, including any that failed further along</td>
+<td>the traffic is lost on the link</td>
+</tr>
+<tr>
+<td>further along</td>
+<td><code>switchover</code></td>
+<td>the head splits its traffic over the live LSPs, and drops it if none is left</td>
+<td>the traffic is lost at the break</td>
+</tr>
+</tbody>
+</table>
+<p>A head sends 40 over two LSPs with <code>local_repair: true</code> and <code>switchover: false</code>.
+If the first link of one LSP fails, all 40 arrive. If its second link fails,
+20 arrive. If every LSP of a head leaves over a failed link, the traffic is lost
+on those links whatever the settings.</p>
+<p>Use <code>forwarding: {table: saved}</code> to <a href="../questions/#replay-a-recorded-table">replay a recorded table</a>.
+The target uses the capture's injections. You can read loads and directional
+flows. The original solver's residuals, per-source flows, forwarding
+program and cost readings are unavailable.</p>
+<p>With <code>max_utilization</code>, replay ranks all directions with positive capacity
+in the target case by carried load divided by capacity. Both are in units
+of q, with capacity rounded down after circuit reductions. Ties follow
+typed addresses in link, sending-node and receiving-node order, even when
+every direction carries zero. <code>ResultStudy.fullest</code> keeps the witness with the
+default outputs. Its entry is <code>None</code> if no direction has positive capacity.</p>
+<p>To keep a computed installation in Python, use <code>Outputs(forwarding=True)</code>
+without publication evidence. Its <code>rows</code> identify the leaves or pairs and
+<code>programs</code> describe their forwarding in the source case. Each tunnel has
+an <code>entry_id</code>. A tunnel rejected by its cost limit reports <code>bound_exceeded</code>.</p>
+<h3 id="path-cost">Path cost<a class="headerlink" href="#path-cost" title="Permanent link">&para;</a></h3>
+<p><code>Outputs(cost_distribution=True)</code> groups delivered units by actual path
+cost. Physical cost excludes virtual pool connections and destination
+prefix preferences. Equal costs share a bin, and zero delivery gives an
+empty histogram. NetGraph refuses a placement histogram if it cannot
+assign delivered traffic to costs, for example on a mixed-cost split,
+a WCMP controller table or replay. A capacity question can instead report
+the marginal cost of increasing flow.</p>
+<h3 id="healthy-reference-path-cost">Healthy reference path cost<a class="headerlink" href="#healthy-reference-path-cost" title="Permanent link">&para;</a></h3>
+<p><code>Outputs(reference_cost=True)</code> adds <code>answer.native.reference_cost</code> in
+<code>answer.native.rows</code> order. Each entry is the least total physical metric
+between the leaf's endpoints before any traffic, failures or drains.
+Directions need positive capacity. Transit rules and exclusions apply.
+Pool attachments add no cost. A leaf without an eligible path gets <code>None</code>.</p>
+<p>This tuple stays in Python even with <code>evidence=True</code>. Recorded tables,
+<code>max_flow</code> and <code>max_scale</code> refuse the option at <code>("outputs", "reference_cost")</code>.</p>
+<h3 id="path-delay">Path delay<a class="headerlink" href="#path-delay" title="Permanent link">&para;</a></h3>
+<p>Set <code>max_delay</code> on a placement to count units delivered within a one-way
+delay limit. Read <code>study.delay_within(case)</code> in demand-group order.
+The required share uses offered traffic after removing traffic excused
+because its own endpoint failed.
+If the count cannot be determined for a case that contributes to the
+verdict, <code>attach</code> raises <code>netlab_model.BoundRefused</code>.</p>
+<p>Request <code>Outputs(delay_distribution=True)</code> for the full histogram and read
+<code>study.output("delay_distribution", case)</code>. Supply a delay for each
+forwarding direction in the model's time unit. A missing delay names the
+direction. If the forwarding data cannot attribute delivered units to
+path delays, NetGraph refuses the histogram request even when it can
+check the bound alone.</p>
+<h2 id="maximum-scale">Maximum scale<a class="headerlink" href="#maximum-scale" title="Permanent link">&para;</a></h2>
+<p><code>max_scale</code> tests positive multiples of the question's <code>resolution</code>, a
+step in scale factors separate from the network's bandwidth unit.
+An optional <code>up_to</code> must be a whole multiple of the step. The search
+finds the largest fitting grid point within the limit and the engine's
+offer range for each bounded case. A smaller factor can fail
+even when a larger one fits. The <a href="../answers/#check-a-scale-result">search record</a>
+shows which factors were tested and why the search stopped.</p>
+<p><code>answer.scalar</code> is the least finite maximum over the cases that count.
+These include case zero in each study and cases with positive probability
+or a positive draw count. A case where every multiple fits imposes no
+limit. If no positive factor fits in a counted case,
+<code>answer.scalar</code> is <code>None</code>.</p>
+<p>If every counted case is unbounded, <code>attach</code> raises <code>netlab_model.Refused</code>
+and asks for <code>up_to</code>.
+If forwarding fails during a counted search or the probe budget runs out,
+<code>attach</code> raises <code>netlab_model.BoundRefused</code>. For a budget refusal, reduce
+<code>up_to</code> or increase the grid step. A <a href="../questions/#use-a-scale-answer-in-placement">dependent placement</a>
+reuses the factor and quantum. Changing the demands or cases can change
+what fits.</p>
+<p>With an all-zero next-hop row, the maximum scale can depend on the
+bandwidth quantum. A branch leading to that row can receive zero units
+with a coarse quantum and a positive share with finer units. Use
+<code>units.resolution: auto</code> to check the scale at the automatic quantum.</p>
+<h2 id="network-values">Network values<a class="headerlink" href="#network-values" title="Permanent link">&para;</a></h2>
+<p>Use the attached studies for model addresses and rates. Native arrays use
+node and link indices and whole units of <code>q</code>. A
+<a href="../api-full/#ngraphdirectedlink"><code>DirectedLink</code></a> identifies a link and
+the sending node. <code>answer.native</code> depends on the question.</p>
+<table>
+<thead>
+<tr>
+<th>Question</th>
+<th>Native result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Computed placement</td>
+<td>Healthy <a href="../api-full/#ngraphplacementanalysis"><code>PlacementAnalysis</code></a></td>
+</tr>
+<tr>
+<td>Maximum flow</td>
+<td>Healthy <a href="../api-full/#ngraphcapacityanalysis"><code>CapacityAnalysis</code></a></td>
+</tr>
+<tr>
+<td>Maximum scale</td>
+<td>One <a href="../api-full/#ngraphmaxscaleanalysis"><code>MaxScaleAnalysis</code></a> per case in study order</td>
+</tr>
+<tr>
+<td>Recorded table</td>
+<td><code>None</code></td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.tabs", "navigation.top", "content.code.copy"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
