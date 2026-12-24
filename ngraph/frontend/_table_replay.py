@@ -5,6 +5,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from fractions import Fraction
+from functools import partial
 from itertools import groupby
 from types import MappingProxyType
 
@@ -40,6 +41,7 @@ from ngraph.analysis._table_replay import (
     deliver,
 )
 from ngraph.analysis.units import _capacity_units
+from ngraph.frontend._capacities import load_rank, scope_keys
 from ngraph.frontend._capacity_refusal import _Causes, reduced_capacity_refusal
 from ngraph.frontend._placement_reader import _unsupported_delay
 from ngraph.model._typed_network import _read_only
@@ -155,23 +157,12 @@ def _fullest(
         index, side = divmod(direction, 2)
         return int(network.link_rows[index]), int(senders[side][index])
 
-    def address(item: Fullest):
-        wire, sender = item.edge
-        return (
-            address_order(model.links.addresses[wire]),
-            address_order(model.nodes.addresses[sender]),
-        )
-
     loaded = (
         Fullest(edge(wire), capacity - residual[wire], capacity)
         for wire, capacity in capacities.items()
         if capacity > residual[wire]
     )
-    winner = min(
-        loaded,
-        key=lambda item: (-Fraction(item.load, item.capacity), address(item)),
-        default=None,
-    )
+    winner = min(loaded, key=partial(load_rank, model), default=None)
     if winner is not None:
         return winner
 
@@ -223,19 +214,6 @@ def _counts(
 
 def _whole_amount(value: Fraction) -> int | Fraction:
     return value.numerator if value.denominator == 1 else value
-
-
-def _scope_keys(request: Request):
-    keys = []
-    for forwarding in request.forwarding_models:
-        assert forwarding.domain is not None
-        name = request.model.domains.addresses[forwarding.domain]
-        keys.append(
-            ("domain", name)
-            if forwarding.mesh is None
-            else ("mesh", f"{name}/{forwarding.mesh}")
-        )
-    return tuple(keys)
 
 
 def replay(
@@ -554,7 +532,7 @@ def replay(
             tables=tuple(item.table for item in cases),
             scope_from_a=scope_amount(0),
             scope_from_b=scope_amount(1),
-            load_scopes=_scope_keys(request),
+            load_scopes=scope_keys(request),
             leaves=request.leaves,
             leaf_amounts={
                 name: _counts(tuple(value[1][name] for value in computed))

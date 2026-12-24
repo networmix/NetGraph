@@ -21,7 +21,7 @@ from ngraph.analysis.units import _capacity_units
 from ngraph.model._typed_network import DirectedLink, SyntheticIngress
 from ngraph.model.elements import Elements, _is_sequence, own_sequence
 from ngraph.results import FailureCase, PoolHead
-from ngraph.utils.values import Number, frozen_dict, integer, physical_amount
+from ngraph.utils.values import LIMIT, Number, frozen_dict, integer, physical_amount
 
 
 @dataclass(frozen=True)
@@ -357,7 +357,7 @@ def resolve_cases(
                 case.metrics,
                 (*path, "metrics"),
             ):
-                value = integer(raw, at, minimum=1, maximum=1 << 62)
+                value = integer(raw, at, minimum=1, maximum=LIMIT)
                 for side in sides:
                     edge = int(topology.link_edges[link, side])
                     if ordinary[edge] != value:
@@ -399,7 +399,7 @@ def resolve_cases(
                 if not 0 <= node < len(topology.node_names):
                     raise InputError(at, "unknown node", node)
                 prefixes[topology._native_nodes[int(node)]] = integer(
-                    raw, at, minimum=1, maximum=1 << 62
+                    raw, at, minimum=1, maximum=LIMIT
                 )
         kind = (
             "failure"

@@ -14,6 +14,7 @@ from ngraph._errors import (
     InputError,
     InputPath,
     UnitRangeError,
+    _CapacitySumRangeError,
     _SubQuantumCapacityError,
 )
 from ngraph.model.demand import DistributedTE, Mesh
@@ -23,9 +24,8 @@ from ngraph.results import (
     SplitCountConstraint,
     UnitsReport,
 )
-from ngraph.utils.values import Number, as_fraction, integer, physical_amount
+from ngraph.utils.values import LIMIT, Number, as_fraction, integer, physical_amount
 
-LIMIT = 1 << 62
 _FLOAT_INT_LIMIT = 1 << 53
 _RANGE_MESSAGE = "the amount is at or above the bound of the units domain (2^62 units)"
 _InputKind: TypeAlias = Literal[
@@ -347,9 +347,7 @@ def choose_resolution(
             return graph_range(q, physical)
         except UnitRangeError as exc:
             kind = (
-                "capacity_sum"
-                if exc.reason.startswith("augmented capacity sum")
-                else "amount"
+                "capacity_sum" if isinstance(exc, _CapacitySumRangeError) else "amount"
             )
             failures[q] = (
                 RangeConstraint(kind, exc.path, Fraction(q), exc.units, LIMIT, False),

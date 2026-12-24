@@ -34,7 +34,6 @@ from ngraph.analysis.demands import (
 )
 from ngraph.analysis.flow_results import (
     _DEFAULT_OUTPUTS,
-    DeadCap,
     Outputs,
     PlacementAnalysis,
     Program,
@@ -824,14 +823,7 @@ def _entries(roster, topology, mask, job, marks):
     caps = None
     if setup is not None and setup.scope == "group":
         caps = tuple(
-            DeadCap(
-                topology._public_id_by_name[cap.destination],
-                topology._public_id_by_name[cap.router],
-                cap.group,
-                cap.cap,
-            )
-            for table in (tables or {}).values()
-            for cap in table.dead_caps
+            cap for table in (tables or {}).values() for cap in table.dead_caps
         )
     return tuple(entries), caps
 

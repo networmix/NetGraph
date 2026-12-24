@@ -12,6 +12,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from ngraph._errors import InputError, InputPath, InputTypeError
 from ngraph.utils.values import (
+    LIMIT,
     Number,
     as_fraction,
     collection,
@@ -85,7 +86,6 @@ EdgeRef: TypeAlias = DirectedLink | SyntheticIngress
 """An edge's physical direction or a pool attachment."""
 
 
-_COST_LIMIT = 1 << 62
 _Scalar = TypeVar("_Scalar", bound=np.generic)
 
 
@@ -258,9 +258,9 @@ class Network:
             "link_metric",
             links,
             np.int64,
-            partial(integer, minimum=1, maximum=_COST_LIMIT),
+            partial(integer, minimum=1, maximum=LIMIT),
             1,
-            _COST_LIMIT,
+            LIMIT,
         )
         delay = None
         if link_delay is not None:

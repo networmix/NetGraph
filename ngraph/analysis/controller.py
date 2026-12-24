@@ -22,6 +22,7 @@ from typing import cast
 import netgraph_core as ngc
 
 from ngraph._errors import InputError, _ForwardingRestrictionRefusal
+from ngraph.analysis.flow_results import DeadCap
 from ngraph.analysis.programs import (
     dag_from_edges,
     directed_label,
@@ -37,7 +38,6 @@ from ngraph.model.demand import (
     WCMPController,
 )
 from ngraph.results import (
-    DeadCap,
     Endpoints,
     MemberWeight,
     ProgrammedRouter,
@@ -45,8 +45,7 @@ from ngraph.results import (
     TableReport,
     WeightApproximation,
 )
-
-LIMIT = 1 << 62
+from ngraph.utils.values import LIMIT
 
 
 @dataclass(frozen=True)
@@ -424,7 +423,7 @@ def _trees(topology, declared):
     """Every declared tree, checked in every scope, by router id."""
     trees: dict[int, tuple[str, ForwardingGroup, tuple[DirectedLink, ...]]] = {}
     for i, tree in enumerate(declared):
-        name = (
+        name = tree.name or (
             topology._public_names[tree.router]
             if tree.router < len(topology.node_names)
             else str(tree.router)
@@ -587,9 +586,8 @@ def _group_shares(
         index = {topology.edge_refs[e]: i for i, e in enumerate(edges)}
         caps = tuple(
             DeadCap(
-                topology.node_names[t],
-                topology.node_names[router],
-                name,
+                topology._public_nodes[t],
+                topology._public_nodes[router],
                 i,
                 tree.groups[i].share / total,
             )
@@ -801,7 +799,11 @@ def _check_encoding(topology, setup, table, members, context):
                     for e in members[router]
                     if e in dropped and e not in effective
                 }
-                dead = [c.group for c in table.dead_caps if c.router == name]
+                dead = [
+                    c.group
+                    for c in table.dead_caps
+                    if c.router == topology._public_nodes[router]
+                ]
                 group = next(
                     (g for g in dead if pruned & set(_leaves(tree.groups[g].children))),
                     dead[0],

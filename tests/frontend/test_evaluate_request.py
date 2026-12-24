@@ -399,8 +399,8 @@ def test_capacity_refuses_aggregate_loads_with_the_contract_text():
     with pytest.raises(n.Refused) as refused:
         run(req, outputs=Outputs(loads=True))
     (issue,) = refused.value.refusals
-    assert (
-        issue.message == "rows are independent here; read edge_flows per row, got True"
+    assert issue.message == (
+        "cannot publish loads for independent capacity pairs; use edge_flows"
     )
     assert issue.places[0].key_path == ("questions", "flow")
     result = run(req, outputs=Outputs(edge_flows=True))

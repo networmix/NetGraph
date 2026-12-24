@@ -23,6 +23,9 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Native result of `max_flow`**: **BREAKING** `Result.native` is `None` for `max_flow`, and `ngraph.CapacityAnalysis` is gone. Read the studies from `netlab_model.attach`, such as `study.value("flow", 0)`.
 
+- **Forwarding on the command line**: `ngraph run --forwarding` is gone, because an answers file cannot hold an installation. Use `Outputs(forwarding=True)` in Python.
+- **Probes of a scale search**: `MaxScaleAnalysis.probes` is gone, and no question could fill it. Read `history` and `best`.
+
 ### Fixed
 
 - **Missing weight during work of several phases**: the refusal names the router, the link and the effect of the task, such as `during work: A (soft)`. It used to fail with a Python `ValueError`.

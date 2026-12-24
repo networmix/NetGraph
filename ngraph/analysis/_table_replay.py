@@ -1,7 +1,7 @@
 """Admission and delivery on fixed, validated table walks."""
 
 from collections import defaultdict
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from heapq import heapify, heappop, heappush
@@ -24,7 +24,8 @@ class Visit(Protocol):
 Walk = tuple[Visit, ...]
 
 
-def _shares(total: int, weights: tuple[int, ...]) -> list[int]:
+def shares(total: int, weights: Sequence[int]) -> list[int]:
+    """Divide whole units by highest averages; an equal claim goes to the earlier one."""
     size = sum(weights)
     if not size:
         return [0] * len(weights)
@@ -67,7 +68,7 @@ def _trace(walk: Walk, amount: int, carried: Mapping[int, int]) -> _Traffic:
             ((target, _, _),) = visit.arcs
             incoming[target] += units
         else:
-            portions = _shares(units, tuple(weight for _, _, weight in visit.arcs))
+            portions = shares(units, tuple(weight for _, _, weight in visit.arcs))
             for share, (target, wire, _) in zip(portions, visit.arcs, strict=True):
                 if target < 0:
                     result.path += share
@@ -356,7 +357,7 @@ def deliver(
 
         def settle(wire: int, inputs: dict[int, _Traffic]) -> tuple[int, ...]:
             weights = tuple(inputs[i].arriving.get(wire, 0) for i in busy[wire])
-            return tuple(_shares(min(residual[wire], sum(weights)), weights))
+            return tuple(shares(min(residual[wire], sum(weights)), weights))
 
         components = tuple(_components(deps))
         for component in components:

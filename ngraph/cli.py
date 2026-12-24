@@ -102,7 +102,7 @@ def _run_output(execute, destination: Path | None, stdout: bool) -> None:
 def _run(args: argparse.Namespace) -> None:
     from netlab_model import Place, Refusal, Refused, question_order, read_model
 
-    from ngraph import InputError
+    from ngraph._errors import _OutputRefusal
     from ngraph.analysis.flow_results import Outputs
     from ngraph.frontend._answers import execute
 
@@ -151,8 +151,7 @@ def _run(args: argparse.Namespace) -> None:
         for name in entries:
             if kinds.value_at(questions[name]) == "loss_over_time":
                 print(
-                    f"Question {name!r}: time questions run with `netlab run` "
-                    "(with `netlab[sim]` installed).",
+                    f"Question {name!r}: NetGraph does not answer time questions.",
                     file=sys.stderr,
                 )
                 raise SystemExit(1)
@@ -183,13 +182,7 @@ def _run(args: argparse.Namespace) -> None:
         if args.profile:
             profiler = _StepProfiler(track_memory=args.profile == "memory")
         _run_output(answer, destination, stdout)
-    except InputError as error:
-        if (
-            len(error.path) != 2
-            or error.path[0] != "outputs"
-            or not error.reason.startswith("cannot publish ")
-        ):
-            raise
+    except _OutputRefusal as error:
         publication_error = error
     finally:
         signal.signal(signal.SIGTERM, previous)
@@ -210,13 +203,8 @@ def _run(args: argparse.Namespace) -> None:
                         print(f"  {time:.6f}s  {calls} calls  {name}", file=sys.stderr)
 
     if publication_error is not None:
-        flag = str(publication_error.path[1]).replace("_", "-")
-        reason = publication_error.reason.removeprefix("cannot publish ").replace(
-            "use edge_flows", "use --edge-flows"
-        )
-        print(
-            f"Question {question!r}: cannot publish --{flag} {reason}", file=sys.stderr
-        )
+        text = publication_error.text(lambda name: "--" + name.replace("_", "-"))
+        print(f"Question {question!r}: {text}", file=sys.stderr)
         raise SystemExit(1)
 
 
@@ -294,7 +282,6 @@ def main(argv: list[str] | None = None) -> None:
         "cost": "Keep aggregate path costs",
         "cost_distribution": "Keep delivered units by path cost (capacity may report marginal costs)",
         "delay_distribution": "Keep delivered units by one-way path delay on placement questions",
-        "forwarding": "Retain the installed forwarding during evaluation",
     }.items():
         run.add_argument(
             "--" + name.replace("_", "-"), action="store_true", help=help_text

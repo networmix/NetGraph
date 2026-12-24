@@ -15,6 +15,9 @@ from ngraph._errors import InputError, InputPath, InputTypeError
 Number: TypeAlias = int | Fraction | float
 """An amount, ratio or factor. A float denotes the exact binary64 value it holds."""
 
+LIMIT = 1 << 62
+"""Capacities, offers, costs and weights stay below this bound of NetGraph-Core."""
+
 _READ_ONLY = "read-only: records are immutable. Edit the model to change this value"
 
 

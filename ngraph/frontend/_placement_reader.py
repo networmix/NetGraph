@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from dataclasses import replace
-from fractions import Fraction
+from functools import partial
 
 import netgraph_core as ngc
 import numpy as np
@@ -19,12 +19,10 @@ from netlab_model import (
     Request,
     Result,
     ResultStudy,
-    ScopeKey,
     TunnelFlow,
     TunnelHead,
     TunnelPlan,
     TunnelSource,
-    address_order,
     case_capacities,
 )
 
@@ -40,7 +38,7 @@ from ngraph.analysis.demands import _leaf_expansions
 from ngraph.analysis.flow_results import Unavailable
 from ngraph.analysis.placement import _CaseOffers, _excused_leaves, _forecast, _place
 from ngraph.analysis.units import _check_capacity_quantum, capacity_units
-from ngraph.frontend._capacities import withdraw
+from ngraph.frontend._capacities import load_rank, scope_keys, withdraw
 from ngraph.frontend._capacity_refusal import reduced_capacity_refusal
 from ngraph.frontend._evidence import placement_evidence
 from ngraph.frontend._outputs import _Edges
@@ -209,28 +207,23 @@ def _capacity_grid(bound, case):
 
 
 def _fullest(request, bound, capacities, loads):
-    network = bound.network
-    names = request.model.nodes.addresses
-    winner = None
-    links = tuple(map(int, request.network.link_rows))
     nodes = _Edges(bound, request).nodes
-    for link, wire in enumerate(links):
-        for side, source in enumerate(
-            (network.link_source[link], network.link_target[link])
-        ):
-            cap = int(capacities[link, side])
-            if cap == 0:
-                continue
-            load = int(loads[link, side])
-            sender = nodes[network.node_names[source]]
-            rank = (
-                -Fraction(load, cap),
-                address_order(request.model.links.addresses[wire]),
-                address_order(names[sender]),
+    names = bound.network.node_names
+    ends = bound.network.link_source, bound.network.link_target
+    return min(
+        (
+            Fullest(
+                (int(wire), nodes[names[ends[side][link]]]),
+                int(loads[link, side]),
+                int(capacities[link, side]),
             )
-            if winner is None or rank < winner[0]:
-                winner = (rank, Fullest((wire, sender), load, cap))
-    return None if winner is None else winner[1]
+            for link, wire in enumerate(request.network.link_rows)
+            for side in range(2)
+            if capacities[link, side]
+        ),
+        key=partial(load_rank, request.model),
+        default=None,
+    )
 
 
 def _placement_options(request, outputs):
@@ -596,15 +589,8 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
     healthy = None
     replay_delay = _unsupported_delay(request, _INSTALLED_DELAY_REASON)
 
-    def scope_key(model) -> ScopeKey:
-        assert model.domain is not None
-        name = request.model.domains.addresses[model.domain]
-        return (
-            ("domain", name) if model.mesh is None else ("mesh", f"{name}/{model.mesh}")
-        )
-
-    scope_keys = tuple(map(scope_key, request.forwarding_models))
-    scope_index = {key: i for i, key in enumerate(scope_keys)}
+    scopes = scope_keys(request)
+    scope_index = {key: i for i, key in enumerate(scopes)}
     for study, cases, batches, first in _projection(
         request, bound, query, outputs, workers
     ):
@@ -620,7 +606,7 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
             np.zeros((len(cases), link_count, 2), dtype=np.int64) if public else None
         )
         scoped = (
-            np.zeros((len(cases), len(scope_keys), link_count, 2), dtype=np.int64)
+            np.zeros((len(cases), len(scopes), link_count, 2), dtype=np.int64)
             if public
             else None
         )
@@ -774,7 +760,7 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
                 delay_within=tuple(delay_within) if request.delay_bounds else None,
                 scope_from_a=None if scoped is None else _read_only(scoped[..., 0]),
                 scope_from_b=None if scoped is None else _read_only(scoped[..., 1]),
-                load_scopes=scope_keys if public else (),
+                load_scopes=scopes if public else (),
                 leaves=request.leaves,
                 leaf_amounts=dict(zip(_NAMES, leaf_values, strict=True)),
                 evidence=None if case_evidence is None else tuple(case_evidence),

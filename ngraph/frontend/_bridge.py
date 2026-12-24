@@ -3,8 +3,6 @@
 from collections.abc import Mapping as _Mapping
 from dataclasses import replace as _replace
 from itertools import product as _product
-from re import escape as _escape
-from re import sub as _sub
 from typing import Any as _Any
 from typing import cast as _cast
 
@@ -31,6 +29,7 @@ from ngraph._errors import InputTypeError as _InputTypeError
 from ngraph._errors import (
     _ForwardingRestrictionRefusal,
     _MissingWeightRefusal,
+    _OutputRefusal,
     _PlacementCostRefusal,
     _SubQuantumCapacityError,
 )
@@ -51,7 +50,6 @@ from ngraph.frontend._capacity_refusal import (
 )
 from ngraph.frontend._evidence import capacity_row, search_evidence, static_evidence
 from ngraph.frontend._outputs import (
-    _authored_group_names,
     _capacity_readings,
     _Edges,
     _elements,
@@ -213,7 +211,7 @@ def _columns(
             field = path[0].removeprefix("link_")
             raise _network_link_refusal(request, error, row, field) from error
         raise _engine_refusal(
-            error, _question_place(request), request.question, request=request
+            error, _question_place(request), request.question
         ) from error
     return _ColumnInput(
         network,
@@ -248,20 +246,8 @@ def _engine_refusal(
     error: _InputError,
     site: _Place,
     element: str,
-    *,
-    request: _Request | None = None,
-    declaration: _ForwardingInput | None = None,
 ) -> _Refused:
     message = f"{error.reason}, got {_shown(error.value)}"
-    if request is not None and "forwarding_groups." in message:
-        names = _authored_group_names(request, declaration)
-        if names:
-            routers = "|".join(map(_escape, sorted(names, key=len, reverse=True)))
-            message = _sub(
-                rf"forwarding_groups\.({routers})(?=\.|:|$)",
-                lambda match: f"forwarding_groups.{names[match[1]]}",
-                message,
-            )
     rule = (
         "rule-refused"
         if isinstance(error, _ForwardingRestrictionRefusal)
@@ -276,7 +262,7 @@ def _network_link_refusal(request: _Request, error: _InputError, row: int, field
     authored = table.get_column(field) if column is None else column.value
     mark = -1 if authored is None else int(authored.place[row])
     site = request.model.place(mark) if mark >= 0 else _question_place(request)
-    return _engine_refusal(error, site, table.identity(row), request=request)
+    return _engine_refusal(error, site, table.identity(row))
 
 
 def _question_place(request: _Request, field: str = "place") -> _Place:
@@ -358,6 +344,7 @@ def _forwarding(
                     group(item, ("forwarding_groups", name, "groups", i))
                     for i, item in enumerate(tree.groups)
                 ),
+                name,
             )
             for name, tree in value.forwarding_groups.items()
         )
@@ -565,9 +552,7 @@ def _prepare(request: _Request, *, delay_distribution: bool = False):
         if isinstance(rate_index, int):
             i = rate_index
             site = request.model.place(int(demand_columns.rate.place[i]))
-            raise _engine_refusal(
-                error, site, demand_names[i], request=request
-            ) from error
+            raise _engine_refusal(error, site, demand_names[i]) from error
         raise _placement_failure_error(request, error) from error
 
 
@@ -617,8 +602,6 @@ def _placement_failure_error(request: _Request, error: _InputError) -> Exception
             if isinstance(group, int):
                 if group < len(declaration.forwarding_groups):
                     group = tuple(declaration.forwarding_groups)[group]
-            else:
-                group = _authored_group_names(request, declaration).get(group, group)
             tail = (tail[0], group, *tail[2:])
         if isinstance(error, _ForwardingRestrictionRefusal) and tail[:1] == ("routes",):
             tail = ("routes", str(error.value))
@@ -628,12 +611,8 @@ def _placement_failure_error(request: _Request, error: _InputError) -> Exception
             error,
             declaration.place(tail),
             owner,
-            request=request,
-            declaration=declaration,
         )
-    return _engine_refusal(
-        error, _question_place(request), request.question, request=request
-    )
+    return _engine_refusal(error, _question_place(request), request.question)
 
 
 def _capacity_result(request, bound, query, outputs, workers, *, evidence=False):
@@ -808,32 +787,30 @@ def _recorded_answer(request: _Request, outputs: Outputs) -> _Result[_ResultStud
         ) from error
 
 
-def _check_publication_outputs(request: _Request, outputs: Outputs) -> None:
-    def refuse(flag: str, reason: str) -> None:
-        raise _InputError(
-            ("outputs", flag), f"cannot publish {reason}", getattr(outputs, flag)
-        )
-
-    if outputs.forwarding:
-        refuse("forwarding", "as a document reading")
-    if request.type == "max_flow" and outputs.loads:
-        refuse("loads", "for independent capacity pairs; use edge_flows")
-    if request.type == "max_scale" and outputs.loads:
-        refuse("loads", "for a scale search; use edge_flows for its best placement")
-
-
-def _check_flow_outputs(outputs: Outputs, evidence: bool) -> None:
-    """Refuse readings that a maximum flow answer has no place for."""
-    reasons = {
-        "loads": "rows are independent here; read edge_flows per row",
-        "forwarding": "a maximum flow answer has no installed forwarding to read",
-    }
-    if not evidence:
-        read = "a maximum flow answer has this reading only in its evidence"
-        reasons |= {"calls": read, "cost": read}
-    for name, reason in reasons.items():
+def _check_outputs(request: _Request, outputs: Outputs, evidence: bool) -> None:
+    """Refuse, before any calculation, a reading that the answer has no place for."""
+    refused: dict[str, tuple[str, str | None]] = {}
+    if request.replays:
+        # The replay locates its refusal of cost_distribution at the question.
+        kept = "edge_flows", "loads", "delay_distribution", "cost_distribution"
+        refused = {
+            name: ("for a recorded table", None)
+            for name in outputs.__dataclass_fields__
+            if name not in kept
+        }
+    elif request.type == "max_flow":
+        refused["loads"] = "for independent capacity pairs", "edge_flows"
+        refused["forwarding"] = "for a maximum flow, which installs none", None
+        if not evidence:
+            for name in ("calls", "cost"):
+                refused[name] = "for a maximum flow without evidence", None
+    elif evidence:
+        refused["forwarding"] = "as a document reading", None
+        if request.type == "max_scale":
+            refused["loads"] = "for a scale search", "edge_flows"
+    for name, (reason, instead) in refused.items():
         if getattr(outputs, name):
-            raise _InputError(("outputs", name), reason, True)
+            raise _OutputRefusal(name, reason, instead)
 
 
 def run(
@@ -869,23 +846,21 @@ def run(
             "least healthy path cost requires a computed placement",
             True,
         )
+    try:
+        _check_outputs(request, outputs, evidence)
+    except _OutputRefusal as error:
+        if evidence or request.replays:
+            raise
+        # A caller that runs many questions goes on with the others.
+        place = _question_place(request)
+        raise _Refused(
+            (_Refusal("engine-refused", error.text(), (place,), (request.question,)),)
+        ) from error
     if request.replays:
-        for name in outputs.__dataclass_fields__:
-            if getattr(outputs, name) and name not in (
-                "edge_flows",
-                "loads",
-                "delay_distribution",
-                "cost_distribution",  # The replay locates this refusal at the question.
-            ):
-                raise _InputError(
-                    ("outputs", name), "cannot publish for a recorded table", True
-                )
         # A recorded-table refusal keeps its question, from preparation on;
         # gate evidence reads it.
         with request.answering():
             return _recorded_answer(request, outputs)
-    if evidence:
-        _check_publication_outputs(request, outputs)
     worker_count = "auto" if workers is None else workers
     try:
         if outputs.delay_distribution and request.type != "placement":
@@ -894,8 +869,6 @@ def run(
                 "delivered path delay requires a placement question",
                 True,
             )
-        if request.type == "max_flow":
-            _check_flow_outputs(outputs, evidence)
         bound, query = _prepare(request, delay_distribution=outputs.delay_distribution)
         retained = _replace(outputs, cost=True) if evidence else outputs
         if isinstance(query, _PlacementQuery):

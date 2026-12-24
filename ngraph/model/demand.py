@@ -17,6 +17,7 @@ from ngraph._errors import InputError, InputPath, InputTypeError
 from ngraph.model._typed_network import DirectedLink
 from ngraph.model.elements import Elements
 from ngraph.utils.values import (
+    LIMIT,
     Number,
     as_fraction,
     choice,
@@ -36,7 +37,6 @@ _TIES = (
     "higher_available_capacity",
     "higher_headroom",
 )
-_LIMIT = 1 << 62
 
 
 @dataclass(frozen=True)
@@ -92,7 +92,7 @@ class RouteSpec:
             self,
             head=head,
             support=optional_text(self.support, ("support",)),
-            weight=integer(self.weight, ("weight",), maximum=_LIMIT),
+            weight=integer(self.weight, ("weight",), maximum=LIMIT),
         )
 
 
@@ -128,8 +128,7 @@ def _pinned_options(record: PinnedRoutes | PinnedDAG) -> None:
             )
         residual = tuple(
             tuple(
-                integer(v, ("residual", i, j), maximum=_LIMIT)
-                for j, v in enumerate(row)
+                integer(v, ("residual", i, j), maximum=LIMIT) for j, v in enumerate(row)
             )
             for i, row in enumerate(value)
         )
@@ -313,7 +312,7 @@ class CentralizedTE:
             weights = MappingProxyType(
                 {
                     integer(key, ("source_weights",)): integer(
-                        value, ("source_weights", key), maximum=_LIMIT
+                        value, ("source_weights", key), maximum=LIMIT
                     )
                     for key, value in weights.items()
                 }
@@ -355,7 +354,7 @@ def _weights(values, path):
         if len(pair) != 2:
             raise InputError(loc, "expected a (DirectedLink, weight) pair", value)
         result.append(
-            (_directed(pair[0], (*loc, 0)), integer(pair[1], (*loc, 1), maximum=_LIMIT))
+            (_directed(pair[0], (*loc, 0)), integer(pair[1], (*loc, 1), maximum=LIMIT))
         )
     return tuple(result)
 
@@ -619,6 +618,8 @@ class ForwardingGroup:
 
     router: int
     groups: Sequence[ControllerGroup]
+    name: str | None = None
+    """The name that refusals use. Without one they name the router."""
 
     def __post_init__(self) -> None:
         groups = collection(self.groups, ("groups",))
@@ -630,7 +631,12 @@ class ForwardingGroup:
                 "write one or more ControllerGroups",
                 groups,
             )
-        own(self, router=integer(self.router, ("router",)), groups=groups)
+        own(
+            self,
+            router=integer(self.router, ("router",)),
+            groups=groups,
+            name=optional_text(self.name, ("name",)),
+        )
 
 
 @dataclass(frozen=True)

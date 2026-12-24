@@ -1,5 +1,6 @@
 """Path-bearing refusals of NetGraph inputs."""
 
+from collections.abc import Callable
 from fractions import Fraction
 from typing import TypeAlias
 
@@ -134,6 +135,26 @@ class _PlacementCostRefusal(InputError):
 
     def __reduce__(self) -> tuple[type[InputError], tuple[object, ...]]:
         return type(self), (self.case, self.detail, self.study)
+
+
+class _OutputRefusal(InputError):
+    """A requested reading that the answer to a question has no place for."""
+
+    def __init__(self, output: str, why: str, instead: str | None = None):
+        self.output, self.why, self.instead = output, why, instead
+        super().__init__(
+            ("outputs", output), f"cannot publish {why}{self._use(str)}", True
+        )
+
+    def _use(self, spell: Callable[[str], str]) -> str:
+        return "" if self.instead is None else f"; use {spell(self.instead)}"
+
+    def text(self, spell: Callable[[str], str] = str) -> str:
+        """Name the reading in the sentence, spelled as its reader asks for it."""
+        return f"cannot publish {spell(self.output)} {self.why}{self._use(spell)}"
+
+    def __reduce__(self) -> tuple[type[InputError], tuple[object, ...]]:
+        return type(self), (self.output, self.why, self.instead)
 
 
 class _PlacementDelayRefusal(InputError):

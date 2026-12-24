@@ -9,7 +9,6 @@ from typing import Any as _Any
 import netlab_model as _nm
 import numpy as _np
 from netlab_model import DirectedEdge as _ModelEdge
-from netlab_model import ForwardingModel as _ForwardingInput
 from netlab_model import MinCut as _MinCut
 from netlab_model import OutputPosition as _OutputPosition
 from netlab_model import OutputUnavailable as _OutputUnavailable
@@ -46,22 +45,12 @@ def _elements(
     )
 
 
-def _authored_group_names(
-    request: _Request, declaration: _ForwardingInput | None = None
-) -> dict[str, str]:
-    """Translate router identities in the owning forwarding declaration."""
+def _authored_group_names(request: _Request) -> dict[str, str]:
+    """Give the authored name of each programmed router's group."""
     names: dict[str, str] = {}
     addresses = request.model.nodes.addresses
-    declarations = (
-        (declaration,)
-        if declaration is not None
-        else (
-            request.forwarding_models[index]
-            for index in dict.fromkeys(request.demands.forwarding)
-        )
-    )
-    for model in declarations:
-        for name, group in model.forwarding_groups.items():
+    for index in dict.fromkeys(request.demands.forwarding):
+        for name, group in request.forwarding_models[index].forwarding_groups.items():
             names.setdefault(addresses[group.router], name)
     return names
 

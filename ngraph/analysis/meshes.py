@@ -12,15 +12,17 @@ import numpy as np
 from netlab_model import address_order
 
 from ngraph._errors import InputError, InputPath, UnitRangeError
+from ngraph.analysis._table_replay import shares
 from ngraph.analysis.demands import materialize_config, mesh_pairs, named_routes
 from ngraph.analysis.flow_results import Program, Tunnel
 from ngraph.analysis.last_resort import te_config
 from ngraph.analysis.placement_values import _Draw, _plan, _program
 from ngraph.analysis.states import native_forwarding
-from ngraph.analysis.units import LIMIT, split_units
+from ngraph.analysis.units import split_units
 from ngraph.model._typed_network import DirectedLink, SyntheticIngress
 from ngraph.model.demand import DistributedTE, Mesh
 from ngraph.results import Termination
+from ngraph.utils.values import LIMIT
 
 _SETUP = ngc.OutputOptions(program=True)
 
@@ -435,7 +437,7 @@ def _bind(topology, replay):
         ]
         weights = [program.tunnels[j].weight for j in group]
         if any(weights):
-            shares = _shares(injected.pop(source, 0), weights)
+            shares = _claims(injected.pop(source, 0), weights)
             for j, share in zip(group, shares, strict=True):
                 units[j] = share
     return _install(
@@ -577,38 +579,25 @@ def _redirect(replays, graph, allowed, repairs, switches):
                 weights = [claims[0][1][j].tunnel.weight for j in live]
                 total = sum(remaining)
                 split = (
-                    _shares(total, weights)
+                    _claims(total, weights)
                     if replays[claims[0][0]].weighted and any(weights)
                     else split_units(total, len(live))
                 )
                 for j, units in zip(live, split, strict=True):
                     for k, ((i, group), portion) in enumerate(
-                        zip(claims, _shares(units, remaining), strict=True)
+                        zip(claims, _claims(units, remaining), strict=True)
                     ):
                         amounts[i][group[j].tunnel.entry_id] = portion
                         remaining[k] -= portion
     return amounts, withdrawn
 
 
-def _shares(total, weights):
-    """Highest averages with exact comparisons and an address-ordered remainder."""
-    whole = sum(weights)
-    if not whole:
-        # A zero-offer set can still install a layout. Its fixed plan
-        # metadata belongs to its first claimant, not to every claimant.
-        return (total, *((0,) * (len(weights) - 1)))
-    amounts = [total * w // whole for w in weights]
-    queue = [
-        (-Fraction(w, amount + 1), i)
-        for i, (w, amount) in enumerate(zip(weights, amounts, strict=True))
-        if w
-    ]
-    heapify(queue)
-    for _ in range(total - sum(amounts)):
-        _, i = heappop(queue)
-        amounts[i] += 1
-        heappush(queue, (-Fraction(weights[i], amounts[i] + 1), i))
-    return amounts
+def _claims(total, weights):
+    if any(weights):
+        return shares(total, weights)
+    # A zero-offer set can still install a layout. Its fixed plan
+    # metadata belongs to its first claimant, not to every claimant.
+    return [total, *([0] * (len(weights) - 1))]
 
 
 def _sets(topology, rows, demands, marks, laid):
@@ -790,7 +779,7 @@ def _attributed(
         wide = not spec.reserving and volume >= LIMIT
         weights = tuple(path.weight if path.edges is not None else 0 for path in paths)
         assigned = (
-            _shares(volume, weights)
+            _claims(volume, weights)
             if wide and any(weights)
             else tuple(flow.assigned for flow in native.by_tunnel)
         )
@@ -803,12 +792,12 @@ def _attributed(
                 else path.head
             )
             if spec.reserving:
-                parts = _shares(path.requested_bandwidth, remaining)
+                parts = _claims(path.requested_bandwidth, remaining)
             else:
-                parts = _shares(units, remaining)
-            requested = _shares(path.requested_bandwidth, amounts)
-            reserved = _shares(path.reserved_bandwidth, amounts)
-            planned = _shares(path.planned_bandwidth, amounts)
+                parts = _claims(units, remaining)
+            requested = _claims(path.requested_bandwidth, amounts)
+            reserved = _claims(path.reserved_bandwidth, amounts)
+            planned = _claims(path.planned_bandwidth, amounts)
             for j, (i, units) in enumerate(zip(spec.rows, parts, strict=True)):
                 remaining[j] -= units
                 total_reserved[j] += reserved[j]
@@ -838,7 +827,7 @@ def _attributed(
                     )
                 )
             entry_id += 1
-        costs = _shares(0 if design is None else design.total_tunnel_cost or 0, amounts)
+        costs = _claims(0 if design is None else design.total_tunnel_cost or 0, amounts)
         for j, i in enumerate(spec.rows):
             next_entry[i] = entry_id
             if remaining[j]:

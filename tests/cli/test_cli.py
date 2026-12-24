@@ -283,8 +283,7 @@ demands: {d: {source: A, destination: B, rate: 1}}
         assert caught.value.code == 1
     assert capsys.readouterr() == (
         "",
-        "Question 'z-timed': time questions run with `netlab run` "
-        "(with `netlab[sim]` installed).\n",
+        "Question 'z-timed': NetGraph does not answer time questions.\n",
     )
     assert destination.read_bytes() == b"previous"
 

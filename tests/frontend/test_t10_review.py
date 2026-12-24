@@ -353,7 +353,6 @@ _AB = {"link": "ab", "from": "A"}
             },
         ),
         ("loads", None, None),
-        ("forwarding", None, None),
     ],
 )
 def test_other_capacity_flags_have_an_individual_reading_or_a_named_refusal(

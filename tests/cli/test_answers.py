@@ -176,11 +176,7 @@ def test_evidence_rejects_non_boolean(scale_model):
     [
         ("scale", "forwarding", "as a document reading"),
         ("flow", "loads", "for independent capacity pairs; use --edge-flows"),
-        (
-            "scale",
-            "loads",
-            "for a scale search; use --edge-flows for its best placement",
-        ),
+        ("scale", "loads", "for a scale search; use --edge-flows"),
     ],
 )
 def test_evidence_path_keeps_publication_refusals(
@@ -192,7 +188,7 @@ def test_evidence_path_keeps_publication_refusals(
         with pytest.raises(n.Refused) as native:
             frontend.run(request, outputs=outputs, evidence=False)
         assert native.value.refusals[0].message == (
-            "rows are independent here; read edge_flows per row, got True"
+            "cannot publish loads for independent capacity pairs; use edge_flows"
         )
     else:
         assert (
@@ -211,6 +207,8 @@ def test_evidence_path_keeps_publication_refusals(
         "cannot publish " + reason.replace("use --edge-flows", "use edge_flows")
     )
 
+    if flag == "forwarding":  # Only Python can read an installation.
+        return
     with pytest.raises(SystemExit) as caught:
         main(["run", str(scale_model), "--question", name, f"--{flag}", "-r", "-"])
     assert caught.value.code == 1
@@ -334,8 +332,7 @@ def test_delay_distribution_reports_time_question_before_checking_for_placements
     assert caught.value.code == 1
     assert capsys.readouterr() == (
         "",
-        "Question 'timed': time questions run with `netlab run` "
-        "(with `netlab[sim]` installed).\n",
+        "Question 'timed': NetGraph does not answer time questions.\n",
     )
     assert not result.exists()
 

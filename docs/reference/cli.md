@@ -37,8 +37,7 @@ succeed and the document is encoded. A model refusal leaves an existing
 file unchanged, creates no directories and writes no answers to stdout.
 
 If the selection includes `loss_over_time`, NetGraph names the question
-and stops before solving any of them. Select only static questions or use
-`netlab run` with `netlab[sim]` installed for time questions.
+and stops before solving any of them. Select only static questions.
 
 ## Choose extra results
 
@@ -58,8 +57,8 @@ question.
 | Delivered units by one-way delay | `--delay-distribution` |
 
 Recorded tables already include ranked wire loads and directional flows.
-A raw forwarding installation cannot be written to JSON. Use
-`--forwarding` with `--no-results` or [retain it in Python](api.md#placement-and-installed-forwarding).
+A raw forwarding installation cannot be written to JSON.
+[Retain it in Python](api.md#placement-and-installed-forwarding).
 
 ### Delay histograms
 

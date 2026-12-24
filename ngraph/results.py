@@ -476,25 +476,6 @@ class Termination(IntEnum):
     NO_ACTIVE_WEIGHT = 3
 
 
-@_record
-class DeadCap(_ResultRecord):
-    """A declared root group with no live member in a case, and its fixed cap.
-
-    Its traffic is dropped at its router; ``group`` is its index in the tree.
-    """
-
-    destination: str
-    """The destination node name."""
-    router: str
-    """The router node name."""
-    forwarding_group: str
-    """The forwarding group (tree) name."""
-    group: int
-    """The root group's index in the tree."""
-    cap: Fraction
-    """The group's fixed cap: its share of the router's traffic (a fraction)."""
-
-
 _ScaleStop = Literal["resolution", "up_to", "offer_range", "unbounded"]
 _ScaleOutcome = Literal["feasible", "infeasible", "range", "failed"]
 

@@ -379,6 +379,7 @@ The root groups of one router.
 
 - `router` (int)
 - `groups` (Sequence[ControllerGroup])
+- `name` (str | None)
 
 ### ngraph.ForwardingModel
 

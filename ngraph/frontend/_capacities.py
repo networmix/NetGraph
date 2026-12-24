@@ -6,7 +6,11 @@ from fractions import Fraction
 import numpy as np
 from netlab_model import (
     CaseRows,
+    Fullest,
     Model,
+    Request,
+    ScopeKey,
+    address_order,
     case_capacities,
     resolved_network,
 )
@@ -15,6 +19,30 @@ from numpy.typing import NDArray
 from ngraph._errors import InputError
 from ngraph.analysis.units import _capacity_units, validate_resolution
 from ngraph.utils.values import Number, integer, physical_amount
+
+
+def load_rank(model: Model, item: Fullest):
+    """Order the most loaded direction first; an equal load goes by address."""
+    wire, sender = item.edge
+    return (
+        -Fraction(item.load, item.capacity),
+        address_order(model.links.addresses[wire]),
+        address_order(model.nodes.addresses[sender]),
+    )
+
+
+def scope_keys(request: Request) -> tuple[ScopeKey, ...]:
+    """Name the domain or mesh whose loads each forwarding model carries."""
+    keys: list[ScopeKey] = []
+    for forwarding in request.forwarding_models:
+        assert forwarding.domain is not None
+        name = request.model.domains.addresses[forwarding.domain]
+        keys.append(
+            ("domain", name)
+            if forwarding.mesh is None
+            else ("mesh", f"{name}/{forwarding.mesh}")
+        )
+    return tuple(keys)
 
 
 def withdraw(
