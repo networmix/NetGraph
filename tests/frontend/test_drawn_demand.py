@@ -98,6 +98,22 @@ def test_a_failure_and_a_draw_are_one_case(effect):
         assert sum(lost.values()) == offered - carried
 
 
+def test_one_case_is_measured_in_the_units_of_the_whole_question():
+    doc = document(iterations=40)
+    del doc["units"]["resolution"]
+    doc["demands"]["d"]["scale"] = {**SPREAD, "sigma": 4}
+    request, result = answer(doc)
+    study = result.studies[0]
+    for case in range(1, 41):
+        one = request.for_case(0, case)
+        again = nm.attach(request.model, one, run(one))
+        assert again.q == result.q
+        for name in ("offered", "delivered", "lost_capacity"):
+            assert list(again.studies[0].value(name, 1)) == list(
+                study.value(name, case)
+            )
+
+
 def test_a_demand_without_a_tunnel_lost_it_to_capacity():
     for admission in ("controlled", "none"):
         doc = document({"admission": admission})

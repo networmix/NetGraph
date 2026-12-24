@@ -3,7 +3,6 @@
 from collections.abc import Mapping as _Mapping
 from collections.abc import Sequence as _Sequence
 from dataclasses import replace as _replace
-from fractions import Fraction as _Fraction
 from itertools import product as _product
 from re import escape as _escape
 from re import sub as _sub
@@ -468,18 +467,6 @@ def _query(
     )
 
 
-def _offer_bounds(request: _Request) -> tuple[tuple[int | _Fraction, ...], ...]:
-    """Each demand's smallest and largest offer over all draws."""
-    cases = [
-        request.case_amounts(i, j)
-        for i, study in enumerate(request.studies)
-        for j in range(len(study.demand_factors))
-    ]
-    return tuple(map(min, zip(*cases, strict=True))), tuple(
-        map(max, zip(*cases, strict=True))
-    )
-
-
 def _check_request(request: _Request) -> None:
     if not isinstance(request, _Request):
         raise _InputTypeError(("request",), "expected a NetLab-Model Request", request)
@@ -567,7 +554,7 @@ def _prepare(request: _Request, *, delay_distribution: bool = False):
             else {},
             (query,),
             question=name,
-            offers={name: _offer_bounds(request)}
+            offers={name: tuple(zip(*request.offer_range(), strict=True))}
             if request.type == "placement" and demand_columns.drawn_scales
             else {},
         )
