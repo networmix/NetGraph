@@ -283,7 +283,13 @@ def _projection(request, bound, query, outputs, workers):
 
     for study_index, study in enumerate(request.studies):
         cases = tuple(_conditions(request, bound, study))
-        chunk = 16 if any(study.cases.circuits) else _PLACEMENT_CHUNK
+        chunk = _PLACEMENT_CHUNK
+        if any(study.cases.circuits):
+            chunk = 16
+        elif drawn:
+            # The threads wait for the slowest case of a batch, and draws of demand
+            # differ much in the time they take.
+            chunk = len(cases)
         batches = []
         i = 0
         while i < len(cases):
