@@ -24,6 +24,7 @@ from netlab_model import (
     ask,
     attach,
     build_model,
+    cause_labels,
     read_model,
     select,
     write_model,
@@ -303,7 +304,9 @@ def test_max_flow_reads_each_converged_failure_case(drawn: bool) -> None:
     if drawn:
         assert study.occurrences == (0, 1)
         assert study.cases is not None
-        assert study.cases.traces == (None, (0, 0, (("cut", "wire[2]"),)))
+        first, (number, state, picks) = study.cases.traces
+        assert (first, number, state) == (None, 0, 0)
+        assert cause_labels(model, picks) == (("cut", "wire[2]"),)
     assert study.value("flow", 0) == [6, 0]
     assert study.value("flow", 1) == [3, 0]
     wire1, wire2 = map(int, model.links.rows(("wire[1]", "wire[2]")))

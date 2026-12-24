@@ -229,7 +229,9 @@ def test_refusal_names_the_study_case_and_expansion_across_batches(kind, monkeyp
     # With all three soft drains, cutting the direct wire leaves N's
     # branches through P and R. Their installed walks cost 7 and 2.
     # The earlier case cuts nr instead and keeps the direct wire.
-    assert request.studies[7].cases.causes[2] == (("cut", "safe"),)
+    assert nm.cause_labels(model, request.studies[7].cases.causes[2]) == (
+        ("cut", "safe"),
+    )
     answer = nm.attach(model, request, frontend.run(request, workers=1))
     if kind == "placement":
         assert answer.studies[7].leaf_value("delivered", 2) == [4, 4, 4, 4]

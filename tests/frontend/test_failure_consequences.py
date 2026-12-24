@@ -1,6 +1,6 @@
 """Exercise consequence shapes that depend on resolved failure records and carriers."""
 
-from netlab_model import ask, build_model
+from netlab_model import ask, build_model, cause_labels
 
 from ngraph import frontend
 
@@ -40,7 +40,7 @@ def test_inline_causes_distinguish_the_sets_and_the_wires_they_pick() -> None:
     request = ask(model, "certain")
     (study,) = request.studies
     assert study.cases is not None
-    assert study.cases.causes == (
+    assert tuple(cause_labels(model, c) for c in study.cases.causes) == (
         (),
         (
             ("p/modes/[0]/failures/[0]", "a"),
@@ -95,7 +95,9 @@ def test_draw_keeps_the_earliest_trace_when_a_pick_merges_into_the_healthy_case(
     assert drawn.kind == "drawn"
     assert drawn.cases.chances is None
     assert drawn.cases.occurrences == (2,)
-    assert drawn.cases.causes == ((("pick", "empty"),),)
+    assert [cause_labels(model, c) for c in drawn.cases.causes] == [
+        (("pick", "empty"),)
+    ]
     # The first keyed draw picks the empty mode. The later pick contributes
     # a cause but cannot replace that trace after merging into the base case.
     assert drawn.cases.traces == ((0, 1, ()),)
@@ -128,12 +130,13 @@ def test_draw_follows_numeric_address_order_in_a_twelve_member_pool() -> None:
     cases = study.cases
     assert cases is not None
     assert cases.occurrences == (0, 2, 2, 1, 1, 1, 1)
-    assert cases.traces == (
-        None,
+    first, *traces = cases.traces
+    assert first is None
+    assert [(run, state, cause_labels(model, c)) for run, state, c in traces] == [
         (0, 0, (("cut", "wire[12]"),)),
         (1, 0, (("cut", "wire[1]"),)),
         (2, 0, (("cut", "wire[10]"),)),
         (3, 0, (("cut", "wire[8]"),)),
         (5, 0, (("cut", "wire[9]"),)),
         (6, 0, (("cut", "wire[7]"),)),
-    )
+    ]

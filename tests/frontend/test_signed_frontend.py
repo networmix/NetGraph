@@ -480,10 +480,11 @@ questions:
     assert [
         (
             tuple(task[2] for task in v.state),
-            tuple(
+            nm.cause_labels(
+                model,
                 plan.studies[
                     next(i for i, s in enumerate(plan.studies) if s.state == v.state)
-                ].cases.causes[v.case]
+                ].cases.causes[v.case],
             ),
             v.key,
             v.value,

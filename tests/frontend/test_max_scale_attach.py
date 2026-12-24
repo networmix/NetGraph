@@ -11,6 +11,7 @@ from netlab_model import (
     ask,
     attach,
     build_model,
+    cause_labels,
     project_answers,
 )
 
@@ -98,7 +99,7 @@ def test_module_takes_the_least_native_factor_unless_any_eligible_case_has_none(
     }
     for requested in request.studies:
         names = [
-            tuple(sorted(wire for _, wire in causes))
+            tuple(sorted(wire for _, wire in cause_labels(model, causes)))
             for causes in requested.cases.causes
         ]
         cases = tuple(

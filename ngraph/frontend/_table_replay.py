@@ -2,7 +2,7 @@
 
 from bisect import bisect_left
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from fractions import Fraction
 from itertools import groupby
@@ -40,7 +40,7 @@ from ngraph.analysis._table_replay import (
     deliver,
 )
 from ngraph.analysis.units import _capacity_units
-from ngraph.frontend._capacity_refusal import reduced_capacity_refusal
+from ngraph.frontend._capacity_refusal import _Causes, reduced_capacity_refusal
 from ngraph.frontend._placement_reader import _unsupported_delay
 from ngraph.model._typed_network import _read_only
 from ngraph.results import UnitsReport
@@ -84,7 +84,7 @@ def _reduced_units(
     request: Request,
     case: CaseRows,
     report: UnitsReport,
-    causes: Sequence[tuple[str, str]],
+    causes: _Causes,
     capture: BoundTable | None,
 ) -> dict[int, int]:
     # Validate the case's capacity inputs even if this table sends nothing

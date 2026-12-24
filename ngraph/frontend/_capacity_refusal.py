@@ -12,6 +12,7 @@ from netlab_model import (
     Refused,
     Request,
     ValueColumn,
+    cause_labels,
 )
 
 from ngraph._errors import _MissingWeightRefusal, _SubQuantumCapacityError
@@ -115,12 +116,18 @@ def written_capacity_refusal(
     return Refused((Refusal("engine-refused", message, (place,), (element,)),))
 
 
+_Causes = Sequence[tuple[object, tuple[str, str, object]]]
+"""What a case picks: an effect, then the failure, the kind and row of an element."""
+
+
 def _failures(
-    request: Request, causes: Sequence[tuple[str, str]]
+    request: Request, causes: _Causes
 ) -> tuple[tuple[str, ...], tuple[Place, ...]]:
     """Name the failures behind a case and where the model writes them."""
     model = request.model
-    names = tuple(dict.fromkeys(name.partition("/modes/[")[0] for name, _ in causes))
+    names = tuple(
+        dict.fromkeys(cause[0].partition("/modes/[")[0] for _, cause in causes)
+    )
     if not names:
         return (), ()
     marks = model.failures.column("address").place
@@ -138,7 +145,9 @@ def missing_weight_refusal(
         causes = study.cases.causes[error.case]
         _, failures = _failures(request, causes)
         places = (table, *failures)
-        down = ", ".join(repr(element) for _, element in causes[:3])
+        down = ", ".join(
+            repr(element) for _, element in cause_labels(request.model, causes[:3])
+        )
         if len(causes) > 3:
             down += f" and {len(causes) - 3} more"
         tasks = ", ".join(
@@ -162,7 +171,7 @@ def reduced_capacity_refusal(
     index: int,
     side: int,
     circuits: Sequence[tuple[int, int, int]],
-    causes: Sequence[tuple[str, str]],
+    causes: _Causes,
     capture: BoundTable | None = None,
     *,
     range_limited: bool,

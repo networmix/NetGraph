@@ -30,6 +30,7 @@ from netlab_model import (
     attach,
     build_model,
     build_results,
+    cause_labels,
     forwarding_records,
     load_model,
     model_cost,
@@ -419,9 +420,14 @@ def _assert_studies(
             if "occurrences" in wanted:
                 assert cases.occurrences[row] == wanted["occurrences"]
             if "causes" in wanted:
-                assert _typed(cases.causes[row]) == _typed(wanted["causes"])
+                assert _typed(cause_labels(model, cases.causes[row])) == _typed(
+                    wanted["causes"]
+                )
             if "trace" in wanted:
-                assert _typed(cases.traces[row]) == _typed(wanted["trace"])
+                trace = cases.traces[row]
+                if trace is not None:
+                    trace = (*trace[:2], cause_labels(model, trace[2]))
+                assert _typed(trace) == _typed(wanted["trace"])
 
 
 def _assert_reports(
