@@ -88,6 +88,76 @@ def test_max_flow_question_is_cut_off_when_no_transit_route_is_left():
         ]
 
 
+@pytest.mark.parametrize("effect", [None, "down", "drop"])
+def test_each_max_flow_pair_reads_the_network_open_to_it(effect):
+    # x is closed to a→b. a is open to x→b, which can also go round by it.
+    document = yaml.safe_load(TRANSIT)
+    document["domains"]["left"]["transit"] = True
+    document["questions"]["flow"] = {
+        "type": "max_flow",
+        "source": ["a", "x"],
+        "destination": "b",
+        "mode": "pairwise",
+    }
+    if effect is not None:
+        document["failures"] = {"cut": {"links": "ax", "effect": effect}}
+        document["questions"]["flow"]["failures"] = "cut"
+    model = nlm.build_model(document)
+    request = nlm.ask(model, "flow")
+    outputs = ng.Outputs(
+        residual=True, saturated_boundary_edges=True, calls=True, cost=True
+    )
+    (study,) = run(request, outputs=outputs, evidence=True).studies
+    links, nodes = model.links.addresses, model.nodes.addresses
+    network = request.network
+    case = len(study.flow) - 1
+    residual = [
+        {
+            links[row]: {
+                nodes[network.a[i]]: int(from_a[i]),
+                nodes[network.b[i]]: int(from_b[i]),
+            }
+            for i, row in enumerate(network.link_rows)
+        }
+        for from_a, from_b in study.case_outputs.residual.values[case]
+    ]
+    boundary = [
+        {(links[edge.link], nodes[edge.from_]) for edge in row.value}
+        for row in study.case_outputs.saturated_boundary_edges[case]
+    ]
+    rows = [row.result for row in study.evidence[case].rows]
+    direct = {
+        "ab": {"a": 0, "b": 4},
+        "ax": {"a": 0, "x": 0},
+        "xb": {"x": 0, "b": 0},
+    }
+    if effect is None:
+        assert study.flow[case].tolist() == [4, 14]
+        assert residual == [
+            direct,
+            {
+                "ab": {"a": 0, "b": 4},
+                "ax": {"a": 10, "x": 6},
+                "xb": {"x": 0, "b": 10},
+            },
+        ]
+        assert boundary == [{("ab", "a")}, {("ab", "a"), ("xb", "x")}]
+        assert [row.total_cost for row in rows] == [40, 54]
+    else:
+        assert study.flow[case].tolist() == [4, 10]
+        assert residual == [
+            direct,
+            {
+                "ab": {"a": 4, "b": 4},
+                "ax": {"a": 0, "x": 0},
+                "xb": {"x": 0, "b": 10},
+            },
+        ]
+        assert boundary == [{("ab", "a")}, {("xb", "x")}]
+        assert [row.total_cost for row in rows] == [40, 10]
+    assert [row.call_delivered_units for row in rows] == study.flow[case].tolist()
+
+
 def test_pinned_model_refusal_names_the_written_route_and_domain():
     document = TRANSIT.replace(
         "left: {nodes: a, forwarding: {routing: shortest_paths}}",

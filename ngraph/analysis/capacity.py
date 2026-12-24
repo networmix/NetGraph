@@ -61,7 +61,8 @@ class PairFlow:
     topology: _Topology
     """Numbers the nodes and directions of `result`."""
     closed: NDArray[np.bool_] | None
-    """Directions that the case removes, if a residual was asked for."""
+    """Directions that the case or the transit rule closes to this pair, if a
+    residual was asked for."""
     total_cost: int | None
     saturated_boundary: tuple[int, ...] | None
     cost_distribution: MarginalCurve | None
@@ -140,7 +141,14 @@ def max_flows(
                 results = _solve(
                     current, pairs, job, mask, masks, transit, selected, workers
                 )
-                closed = ~mask.edge_allowed() if outputs.residual else None
+                closed = (
+                    {
+                        nodes: ~masks.get(nodes, mask).edge_allowed()
+                        for nodes in {pair.barred for pair in pairs}
+                    }
+                    if outputs.residual
+                    else {}
+                )
                 for pair, result in zip(pairs, results, strict=True):
                     rows[pair.row] = (
                         _met(
@@ -160,7 +168,7 @@ def max_flows(
                             pair,
                             result,
                             masks.get(pair.barred, mask),
-                            closed,
+                            closed.get(pair.barred),
                             job.mark_nodes,
                             outputs,
                         )
