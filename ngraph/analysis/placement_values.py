@@ -400,7 +400,7 @@ def _publish(
                     )
             result, native = draw.delivery, draw.native
             if native is not None and draw.admitted < draw.requested:
-                path_refused[at] = getattr(native, "call_path_refused", 0)
+                path_refused[at] = native.call_path_refused
             source_drops = result.source_drops + draw.unassigned
             dropped = tuple(
                 EdgeAmount(ref, units)
