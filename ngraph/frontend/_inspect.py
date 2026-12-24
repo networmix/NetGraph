@@ -50,14 +50,21 @@ def _hierarchy(model: Model, network: RequestNetwork) -> list[str]:
     for row in network.leaves:
         for holder in ancestors[int(row)]:
             counts[holder] += 1
-    for left, right, capacity in zip(
-        network.a, network.b, network.capacity.from_a.values(), strict=True
+    capacity = network.capacity
+    for left, right, from_a, from_b in zip(
+        network.a,
+        network.b,
+        capacity.from_a.values(),
+        capacity.from_b.values(),
+        strict=True,
     ):
+        # The mean of the two directions, as in the network statistics.
+        amount = (as_fraction(from_a) + as_fraction(from_b)) / 2
         a, b = set(ancestors[int(left)]), set(ancestors[int(right)])
         for table, holders in ((internal, a & b), (external, a ^ b)):
             for holder in holders:
                 count, total = table[holder]
-                table[holder] = count + 1, total + as_fraction(capacity)
+                table[holder] = count + 1, total + amount
 
     rows = []
     is_leaf = nodes.column("is_leaf")

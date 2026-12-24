@@ -787,6 +787,24 @@ main(["run", "model.yaml", "--results", "answers.json", "--quiet"])
     assert not stage.exists()
 
 
+def test_inspect_counts_both_directions_of_a_link(model, capsys):
+    # The mean of the two directions, as in the statistics: 5 inside, 1.5 out.
+    model.write_text("""\
+network:
+  nodes:
+    site: {nodes: {A: {}, B: {}}}
+    C: {}
+  links:
+    ab: {ends: [site/A, site/B], capacity: {site/A: 7, site/B: 3}}
+    bc: {ends: [site/B, C], capacity: {site/B: 0, C: 3}}
+""")
+    main(["inspect", str(model), "--quiet"])
+    output = capsys.readouterr().out
+    assert "site  2 nodes  1 internal link  5 Gb/s  1 external link  1.5 Gb/s" in output
+    assert "<root>  3 nodes  2 internal links  6.5 Gb/s" in output
+    assert "2 links  6.5 Gb/s link capacity" in output
+
+
 def test_inspect_formats_decimals_consistently(model, capsys):
     model.write_text("""\
 components: {Box: {capex: 0.1, power: 0.2, power_max: 0.3}}
