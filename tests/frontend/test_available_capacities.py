@@ -3,7 +3,7 @@
 from fractions import Fraction
 
 import pytest
-from netlab_model import CaseRows, ask, build_model, resolved_network
+from netlab_model import CaseRows, TimeCaseResolver, ask, build_model, resolved_network
 
 from ngraph import InputError, frontend
 
@@ -63,9 +63,9 @@ def _model(**changes):
     return build_model(document)
 
 
-def _by_name(model, case, q=1):
+def _by_name(model, case, q=1, capacities=()):
     rows = resolved_network(model).link_rows
-    left = frontend.available_capacities(model, case, q)
+    left = frontend.available_capacities(model, case, q, capacities)
     return {
         model.links.addresses[int(row)]: pair
         for row, pair in zip(rows, left, strict=True)
@@ -151,3 +151,92 @@ def test_a_capacity_below_one_unit_is_refused():
     model = _model(units={"resolution": 32, "rate": "Gb/s"})
     with pytest.raises(InputError):
         frontend.available_capacities(model, CaseRows(), 32)
+
+
+def _row(model, name):
+    return int(model.links.rows(name)[0])
+
+
+def test_a_new_capacity_takes_the_place_of_the_written_one():
+    model = _model()
+    even, sides = _row(model, "even"), _row(model, "sides")
+    healthy, _, first = _cases(model, "cut")
+    now = ((even, 100), (sides, Fraction(25, 2)))
+    pairs = {"pair[1]": (10, 10), "pair[2]": (10, 10), "other": (7, 7)}
+    assert _by_name(model, healthy, capacities=now) == {
+        "even": (100, 100),
+        "sides": (12, 12),
+        **pairs,
+    }
+    # One circuit of two: 100 / 2, and 12.5 / 2 = 6.25 rounds down.
+    assert _by_name(model, first, capacities=iter(now)) == {
+        "even": (50, 50),
+        "sides": (6, 6),
+        **pairs,
+        "pair[1]": (0, 0),
+        "pair[2]": (0, 0),
+    }
+    down = CaseRows(links=(even,))
+    assert _by_name(model, down, capacities=now)["even"] == (0, 0)
+
+
+def test_the_unit_is_checked_against_the_new_capacity():
+    model = _model(units={"resolution": 32, "rate": "Gb/s"})
+    rows = [int(row) for row in resolved_network(model).link_rows]
+    case = CaseRows()
+    left = frontend.available_capacities(model, case, 32, [(row, 70) for row in rows])
+    assert left == ((64, 64),) * len(rows)
+    with pytest.raises(InputError, match="16"):
+        frontend.available_capacities(model, case, 32, [(row, 16) for row in rows])
+
+
+def test_a_new_capacity_needs_the_row_of_a_link():
+    with pytest.raises(InputError, match=r"capacities.*999"):
+        frontend.available_capacities(_model(), CaseRows(), 1, [(999, 10)])
+
+
+def test_the_bound_of_a_gate_reads_the_capacity_that_a_campaign_installed():
+    model = _model(
+        rules=[{"nodes": "**", "set": {"detection_time": 0, "fib_update_time": 0}}],
+        campaigns={
+            "ports": {
+                "select": {"links": "even"},
+                "set": {"capacity": 100},
+                "start": 0,
+                "stages": [{"first": "100%", "order": ["name"]}],
+                "via": ["swap"],
+            }
+        },
+        maintenance={"swap": {"duration": 1, "phases": []}},
+        questions={
+            "gate": {"type": "placement", "demands": "d", "max_utilization": 1},
+            "time": {
+                "type": "loss_over_time",
+                "demands": "d",
+                "horizon": 10,
+                "campaigns": ["ports"],
+                "outages": [{"failures": "one", "start": 0}],
+            },
+        },
+        failures={"one": {"physical": "d2"}},
+        domains={
+            "net": {
+                "nodes": "**",
+                "spf_delay": 0,
+                "forwarding": {"routing": "shortest_paths", "admission": "none"},
+            }
+        },
+    )
+    time = ask(model, "time").time
+    even = _row(model, "even")
+    state = TimeCaseResolver(model).resolve(time.outages, capacities=[(even, 100)])
+    assert state.capacities == ((even, 100),)
+    request = ask(model, "gate", base=state)
+    result = frontend.run(request)
+    (fullest,) = result.studies[0].fullest
+    index = list(request.network.link_rows).index(fullest.edge[0])
+    left = frontend.available_capacities(
+        model, state.failures, result.q, state.capacities
+    )
+    assert left[index][0] == fullest.capacity * result.q
+    assert left[list(request.network.link_rows).index(even)] == (50, 50)

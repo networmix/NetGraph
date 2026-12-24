@@ -642,7 +642,7 @@ The version of the loaded NetGraph package, a string.
 
 ### ngraph.frontend.available_capacities
 
-`available_capacities(model: netlab_model.Model, case: netlab_model.CaseRows, q: int | fractions.Fraction | float) -> tuple[tuple[fractions.Fraction, fractions.Fraction], ...]`
+`available_capacities(model: netlab_model.Model, case: netlab_model.CaseRows, q: int | fractions.Fraction | float, capacities: collections.abc.Iterable[tuple[int, int | fractions.Fraction]] = ()) -> tuple[tuple[fractions.Fraction, fractions.Fraction], ...]`
 
 Read the capacity that a case leaves in each direction, as a placement uses it.
 
@@ -652,12 +652,19 @@ whole units of the answer's quantum `q`. A direction has zero if the case
 takes away its link, one of its ends or the direction itself, or drops the
 traffic there. Add the elements under a hard drain to `case`.
 
-The pairs follow `link_rows` of `netlab_model.resolved_network`. Each gives
-the direction from `end_a`, then from `end_b`, in the model's unit of rate.
+In a time run a campaign can give links another capacity than the model
+writes. `case` does not show that. For the state of such a run also pass its
+`EffectiveTimeCase.capacities`, pairs of a link row and its capacity now, or
+those links are read with the capacity of the model.
+
+The pairs of the result follow `link_rows` of
+`netlab_model.resolved_network`. Each gives the direction from `end_a`, then
+from `end_b`, in the model's unit of rate.
 
 **Raises**
 
 - `ngraph.InputError` for an invalid quantum or a positive capacity below it.
+- `ngraph.InputError` for a row in `capacities` that is not in `link_rows`.
 
 ### ngraph.frontend.place_tunnels
 

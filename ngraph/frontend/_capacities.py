@@ -16,6 +16,7 @@ from netlab_model import (
 )
 from numpy.typing import NDArray
 
+from ngraph._errors import InputError
 from ngraph.analysis.units import _capacity_units, validate_resolution
 from ngraph.utils.values import Number
 
@@ -46,7 +47,10 @@ def withdraw(
 
 
 def available_capacities(
-    model: Model, case: CaseRows, q: Number
+    model: Model,
+    case: CaseRows,
+    q: Number,
+    capacities: Iterable[tuple[int, int | Fraction]] = (),
 ) -> tuple[tuple[Fraction, Fraction], ...]:
     """Read the capacity that a case leaves in each direction, as a placement uses it.
 
@@ -56,17 +60,29 @@ def available_capacities(
     takes away its link, one of its ends or the direction itself, or drops the
     traffic there. Add the elements under a hard drain to `case`.
 
-    The pairs follow `link_rows` of `netlab_model.resolved_network`. Each gives
-    the direction from `end_a`, then from `end_b`, in the model's unit of rate.
+    In a time run a campaign can give links another capacity than the model
+    writes. `case` does not show that. For the state of such a run also pass its
+    `EffectiveTimeCase.capacities`, pairs of a link row and its capacity now, or
+    those links are read with the capacity of the model.
+
+    The pairs of the result follow `link_rows` of
+    `netlab_model.resolved_network`. Each gives the direction from `end_a`, then
+    from `end_b`, in the model's unit of rate.
 
     **Raises**
 
     - `ngraph.InputError` for an invalid quantum or a positive capacity below it.
+    - `ngraph.InputError` for a row in `capacities` that is not in `link_rows`.
     """
     network = resolved_network(model)
     quantum = Fraction(validate_resolution(q))
     columns = network.capacity.from_a, network.capacity.from_b
     rows = network.link_rows
+    positions = {int(row): i for i, row in enumerate(rows)}
+    installed = dict(capacities)
+    for row in installed:
+        if row not in positions:
+            raise InputError(("capacities",), "expected rows of forwarding links", row)
 
     def units(value: Number, index: int, side: int) -> int:
         path = ("network", "link_capacity", index, side)
@@ -74,14 +90,18 @@ def available_capacities(
 
     left = np.array(
         [
-            [units(column.value_at(i), i, side) for side, column in enumerate(columns)]
-            for i in range(len(rows))
+            [
+                units(installed.get(row, column.value_at(i)), i, side)
+                for side, column in enumerate(columns)
+            ]
+            for row, i in positions.items()
         ],
         dtype=np.int64,
     ).reshape(len(rows), 2)
     source = cast(Request, _Wires(model, network))
-    positions = {int(row): i for i, row in enumerate(rows)}
-    for row, amount in case_capacities(source, case.circuits).items():
+    for row, amount in case_capacities(
+        source, case.circuits, installed.items()
+    ).items():
         index = positions[row]
         pair = amount if isinstance(amount, tuple) else (amount, amount)
         left[index] = [units(value, index, side) for side, value in enumerate(pair)]

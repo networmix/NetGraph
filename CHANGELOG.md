@@ -7,7 +7,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- **Capacity left in a case**: `ngraph.frontend.available_capacities` gives the capacity that failures and drains leave in each link direction, in whole units. `max_utilization` divides the load by the same number.
+- **Capacity left in a case**: `ngraph.frontend.available_capacities` gives the capacity that failures and drains leave in each link direction, in whole units. `max_utilization` divides the load by the same number. Its `capacities` takes the capacities that a campaign gave links during a time run.
 - **Uncertain demand**: a placement question places every draw of the demand that NetLab-Model supplies as a case of its own, together with its failures. See [Draw uncertain demand](docs/reference/questions.md#draw-uncertain-demand).
 - **Paths laid for a forecast**: `ForwardingModel` and `Mesh` with centralized TE take `traffic_matrix` and `headroom`. With `forecast` the paths are computed once for each failure state, for the declared rates times `headroom`, and each case sends its own offers over them. See [Paths laid for a forecast](docs/reference/api.md#paths-laid-for-a-forecast).
 
