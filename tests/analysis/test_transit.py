@@ -292,3 +292,26 @@ def test_fair_placement_preserves_distinct_masks_when_offers_do_not_fit():
         [[0, 10], [10, 10], [0, 4]],
     ]
     assert answer.outputs.saturated_boundary_edges[0, 0] == (AB_EDGE,)
+
+
+def test_pooled_leaf_uses_physical_sources_for_transit():
+    # Y contributes 2 directly. A contributes 8 only if it owns X's domain.
+    flow = ng.Flow((0, 3), (2,))
+    routing = ng.Mesh("te", 5, ng.CentralizedTE("optimized"), up_to=True)
+    for members, via_x in (((0, 1), 8), ((1,), 0)):
+        net = Network(
+            ("A", "X", "B", "Y"),
+            (0, 1, 3),
+            (1, 2, 2),
+            (8, 8, 2),
+            (1, 1, 1),
+            routing_domains=(RoutingDomain(members),),
+        )
+        prepared = roster(net, Demand("pooled", 10, flow, routing))
+        answer = PlacementQuery("d").run(prepared, outputs=ng.Outputs(edge_flows=True))
+        assert answer.delivered.tolist() == [[via_x + 2]]
+        assert answer.outputs.edge_flows.links[0, 0].tolist() == [
+            [via_x, 0],
+            [via_x, 0],
+            [2, 0],
+        ]

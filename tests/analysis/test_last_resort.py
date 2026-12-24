@@ -6,7 +6,7 @@ import ngraph as ng
 from ngraph.analysis.max_scale import MaxScaleQuery
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
-from ngraph.model._typed_network import Network
+from ngraph.model._typed_network import Network, RoutingDomain
 from ngraph.model.demand import Demand, Split, Unplaced
 from tests.prepared import prepare as ng_prepare
 from tests.prepared import run_scale
@@ -765,3 +765,39 @@ def test_last_resort_refuses_nonphysical_marks_at_their_paths(elements, path, re
             (ng.Case(last_resort=elements),),
         )
     assert error.value.path == ("cases", 0, "last_resort", *path)
+
+
+@pytest.mark.parametrize(
+    "routing",
+    [
+        ng.ForwardingModel(ng.ShortestPaths()),
+        ng.ForwardingModel(ng.CentralizedTE("optimized")),
+        ng.Mesh("m", 1, ng.DistributedTE()),
+    ],
+)
+def test_drain_cannot_reopen_a_nontransit_router(routing):
+    net = Network(
+        ("A", "B", "C", "D", "X"),
+        (0, 0, 4, 0, 3),
+        (1, 4, 2, 3, 2),
+        (10,) * 5,
+        (1, 1, 1, 3, 3),
+        routing_domains=(RoutingDomain((4,), transit=False),),
+    )
+    pair = ng.Flow((0,), (1, 2))
+    demand = Demand("d", 8, pair, routing)
+    prep = ng_prepare(net, demands={"d": (demand,)}, units=UnitsSettings(1))
+    case = ng.Case(last_resort=ng.Elements(nodes=(1,)))
+    result = PlacementQuery("d").run(
+        prep,
+        cases=(case,),
+        outputs=ng.Outputs(loads=True, forwarding=True),
+        workers=1,
+    )
+    expected = [[[0, 0], [0, 0], [0, 0], [8, 0], [8, 0]]]
+    assert result.delivered.tolist() == [[8]]
+    assert result.outputs.loads.tolist() == expected
+    replay = result.outputs.forwarding[0]._run(
+        outputs=ng.Outputs(loads=True), workers=1
+    )
+    assert replay.outputs.loads.tolist() == expected
