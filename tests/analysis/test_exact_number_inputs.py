@@ -7,7 +7,7 @@ from multiprocessing import get_context
 import numpy as np
 import pytest
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph import Case, Flow, InputError, InputTypeError, UnitRangeError
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
@@ -34,7 +34,7 @@ def placed(amount, alpha):
                     "d",
                     amount,
                     FLOW,
-                    forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+                    forwarding=ng.ForwardingModel(ng.ShortestPaths()),
                 ),
             )
         },
@@ -65,14 +65,14 @@ def test_scale_rounds_up_once(amount, alpha, expected):
 def test_numpy_capacity_and_amount_preserve_the_scalar_value():
     single = np.float32(0.3)
     assert Demand(
-        "d", single, FLOW, forwarding=t3api.ForwardingModel(t3api.ShortestPaths())
+        "d", single, FLOW, forwarding=ng.ForwardingModel(ng.ShortestPaths())
     ).rate == Fraction(5033165, 2**24)
     assert (
         Demand(
             "d",
             np.int64(2**53 + 1),
             FLOW,
-            forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+            forwarding=ng.ForwardingModel(ng.ShortestPaths()),
         ).rate
         == 2**53 + 1
     )
@@ -82,7 +82,7 @@ def test_numpy_capacity_and_amount_preserve_the_scalar_value():
                 "d",
                 np.int64(2**53 + 1),
                 FLOW,
-                forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+                forwarding=ng.ForwardingModel(ng.ShortestPaths()),
             ).rate
         )
         is int
@@ -94,9 +94,7 @@ def test_numpy_capacity_and_amount_preserve_the_scalar_value():
     below = np.nextafter(whole, np.longdouble(0))
     expected = 1 - Fraction(1, 2**p)
     assert (
-        Demand(
-            "d", below, FLOW, forwarding=t3api.ForwardingModel(t3api.ShortestPaths())
-        ).rate
+        Demand("d", below, FLOW, forwarding=ng.ForwardingModel(ng.ShortestPaths())).rate
         == expected
     )
     for supplied in ([below, whole], np.array([below, whole, whole])[::2]):
@@ -131,12 +129,10 @@ def test_numpy_capacity_and_amount_preserve_the_scalar_value():
 @pytest.mark.parametrize("bad", [True, np.bool_(True)])
 def test_booleans_are_not_amounts(bad):
     with pytest.raises(InputTypeError) as err:
-        Demand("d", bad, FLOW, forwarding=t3api.ForwardingModel(t3api.ShortestPaths()))
+        Demand("d", bad, FLOW, forwarding=ng.ForwardingModel(ng.ShortestPaths()))
     assert err.value.path == ("rate",) and err.value.value is bad
     assert (
-        Demand(
-            "d", 0, FLOW, forwarding=t3api.ForwardingModel(t3api.ShortestPaths())
-        ).rate
+        Demand("d", 0, FLOW, forwarding=ng.ForwardingModel(ng.ShortestPaths())).rate
         == 0
     )
 
@@ -160,11 +156,7 @@ def test_resolution_and_precision_are_checked_exactly_in_signature_order():
 
     # The demand bound precision * 1 is just below 1/8; the link bound is looser.
     demands = {
-        "d": (
-            Demand(
-                "d", 1, FLOW, forwarding=t3api.ForwardingModel(t3api.ShortestPaths())
-            ),
-        )
+        "d": (Demand("d", 1, FLOW, forwarding=ng.ForwardingModel(ng.ShortestPaths())),)
     }
     settings = UnitsSettings(precision=Fraction(1, 8) - near)
     report = prepare(line(), demands=demands, units=settings).units_report
@@ -254,8 +246,8 @@ def test_planned_pooled_scale_retains_the_original_query_position():
                 "pooled",
                 1,
                 Flow((0, 2), (1,)),
-                forwarding=t3api.Mesh(
-                    "te-16", 16, t3api.CentralizedTE("optimized", prefer_headroom=True)
+                forwarding=ng.Mesh(
+                    "te-16", 16, ng.CentralizedTE("optimized", prefer_headroom=True)
                 ),
             ),
         ),
@@ -316,7 +308,7 @@ def test_floor_available_directions_before_case_reductions(lane):
     p = prepare(n, units=UnitsSettings(1))
     result = MaxFlow((PAIR, Flow((1,), (0,)))).run(
         p,
-        cases=(Case(), Case(capacities={t3api.DirectedLink(0, 0): Fraction(7, 4)})),
+        cases=(Case(), Case(capacities={ng.DirectedLink(0, 0): Fraction(7, 4)})),
         workers=1,
     )
     assert p.units_report.augmented_capacity_sum_units == 12

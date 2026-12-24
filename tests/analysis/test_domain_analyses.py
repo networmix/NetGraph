@@ -2,7 +2,7 @@
 
 import pytest
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph import Case, Flow, Outputs
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
@@ -57,7 +57,7 @@ def _placement_prepared(
             identity,
             volume,
             Flow(source, target),
-            forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+            forwarding=ng.ForwardingModel(ng.ShortestPaths()),
         ),
     )
     return prepare(network, demands={"load": demands}, units=UnitsSettings(1))

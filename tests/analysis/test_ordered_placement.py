@@ -4,15 +4,15 @@ from fractions import Fraction
 
 import pytest
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network
 from ngraph.model.demand import Demand
 from tests.placement_fixture import demand, matrix, named_flows, network_of
-from tests.prepared import prepare as t3api_prepare
+from tests.prepared import prepare as ng_prepare
 
-TE = t3api.ForwardingModel(t3api.CentralizedTE("optimized"))
+TE = ng.ForwardingModel(ng.CentralizedTE("optimized"))
 
 
 @pytest.fixture
@@ -238,8 +238,8 @@ def test_mixed_models_same_endpoints_keep_separate_native_owners():
                 "A",
                 "B",
                 5,
-                t3api.Mesh(
-                    "te-16", 16, t3api.CentralizedTE("optimized", prefer_headroom=True)
+                ng.Mesh(
+                    "te-16", 16, ng.CentralizedTE("optimized", prefer_headroom=True)
                 ),
                 id="d2",
             ),
@@ -260,8 +260,8 @@ def test_distinct_ids_allow_same_model_endpoints_and_priority():
                 "A",
                 "B",
                 5,
-                t3api.Mesh(
-                    "te-16", 16, t3api.CentralizedTE("optimized", prefer_headroom=True)
+                ng.Mesh(
+                    "te-16", 16, ng.CentralizedTE("optimized", prefer_headroom=True)
                 ),
                 id="p1",
             ),
@@ -269,8 +269,8 @@ def test_distinct_ids_allow_same_model_endpoints_and_priority():
                 "A",
                 "B",
                 5,
-                t3api.Mesh(
-                    "te-16", 16, t3api.CentralizedTE("optimized", prefer_headroom=True)
+                ng.Mesh(
+                    "te-16", 16, ng.CentralizedTE("optimized", prefer_headroom=True)
                 ),
                 id="p2",
             ),
@@ -282,9 +282,7 @@ def test_distinct_ids_allow_same_model_endpoints_and_priority():
     assert state.totals.feasible and state.totals.delivered_units == 10240
 
 
-@pytest.mark.parametrize(
-    "routing", [t3api.ShortestPaths(), t3api.CentralizedTE("optimized")]
-)
+@pytest.mark.parametrize("routing", [ng.ShortestPaths(), ng.CentralizedTE("optimized")])
 def test_direct_device_tie_uses_typed_address_and_keeps_caller_indices(routing):
     links = (("s", "m[2]"), ("s", "m[10]"), ("m[2]", "t"), ("m[10]", "t"))
     for names in (("s", "m[2]", "m[10]", "t"), ("s", "m[10]", "m[2]", "t")):
@@ -297,19 +295,17 @@ def test_direct_device_tie_uses_typed_address_and_keeps_caller_indices(routing):
             (1,) * 4,
             (1,) * 4,
         )
-        flows = t3api.Flow((s,), (t,)), t3api.Flow((s,), (low,))
+        flows = ng.Flow((s,), (t,)), ng.Flow((s,), (low,))
         rows = (
-            Demand("senior", 1, flows[0], t3api.ForwardingModel(routing), 0),
-            Demand(
-                "junior", 1, flows[1], t3api.ForwardingModel(t3api.ShortestPaths()), 1
-            ),
+            Demand("senior", 1, flows[0], ng.ForwardingModel(routing), 0),
+            Demand("junior", 1, flows[1], ng.ForwardingModel(ng.ShortestPaths()), 1),
         )
-        prepared = t3api_prepare(network, units=UnitsSettings(1), demands={"d": rows})
-        flags = t3api.Outputs(edge_flows=True, by_source=True)
+        prepared = ng_prepare(network, units=UnitsSettings(1), demands={"d": rows})
+        flags = ng.Outputs(edge_flows=True, by_source=True)
         placed = PlacementQuery("d").run(
             prepared,
-            cases=(t3api.Case(), t3api.Case(nodes=(low,))),
-            outputs=t3api.Outputs(edge_flows=True, by_source=True, forwarding=True),
+            cases=(ng.Case(), ng.Case(nodes=(low,))),
+            outputs=ng.Outputs(edge_flows=True, by_source=True, forwarding=True),
         )
         assert tuple(row.flow for row in placed.rows) == flows
         assert placed.delivered.tolist() == [[1, 0], [1, 0]]

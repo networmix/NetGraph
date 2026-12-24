@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph import ControllerGroup, DirectedLink, Flow, ForwardingGroup, WCMPController
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model.demand import Demand, Split, Unplaced
@@ -44,7 +44,7 @@ def backbone(scope, q=None):
                 name,
                 amount,
                 flow(shape),
-                t3api.ForwardingModel(t3api.ShortestPaths(allocation="weighted")),
+                ng.ForwardingModel(ng.ShortestPaths(allocation="weighted")),
                 priority,
             )
             for name, amount, priority, shape in data["demands"]
@@ -69,12 +69,12 @@ def backbone(scope, q=None):
                 tuple(
                     ControllerGroup(
                         share=1,
-                        children=tuple((t3api.ControllerGroup(1, e) for e in members)),
+                        children=tuple((ng.ControllerGroup(1, e) for e in members)),
                     )
                     for _, members in sorted(groups.items())
                 ),
             )
-    controller = t3api.ForwardingModel(
+    controller = ng.ForwardingModel(
         WCMPController(scope, igp, edge, tuple(trees.values()))
     )
     return prepare(

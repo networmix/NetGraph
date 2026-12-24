@@ -10,7 +10,7 @@ import pytest
 import ngraph as ng
 from ngraph import frontend
 from ngraph.analysis import controller, programs
-from tests.frontend.test_t10_review import _model
+from tests.frontend.test_published_readings import _model
 from tests.prepared import prepare_request
 
 

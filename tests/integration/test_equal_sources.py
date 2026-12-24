@@ -1,4 +1,4 @@
-"""Release notes describe observable equal-source and nested-group behavior."""
+"""Equal sources of one demand share the directions that are up."""
 
 import netgraph_core as core
 import pytest

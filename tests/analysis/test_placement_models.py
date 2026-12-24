@@ -5,7 +5,7 @@ from fractions import Fraction
 
 import pytest
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph import Flow, ForwardingModel, PinnedRoutes, RouteSpec
 from ngraph.analysis.max_scale import MaxScaleQuery
 from ngraph.analysis.placement import PlacementQuery
@@ -22,10 +22,10 @@ from tests.placement_fixture import (
 )
 from tests.prepared import direction_name, prepare, run_scale
 
-ECMP = t3api.ForwardingModel(t3api.ShortestPaths())
-WCMP = t3api.ForwardingModel(t3api.ShortestPaths(allocation="weighted"))
-LOSSY = t3api.ForwardingModel(t3api.ShortestPaths(), admission="none")
-TE = t3api.ForwardingModel(t3api.CentralizedTE("optimized"))
+ECMP = ng.ForwardingModel(ng.ShortestPaths())
+WCMP = ng.ForwardingModel(ng.ShortestPaths(allocation="weighted"))
+LOSSY = ng.ForwardingModel(ng.ShortestPaths(), admission="none")
+TE = ng.ForwardingModel(ng.CentralizedTE("optimized"))
 
 
 @pytest.fixture
@@ -101,7 +101,7 @@ class TestCombineModeOrigination:
                     "load|0",
                     110,
                     Split((Flow((0,), (2,)), Flow((1,), (2,)))),
-                    forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+                    forwarding=ng.ForwardingModel(ng.ShortestPaths()),
                 ),
             ),
         )
@@ -191,7 +191,7 @@ class TestCombineModeOrigination:
             MaxScaleQuery("load"),
             prepared,
             resolution=Fraction(1, 10),
-            outputs=t3api.Outputs(by_source=True),
+            outputs=ng.Outputs(by_source=True),
         )
         assert value.scale == Fraction(1, 10)
         probes = {probe.scale: probe for probe in value.history}
@@ -304,10 +304,10 @@ class TestExactFeasibility:
                     "S",
                     "T",
                     0.05,
-                    t3api.Mesh(
+                    ng.Mesh(
                         "te-up-to-256",
                         256,
-                        t3api.CentralizedTE("optimized", prefer_headroom=True),
+                        ng.CentralizedTE("optimized", prefer_headroom=True),
                         up_to=True,
                     ),
                 ),
@@ -399,7 +399,7 @@ class TestLossyExplicitRoutes:
         result = PlacementQuery("load").run(
             prepared,
             workers=1,
-            outputs=t3api.Outputs(cost_distribution=True, drops_by_edge=True),
+            outputs=ng.Outputs(cost_distribution=True, drops_by_edge=True),
         )
         (row,) = placement_readings(prepared, "load", result).rows
         assert row.result.delivered == 35

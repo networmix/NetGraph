@@ -7,7 +7,7 @@ from threading import Lock, get_ident
 import netgraph_core as ngc
 import pytest
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph import Case, Flow, Outputs
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
@@ -148,7 +148,7 @@ def test_each_case_enters_its_own_native_priority_call(monkeypatch):
                     "load|0",
                     6,
                     Flow((1,), (2,)),
-                    forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+                    forwarding=ng.ForwardingModel(ng.ShortestPaths()),
                 ),
             )
         },

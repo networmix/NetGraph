@@ -1,6 +1,6 @@
 """Range/input conflicts and direct shared-group membership."""
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph import Flow
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model.demand import Demand
@@ -19,7 +19,7 @@ def test_static_input_bound_and_range_can_both_be_satisfied():
         "d",
         4,
         Flow((0,), (1,)),
-        forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+        forwarding=ng.ForwardingModel(ng.ShortestPaths()),
     )
     p = prepare(network, demands={"d": (demand,)}, units=UnitsSettings(precision=0.5))
     report = p.units_report

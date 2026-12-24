@@ -2,7 +2,7 @@
 
 import pytest
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph import Flow, Outputs
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
@@ -18,7 +18,7 @@ from tests.prepared import prepare
 )
 def test_shortest_sources_have_distinct_exact_cost_bins(admission, delivered):
     network = Network(("a", "b", "t"), (0, 1), (2, 2), (3, 4), (2, 5))
-    model = t3api.ForwardingModel(t3api.ShortestPaths(), admission=admission)
+    model = ng.ForwardingModel(ng.ShortestPaths(), admission=admission)
     demand = Demand("d", 8, Flow((0, 1), (2,)), forwarding=model)
     prepared = prepare(network, units=UnitsSettings(1), demands={"load": (demand,)})
     result = PlacementQuery("load").run(

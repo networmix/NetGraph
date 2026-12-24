@@ -9,7 +9,7 @@ from ngraph.analysis import capacity, placement
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network
 from ngraph.model.demand import Demand
-from tests.frontend.test_t10_review import _model
+from tests.frontend.test_published_readings import _model
 from tests.prepared import prepare as ng_prepare
 from tests.prepared import prepare_request
 

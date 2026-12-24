@@ -2,7 +2,7 @@
 
 import pytest
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph import Case, Flow, Outputs
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
@@ -25,9 +25,9 @@ def prepared(*, pooled=False):
         node_switchover=(False, False, False) if pooled else (False, False),
     )
     model = (
-        t3api.Mesh("te-16", 16, t3api.CentralizedTE("optimized", prefer_headroom=True))
+        ng.Mesh("te-16", 16, ng.CentralizedTE("optimized", prefer_headroom=True))
         if pooled
-        else t3api.ForwardingModel(t3api.CentralizedTE("optimized"))
+        else ng.ForwardingModel(ng.CentralizedTE("optimized"))
     )
     demand = Demand(
         "load|0",

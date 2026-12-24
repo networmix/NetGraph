@@ -7,7 +7,7 @@ from math import ceil
 
 import pytest
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph import Flow, ForwardingModel, PinnedRoutes, RouteSpec
 from ngraph.analysis.demands import leaf_amounts, scaled_expansion, typed_plans
 from ngraph.analysis.placement import PlacementQuery
@@ -17,7 +17,7 @@ from ngraph.model.demand import Demand, Split, Unplaced
 from tests.forwarding_inputs import declared
 from tests.prepared import link_columns, prepare
 
-_ECMP = t3api.ForwardingModel(t3api.ShortestPaths())
+_ECMP = ng.ForwardingModel(ng.ShortestPaths())
 
 
 @dataclass(frozen=True)
@@ -465,8 +465,8 @@ def test_pruned_combined_branch_has_no_ingress_pool_or_budget():
     network, demands = fixture(
         document,
         trees,
-        forwarding=t3api.Mesh(
-            "te-16", 16, t3api.CentralizedTE("optimized", prefer_headroom=True)
+        forwarding=ng.Mesh(
+            "te-16", 16, ng.CentralizedTE("optimized", prefer_headroom=True)
         ),
     )
     question = PlacementQuery("d")

@@ -2,7 +2,7 @@
 
 import pytest
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph import Flow
 from ngraph.analysis.units import UnitsSettings
 from tests.controller.helpers import labels
@@ -29,7 +29,7 @@ def _query(prepared, source="S", target="T"):
     return MaxFlow((_pair(prepared, source, target),))
 
 
-NO_OUTPUTS = t3api.Outputs()
+NO_OUTPUTS = ng.Outputs()
 
 
 def _capacity(prepared, *, outputs=NO_OUTPUTS, **options):
@@ -41,7 +41,7 @@ def test_capacity_combine_basic():
         network_of([("A", "B", 2, 1), ("B", "C", 1, 1), ("A", "C", 1, 1)])
     )
     row = _capacity(
-        prepared, source="A", target="C", outputs=t3api.Outputs(cost_distribution=True)
+        prepared, source="A", target="C", outputs=ng.Outputs(cost_distribution=True)
     )
     assert row.delivered[0, 0] == 2
     assert [
@@ -81,7 +81,7 @@ def test_empty_pair_end_raises(ends):
 
 def test_capacity_requested_details_total_matches():
     row = _capacity(
-        _prepare(_simple_network()), outputs=t3api.Outputs(cost_distribution=True)
+        _prepare(_simple_network()), outputs=ng.Outputs(cost_distribution=True)
     )
     assert row.delivered[0, 0] == 2
     assert [
@@ -92,7 +92,7 @@ def test_capacity_requested_details_total_matches():
 def test_capacity_true_minimum_cut_is_opt_in():
     prepared = _prepare(_simple_network())
     assert _capacity(prepared).read("min_cut")[0, 0] is None
-    row = _capacity(prepared, outputs=t3api.Outputs(min_cut=True))
+    row = _capacity(prepared, outputs=ng.Outputs(min_cut=True))
     cut = row.edges("min_cut")[0, 0]
     assert {
         (labels(prepared.network)[edge.link], direction_name(prepared.network, edge))
@@ -123,7 +123,7 @@ def test_network_dc_to_dc_reverse_edge_first_hop():
         prepared,
         source="A/dc",
         target="B/dc",
-        outputs=t3api.Outputs(cost_distribution=True),
+        outputs=ng.Outputs(cost_distribution=True),
     )
     assert row.delivered[0, 0] == 10
     assert [
@@ -146,7 +146,7 @@ def test_maximum_flow_leaves_the_shortest_path_when_it_is_full():
         network_of([("A", "B", 10, 1), ("A", "C", 10, 1), ("C", "B", 10, 1)])
     )
     answer = _capacity(
-        prepared, source="A", target="B", outputs=t3api.Outputs(edge_flows=True)
+        prepared, source="A", target="B", outputs=ng.Outputs(edge_flows=True)
     )
     assert answer.delivered.tolist() == [[20]]
     loads = dict(
@@ -168,9 +168,9 @@ def test_declared_shortest_paths_keep_ecmp_admission():
         "d",
         20,
         Flow((0,), (1,)),
-        forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+        forwarding=ng.ForwardingModel(ng.ShortestPaths()),
     )
-    assert demand.forwarding == t3api.ForwardingModel(t3api.ShortestPaths())
+    assert demand.forwarding == ng.ForwardingModel(ng.ShortestPaths())
     prepared = prepare(network, demands={"d": (demand,)}, units=UnitsSettings(1))
     result = PlacementQuery("d").run(prepared, workers=1)
     assert result.delivered.tolist() == [[10]]

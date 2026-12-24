@@ -5,7 +5,7 @@ from itertools import product
 import netgraph_core as ngc
 import pytest
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph import Case, Flow, Outputs
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
@@ -58,7 +58,7 @@ def prepared(request):
                 "load",
                 4,
                 Flow((0,), (2,)),
-                forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+                forwarding=ng.ForwardingModel(ng.ShortestPaths()),
             ),
         ),
         "te": (
@@ -72,8 +72,8 @@ def prepared(request):
                 "pool",
                 4,
                 Flow((0, 1), (2,)),
-                forwarding=t3api.Mesh(
-                    "te-16", 16, t3api.CentralizedTE("optimized", prefer_headroom=True)
+                forwarding=ng.Mesh(
+                    "te-16", 16, ng.CentralizedTE("optimized", prefer_headroom=True)
                 ),
             ),
         )

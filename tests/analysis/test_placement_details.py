@@ -1,6 +1,6 @@
 """Native requested arrays and physical cost bins describe carried traffic."""
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph import Flow, Outputs
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
@@ -26,7 +26,7 @@ def test_placement_requested_costs_and_edges():
                     "d",
                     150,
                     Flow((0,), (3,)),
-                    forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+                    forwarding=ng.ForwardingModel(ng.ShortestPaths()),
                 ),
             )
         },

@@ -9,7 +9,7 @@ from threading import Lock
 import netgraph_core as ngc
 import pytest
 
-import ngraph as t3api
+import ngraph as ng
 import ngraph.analysis.capacity as capacity_module
 import ngraph.analysis.placement as placement_module
 from ngraph import Case, Flow, Outputs
@@ -39,7 +39,7 @@ def triangle(*, disabled=False, te=False):
         node_local_repair=(False,) * (4 if te else 3),
     )
     policy = (
-        t3api.Mesh("te-16", 16, t3api.CentralizedTE("optimized", prefer_headroom=True))
+        ng.Mesh("te-16", 16, ng.CentralizedTE("optimized", prefer_headroom=True))
         if te
         else ngc.FlowPolicyConfig(routing=ngc.ShortestPaths())
     )

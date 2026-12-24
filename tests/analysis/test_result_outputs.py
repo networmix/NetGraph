@@ -7,7 +7,7 @@ import netgraph_core as ngc
 import numpy as np
 import pytest
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph import Case, Flow, Outputs
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
@@ -115,9 +115,7 @@ def test_placement_readings_preserve_amounts_and_keep_only_requested_outputs(
 @pytest.mark.parametrize("by_source", [False, True])
 def test_replay_baseline_uses_live_programs(by_source):
     net = Network(("S", "T", "U"), (0, 0, 2), (1, 2, 1), (10, 10, 10), (1, 2, 2))
-    traffic = Demand(
-        "d", 10, Flow((0,), (1,)), t3api.ForwardingModel(t3api.ShortestPaths())
-    )
+    traffic = Demand("d", 10, Flow((0,), (1,)), ng.ForwardingModel(ng.ShortestPaths()))
     prep = prepare(net, demands={"d": (traffic,)}, units=UnitsSettings(1))
     source = PlacementQuery("d").run(
         prep, outputs=Outputs(forwarding=True, by_source=by_source)
@@ -171,7 +169,7 @@ def test_baseline_capture_failure_does_not_publish_partial_forwarding(
         raise MemoryError("source capture")
 
     def fail_row(admitted, termination, unassigned):
-        assert (admitted, termination, unassigned) == (4, t3api.Termination.COMPLETE, 0)
+        assert (admitted, termination, unassigned) == (4, ng.Termination.COMPLETE, 0)
         stopped.append(admitted)
         raise MemoryError("source capture")
 
@@ -186,7 +184,7 @@ def test_baseline_capture_failure_does_not_publish_partial_forwarding(
     valid = PlacementQuery("d").run(prep, outputs=Outputs(forwarding=True))
     replayed = valid.outputs.forwarding[0]._run()
     assert replayed.delivered.tolist() == replayed.admitted.tolist() == [[4]]
-    assert replayed.termination.tolist() == [[t3api.Termination.COMPLETE]]
+    assert replayed.termination.tolist() == [[ng.Termination.COMPLETE]]
 
 
 @pytest.mark.parametrize(
@@ -199,7 +197,7 @@ def test_wide_totals_keep_exact_requested_and_unadmitted_units(selected):
             f"d{i}",
             2**61,
             Flow((0,), (1,)),
-            forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+            forwarding=ng.ForwardingModel(ng.ShortestPaths()),
         )
         for i in range(9)
     )

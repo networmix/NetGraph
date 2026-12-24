@@ -3,7 +3,7 @@
 import netgraph_core as ngc
 import pytest
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph import Outputs
 from ngraph.analysis.max_scale import MaxScaleQuery
 from ngraph.analysis.placement import PlacementQuery
@@ -104,15 +104,13 @@ def test_faithful_ecmp_and_weighted_comparators_without_a_controller(
             "ecmp",
             10,
             Flow((0,), (1,)),
-            forwarding=t3api.ForwardingModel(t3api.ShortestPaths(), admission="none"),
+            forwarding=ng.ForwardingModel(ng.ShortestPaths(), admission="none"),
         ),
         Demand(
             "wcmp",
             10,
             Flow((0,), (1,)),
-            forwarding=t3api.ForwardingModel(
-                t3api.ShortestPaths(allocation="weighted")
-            ),
+            forwarding=ng.ForwardingModel(ng.ShortestPaths(allocation="weighted")),
             priority=1,
         ),
     )
@@ -402,7 +400,7 @@ def test_wcmp_scope_next_hop_and_group():
 def native_report(analysis, name="d"):
     preparation = (
         analysis._prepared
-        if isinstance(analysis, t3api.PlacementAnalysis)
+        if isinstance(analysis, ng.PlacementAnalysis)
         else analysis.prepared
     )
     report = preparation.rosters[name].controller_tables
@@ -539,7 +537,7 @@ def test_another_set_has_no_controller_key():
                     "^DC_A$",
                     "^DC_B$",
                     1,
-                    t3api.ForwardingModel(t3api.ShortestPaths()),
+                    ng.ForwardingModel(ng.ShortestPaths()),
                     id="e",
                 )
             ]
@@ -558,7 +556,7 @@ def test_a_cost_distribution_on_a_programmed_row_is_refused():
     prep = fixture("next_hop")
     query = PlacementQuery("d")
     assert query.run(prep, workers=1).delivered.sum() > 0
-    with pytest.raises(t3api.InputError) as failure:
+    with pytest.raises(ng.InputError) as failure:
         query.run(prep, workers=1, outputs=Outputs(cost_distribution=True))
     assert failure.value.path == ("outputs", "cost_distribution")
     assert failure.value.reason == (
@@ -586,7 +584,7 @@ def test_a_te_demand_beside_a_consumer_keeps_its_native_model():
                 "^S$",
                 "^T$",
                 20,
-                t3api.ForwardingModel(t3api.CentralizedTE("optimized")),
+                ng.ForwardingModel(ng.CentralizedTE("optimized")),
                 id="te",
             ),
             demand("^S$", "^T$", 1, id="w", priority=1),

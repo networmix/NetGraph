@@ -6,7 +6,7 @@ from itertools import permutations, product
 import netgraph_core as core
 import pytest
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph import (
     Flow,
     ForwardingModel,
@@ -29,8 +29,8 @@ from tests.placement_fixture import network_of, placement_readings
 from tests.prepared import MaxFlow, prepare, prepare_network, run_scale
 
 PAIR = (Flow((0,), (1,)),)
-TE16 = t3api.Mesh("te-16", 16, t3api.CentralizedTE("optimized", prefer_headroom=True))
-ECMP = t3api.ForwardingModel(t3api.ShortestPaths())
+TE16 = ng.Mesh("te-16", 16, ng.CentralizedTE("optimized", prefer_headroom=True))
+ECMP = ng.ForwardingModel(ng.ShortestPaths())
 
 
 def line(capacity=1):
@@ -88,7 +88,7 @@ def test_two_planned_scales_count_the_roster_once():
 @pytest.mark.parametrize(
     "policy",
     [
-        t3api.ForwardingModel(t3api.ShortestPaths()),
+        ng.ForwardingModel(ng.ShortestPaths()),
         ForwardingModel(ShortestPaths()),
         core.FlowPolicyConfig(routing=core.ShortestPaths()),
     ],
@@ -103,10 +103,10 @@ def test_equal_lossless_declarations_count_expanded_leaves(policy):
 @pytest.mark.parametrize(
     "policy",
     [
-        t3api.ForwardingModel(t3api.ShortestPaths(), admission="none"),
-        t3api.ForwardingModel(t3api.ShortestPaths(allocation="weighted")),
-        t3api.ForwardingModel(t3api.ShortestPaths(allocation="optimized")),
-        t3api.ForwardingModel(t3api.CentralizedTE("optimized")),
+        ng.ForwardingModel(ng.ShortestPaths(), admission="none"),
+        ng.ForwardingModel(ng.ShortestPaths(allocation="weighted")),
+        ng.ForwardingModel(ng.ShortestPaths(allocation="optimized")),
+        ng.ForwardingModel(ng.CentralizedTE("optimized")),
         core.FlowPolicyConfig(
             routing=core.ShortestPaths(allocation=core.RouteAllocation.WEIGHTED)
         ),
@@ -132,7 +132,7 @@ def test_input_bound_uses_original_binary64_and_manual_reports_both(
     resolution, limited, q, target
 ):
     p = bound(
-        t3api.ForwardingModel(t3api.ShortestPaths()),
+        ng.ForwardingModel(ng.ShortestPaths()),
         capacity=100,
         volume=1.0156,
         precision=0.001,
@@ -176,7 +176,7 @@ def test_input_bound_uses_original_binary64_and_manual_reports_both(
 
 def test_equal_bounds_name_input_and_floor_wins_group_tie():
     net = network_of((("s", "t", 1, 1), ("u", "v", 1, 1)))
-    ds = load(t3api.ForwardingModel(t3api.ShortestPaths()), volume=1 / 4)
+    ds = load(ng.ForwardingModel(ng.ShortestPaths()), volume=1 / 4)
     p = prepare(
         net,
         demands={"d": ds},
@@ -196,7 +196,7 @@ def test_equal_bounds_name_input_and_floor_wins_group_tie():
 
 def test_range_coarsens_after_static_choice_and_records_next_finer_failure():
     net = network_of((("s", "t", 2**41, 1),) * 2)
-    ds = load(t3api.ForwardingModel(t3api.ShortestPaths()), volume=0.001)
+    ds = load(ng.ForwardingModel(ng.ShortestPaths()), volume=0.001)
     p = prepare(net, demands={"d": ds})
     r = p.units_report
     assert (r.q, r.limited_by, r.target_met) == (2**-18, "range", False)
@@ -223,7 +223,7 @@ def test_range_coarsens_after_static_choice_and_records_next_finer_failure():
 
 def test_exact_bounds_and_directed_sum_match_the_declared_amounts():
     p = bound(
-        t3api.ForwardingModel(t3api.ShortestPaths()),
+        ng.ForwardingModel(ng.ShortestPaths()),
         capacity=100,
         volume=1 - F(1, 2**60),
         precision=0.5,
@@ -250,7 +250,7 @@ def test_exact_bounds_and_directed_sum_match_the_declared_amounts():
 )
 def test_placement_does_not_lose_a_sub_float_remainder(volume, alpha):
     p = bound(
-        t3api.ForwardingModel(t3api.ShortestPaths()),
+        ng.ForwardingModel(ng.ShortestPaths()),
         capacity=10,
         volume=volume,
         resolution=1,
@@ -262,9 +262,7 @@ def test_placement_does_not_lose_a_sub_float_remainder(volume, alpha):
 
 
 def test_resolution_floor_reports_unmet_input_bound():
-    p = bound(
-        t3api.ForwardingModel(t3api.ShortestPaths()), volume=2**-40, precision=0.5
-    )
+    p = bound(ng.ForwardingModel(ng.ShortestPaths()), volume=2**-40, precision=0.5)
     r = p.units_report
     assert (r.q, r.limited_by, r.achieved_precision, r.target_met) == (
         2**-32,
@@ -387,7 +385,7 @@ def test_readme_and_square_mesh_hand_values():
                 "global",
                 100,
                 Flow(tuple(range(4)), tuple(range(6, 10))),
-                forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+                forwarding=ng.ForwardingModel(ng.ShortestPaths()),
             ),
             -9,
             F(14),
@@ -400,7 +398,7 @@ def test_readme_and_square_mesh_hand_values():
                 "baseline",
                 12,
                 Split(tuple((Flow((a,), (b,)) for a, b in permutations(range(4), 2)))),
-                forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+                forwarding=ng.ForwardingModel(ng.ShortestPaths()),
             ),
             -17,
             F(72),
@@ -443,7 +441,7 @@ def test_fifty_source_merge_delivery_and_msd():
         "d",
         100,
         Flow(tuple(range(50)), (50,)),
-        forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+        forwarding=ng.ForwardingModel(ng.ShortestPaths()),
     )
     p = prepare(net, demands={"d": (spec,)})
     r = p.units_report
@@ -484,7 +482,7 @@ def test_shared_route_delivery_and_declared_coarse_unit(q, expected, achieved):
         "d",
         12,
         Flow((0,), (3,)),
-        forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+        forwarding=ng.ForwardingModel(ng.ShortestPaths()),
     )
     p = prepare(net, demands={"d": (spec,)}, units=UnitsSettings(q))
     r = p.units_report
@@ -545,7 +543,7 @@ def test_declared_heads_times_tunnels_avoid_zero_delivery_at_small_target():
 
 def test_zero_capacity_member_does_not_reduce_delivery():
     net = network_of((("s", "t", 5, 1), ("s", "t", 0, 1)))
-    ds = load(t3api.ForwardingModel(t3api.ShortestPaths()), volume=5)
+    ds = load(ng.ForwardingModel(ng.ShortestPaths()), volume=5)
     p = prepare(net, demands={"d": ds})
     assert p._topology.q == 2**-10 and p.units_report.target_met
     result = PlacementQuery("d").run(p, workers=1)
@@ -558,7 +556,7 @@ def test_ordered_residual_is_an_observation_outside_single_demand_theorem():
             f"d|{i}",
             amount,
             Flow((0,), (1,)),
-            forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+            forwarding=ng.ForwardingModel(ng.ShortestPaths()),
             priority=i,
         )
         for i, amount in enumerate((9.9999, 10))
@@ -581,7 +579,7 @@ def test_power_selection_keeps_the_exact_binary64_ratio_bound():
     # binary64(1/3) * 1.5 is exactly 1/2 - 2^-55; rounding the bound to float
     # would admit q=1/2. The exact comparison requires q=1/4 and six units.
     p = bound(
-        t3api.ForwardingModel(t3api.ShortestPaths()),
+        ng.ForwardingModel(ng.ShortestPaths()),
         capacity=100,
         volume=1.5,
         precision=1 / 3,
@@ -649,13 +647,13 @@ def test_a_declaration_selecting_no_source_adds_no_leaf():
             "a",
             1,
             Flow((0,), (2,)),
-            forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+            forwarding=ng.ForwardingModel(ng.ShortestPaths()),
         ),
         Demand(
             "absent",
             1,
             Unplaced("empty_selection"),
-            forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+            forwarding=ng.ForwardingModel(ng.ShortestPaths()),
         ),
     )
     p = prepare(two_sources(), demands={"f": ds}, units=UnitsSettings(precision=0.5))
@@ -672,7 +670,7 @@ def test_a_declaration_selecting_no_source_adds_no_leaf():
 def test_resolution_floor_when_the_input_bound_is_just_below_it():
     # p*v = 3*2^-34 lies strictly between half the minimum q and q.
     p = bound(
-        t3api.ForwardingModel(t3api.ShortestPaths()), volume=3 * 2.0**-33, precision=0.5
+        ng.ForwardingModel(ng.ShortestPaths()), volume=3 * 2.0**-33, precision=0.5
     )
     r = p.units_report
     assert (
@@ -690,7 +688,7 @@ def prepared_placement(network, q, demands, *, precision=0.001, **query_options)
     result = PlacementQuery("d", **query_options).run(
         p,
         workers=1,
-        outputs=t3api.Outputs(plan=True, drops_by_edge=True),
+        outputs=ng.Outputs(plan=True, drops_by_edge=True),
     )
     return p, result
 
@@ -705,11 +703,7 @@ def test_expanded_parent_rounding_is_distinct_from_direct_leaf_conversion():
     _, result = prepared_placement(
         net,
         1 / 8,
-        (
-            Demand(
-                "d", 1, split, forwarding=t3api.ForwardingModel(t3api.ShortestPaths())
-            ),
-        ),
+        (Demand("d", 1, split, forwarding=ng.ForwardingModel(ng.ShortestPaths())),),
         precision=0.1,
     )
     units = tuple(r.result.delivered for r in boundary_rows(result))
@@ -739,7 +733,7 @@ def test_scaled_product_rounds_once_after_exact_multiplication():
 def test_many_rounded_requests_change_the_later_residual():
     net = network_of((("S", "T", 10, 1), ("U", "V", 1, 1)))
     prior = load(
-        *([t3api.ForwardingModel(t3api.CentralizedTE("optimized"))] * 1000),
+        *([ng.ForwardingModel(ng.CentralizedTE("optimized"))] * 1000),
         volume=1051 / 131072,
     )
     p, result = prepared_placement(
@@ -751,7 +745,7 @@ def test_many_rounded_requests_change_the_later_residual():
                 "last",
                 10,
                 Flow((0,), (1,)),
-                forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+                forwarding=ng.ForwardingModel(ng.ShortestPaths()),
                 priority=1,
             ),
         ),
@@ -770,7 +764,7 @@ def test_uncontrolled_priority_sharing_is_integer_apportionment():
             f"d|{i}",
             v,
             Flow((0,), (1,)),
-            forwarding=t3api.ForwardingModel(t3api.ShortestPaths(), admission="none"),
+            forwarding=ng.ForwardingModel(ng.ShortestPaths(), admission="none"),
         )
         for i, v in enumerate((5, 1, 1))
     )

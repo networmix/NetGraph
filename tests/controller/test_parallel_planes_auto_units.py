@@ -12,7 +12,7 @@ from fractions import Fraction
 import netgraph_core as ngc
 import pytest
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph import DirectedLink, Flow, ForwardingModel, ShortestPaths
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
@@ -26,14 +26,14 @@ from tests.controller.helpers import (
     prepared,
     tree,
 )
-from tests.controller.test_owner_figures import bound, ebb, ebb_links, planes
+from tests.controller.test_parallel_planes import bound, ebb, ebb_links, planes
 from tests.controller.test_tables import WCMP_SCOPE
 from tests.forwarding_inputs import declared
 from tests.prepared import prepare
 
 ECMP, ECMP_LOSSY = (
-    t3api.ForwardingModel(t3api.ShortestPaths()),
-    t3api.ForwardingModel(t3api.ShortestPaths(), admission="none"),
+    ng.ForwardingModel(ng.ShortestPaths()),
+    ng.ForwardingModel(ng.ShortestPaths(), admission="none"),
 )
 IDEAL = {"S1": 3200, "S2": 2400, "S3": 3125, "S4": 3100, "S5": 3000, "S6": 2125}
 
@@ -105,7 +105,7 @@ def native_ebb(state, policy, volume):
         ("S5", 1 / 2048, Fraction(409601, 256), 1608),
     ],
 )
-def test_native_ecmp_lossless_at_the_final_q(state, q, figure, q1):
+def test_native_ecmp_lossless_at_automatic_resolution(state, q, figure, q1):
     units, chosen = native_ebb(state, ECMP, 10000)
     minima = chain_minima(state, chosen)
     assert chosen == q
@@ -126,7 +126,7 @@ def native_ebb_q1(state, policy, volume):
     return int(rows.delivered[0, 0])
 
 
-def test_native_ecmp_s4_excludes_its_zero_member_at_the_final_q():
+def test_native_ecmp_s4_excludes_its_zero_member_at_automatic_resolution():
     units, q = native_ebb("S4", ECMP, 10000)
     # The 31 remaining equal chains each carry 100.
     assert (q, units, physical(units, q)) == (1 / 1024, 3100 * 1024, 3100)
@@ -138,7 +138,7 @@ def test_native_ecmp_s4_excludes_its_zero_member_at_the_final_q():
     ) == (3100, 3100)
 
 
-def test_wcmp_scope_native_ecmp_at_the_final_q():
+def test_wcmp_scope_native_ecmp_at_automatic_resolution():
     prep = plain_network(WCMP_SCOPE, (demand("^DC$", "^DCB$", 10000, ECMP),))
     q = Fraction(prep._topology.q)
     units = delivered(prep)[0]["d|0|0"]
@@ -207,7 +207,7 @@ def raw_plane(state, volume, admission, resolution=None):
         ("S4", 1 / 8, 3025, 3025),
     ],
 )
-def test_raw_plane_weights_lossless_at_the_final_q(state, q, figure, q1):
+def test_raw_plane_weights_lossless_at_automatic_resolution(state, q, figure, q1):
     units, chosen, minima, weights = raw_plane(state, 10000, "controlled")
     assert chosen == NATIVE_Q[state]
     assert units == largest(
@@ -220,7 +220,7 @@ def test_raw_plane_weights_lossless_at_the_final_q(state, q, figure, q1):
     assert coarse_q == q and physical(coarse, coarse_q) == figure
 
 
-def test_raw_plane_s4_lossy_at_the_final_q():
+def test_raw_plane_s4_lossy_at_automatic_resolution():
     units, q, minima, weights = raw_plane("S4", 3100, "none")
     offer = int(Fraction(3100) / Fraction(q))
     assert units == sum(
@@ -238,7 +238,7 @@ def test_raw_plane_s4_lossy_at_the_final_q():
         (11, [(1, [0]), (1, list(range(1, 11)))], 10, [5] + [Fraction(1, 2)] * 10),
     ],
 )
-def test_groups_a_and_b_at_the_final_q(members, groups, volume, carried):
+def test_groups_a_and_b_at_automatic_resolution(members, groups, volume, carried):
     links = [("S", "X", 10)] * members + [("X", "T", 200)]
     prep = prepared(
         links,
@@ -269,7 +269,7 @@ def test_groups_a_and_b_at_the_final_q(members, groups, volume, carried):
     assert [physical(u, q) for u in units] == carried
 
 
-def test_groups_c_and_d_at_the_final_q():
+def test_groups_c_and_d_at_automatic_resolution():
     c = ebb(
         "S2",
         scope="group",

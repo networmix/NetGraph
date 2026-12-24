@@ -3,7 +3,7 @@
 import netgraph_core as ngc
 import pytest
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph import Case, Flow
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
@@ -110,7 +110,7 @@ class TestDemandIdentities:
                     "load|0",
                     5,
                     Flow((0,), (2,)),
-                    forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+                    forwarding=ng.ForwardingModel(ng.ShortestPaths()),
                 ),
             )
         )
@@ -127,7 +127,7 @@ class TestDemandIdentities:
             "load|0",
             4,
             Split((Flow((0, 1), (4,)), Flow((2, 3), (4,)))),
-            forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+            forwarding=ng.ForwardingModel(ng.ShortestPaths()),
         )
         value = PlacementQuery("load").run(
             _prepare(network, (spec,)), cases=CASES, workers=1
@@ -143,7 +143,7 @@ class TestDemandIdentities:
                     "load|0",
                     5,
                     Flow((0,), (2,)),
-                    forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+                    forwarding=ng.ForwardingModel(ng.ShortestPaths()),
                 ),
             )
         )
@@ -158,7 +158,7 @@ class TestDemandIdentities:
             "load|0",
             5,
             Flow((0,), (2,)),
-            forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+            forwarding=ng.ForwardingModel(ng.ShortestPaths()),
         )
         with pytest.raises(TypeError, match="expected text"):
             PlacementQuery((spec,))

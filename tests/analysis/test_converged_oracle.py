@@ -3,7 +3,7 @@
 import pytest
 from netlab_model import DeliveredByPathCost
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph import Case, Flow, Outputs
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
@@ -35,11 +35,11 @@ def context(preset):
     "preset,totals",
     [
         (
-            t3api.ForwardingModel(t3api.CentralizedTE("optimized")),
+            ng.ForwardingModel(ng.CentralizedTE("optimized")),
             {(): (4, 1), ("b",): (3, 0), ("a|t|0",): (2, 0)},
         ),
         (
-            t3api.ForwardingModel(t3api.ShortestPaths(allocation="optimized")),
+            ng.ForwardingModel(ng.ShortestPaths(allocation="optimized")),
             {(): (2, 0), ("b",): (3, 0), ("a|t|0",): (2, 0)},
         ),
     ],
@@ -82,8 +82,7 @@ def test_each_case_uses_its_own_mask_and_native_support_with_minimum_cost(
                 residual,
                 nodes,
                 links,
-                preset
-                == t3api.ForwardingModel(t3api.ShortestPaths(allocation="optimized")),
+                preset == ng.ForwardingModel(ng.ShortestPaths(allocation="optimized")),
             )
             result = row.result
             assert result.delivered == expected_value
@@ -108,9 +107,7 @@ def test_each_case_uses_its_own_mask_and_native_support_with_minimum_cost(
             )
             assert result.by_source[0].delivered == expected_value
             assert isinstance(row.cost_distribution, DeliveredByPathCost)
-            if preset == t3api.ForwardingModel(
-                t3api.ShortestPaths(allocation="optimized")
-            ):
+            if preset == ng.ForwardingModel(ng.ShortestPaths(allocation="optimized")):
                 assert result.min_cut is None
             residual = [
                 remaining - used

@@ -2,7 +2,7 @@
 
 import pytest
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph import DirectedLink, Flow, ForwardingModel, ShortestPaths
 from ngraph.analysis.demands import scaled_expansion
 from ngraph.analysis.placement import PlacementQuery
@@ -22,7 +22,7 @@ def spec(volume=0.25, *, name="load"):
         f"{name}|0",
         volume,
         Flow((0,), (1,)),
-        forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+        forwarding=ng.ForwardingModel(ng.ShortestPaths()),
     )
 
 
@@ -61,7 +61,7 @@ def test_nested_expansion_uses_one_parent_round_then_declared_rr():
                     "nested|0",
                     10,
                     root,
-                    forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+                    forwarding=ng.ForwardingModel(ng.ShortestPaths()),
                 ),
             )
         },
@@ -122,13 +122,13 @@ def test_totals_above_2_53_are_summed_in_exact_units_not_physical_floats():
             "a",
             2**52,
             Flow((0,), (2,)),
-            forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+            forwarding=ng.ForwardingModel(ng.ShortestPaths()),
         ),
         Demand(
             "b",
             0.5,
             Flow((1,), (2,)),
-            forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+            forwarding=ng.ForwardingModel(ng.ShortestPaths()),
         ),
     )
     prep = prepare(network, demands={"d": demands}, units=UnitsSettings(0.5))

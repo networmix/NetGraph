@@ -1,6 +1,6 @@
 """Independent amount/label oracles and closed wire validation for native analyses."""
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph import Flow, Outputs
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
@@ -54,7 +54,7 @@ def test_capacity_all_amounts_arrays_cuts_and_requested_curve():
     assert (
         analysis.edges("min_cut")[0, 0]
         == analysis.edges("saturated_boundary")[0, 0]
-        == (t3api.DirectedLink(0, 0), t3api.DirectedLink(1, 0))
+        == (ng.DirectedLink(0, 0), ng.DirectedLink(1, 0))
     )
     report = analysis.cost_distribution()
     assert report.kind == "marginal_curve"

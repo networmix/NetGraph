@@ -4,7 +4,7 @@ from fractions import Fraction
 
 import pytest
 
-import ngraph as t3api
+import ngraph as ng
 import ngraph.analysis.controller as controller
 from ngraph.analysis.max_scale import MaxScaleQuery
 from ngraph.analysis.placement import PlacementQuery
@@ -127,7 +127,7 @@ def test_the_fixture_at_its_lossless_bound_in_every_scope():
                 "^DC_A$",
                 "^DC_B$",
                 150,
-                t3api.ForwardingModel(t3api.ShortestPaths()),
+                ng.ForwardingModel(ng.ShortestPaths()),
                 id="dc",
             ),
         ),

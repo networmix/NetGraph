@@ -1226,7 +1226,7 @@ def place(
                 )
             ordinary_ledger = ledger
             if plans_around_mesh:
-                # Account for the mesh traffic without turning T2 plans into holds.
+                # Account for the mesh traffic without turning distributed plans into reservations.
                 # The final lossy delivery still shares links across all rows.
                 left = available.copy()
                 for reading in deliver(

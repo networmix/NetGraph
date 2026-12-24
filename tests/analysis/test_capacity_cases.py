@@ -9,7 +9,7 @@ import netgraph_core as ngc
 import numpy as np
 import pytest
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph import Case, DirectedLink, Flow, InputError, InputTypeError, Outputs
 from ngraph.analysis import cases as case_module
 from ngraph.analysis.placement import PlacementQuery
@@ -18,7 +18,7 @@ from ngraph.model._typed_network import Network
 from ngraph.model.demand import Demand
 from tests.forwarding_inputs import OPTIMIZED
 from tests.prepared import MaxFlow, prepare_network
-from tests.prepared import prepare as t3api_prepare
+from tests.prepared import prepare as ng_prepare
 
 AB, BA = Flow((0,), (1,)), Flow((1,), (0,))
 OUTPUTS = ngc.OutputOptions(
@@ -167,14 +167,14 @@ def test_named_states_retire_and_masked_capacity_is_ignored(requested):
                     "d",
                     3,
                     Flow((0,), (1,)),
-                    forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+                    forwarding=ng.ForwardingModel(ng.ShortestPaths()),
                 ),
             )
         },
     )
     with pytest.raises(TypeError, match="unexpected keyword argument 'states'"):
         PlacementQuery("d", states=(requested,))
-    result = PlacementQuery("d").run(base, outputs=t3api.Outputs(forwarding=True))
+    result = PlacementQuery("d").run(base, outputs=ng.Outputs(forwarding=True))
     kept = result.outputs.forwarding[0]._run(
         cases=(Case(links=(1,), capacities={1: 5}),)
     )
@@ -237,13 +237,13 @@ def test_full_capacity_sensitive_rows_match_fixed_quantum_repreparation(workers)
             "d",
             16,
             Flow((0,), (1,)),
-            t3api.ForwardingModel(t3api.ShortestPaths(allocation="weighted")),
+            ng.ForwardingModel(ng.ShortestPaths(allocation="weighted")),
         )
-        return t3api_prepare(net, demands={"d": (row,)}, units=UnitsSettings(1))
+        return ng_prepare(net, demands={"d": (row,)}, units=UnitsSettings(1))
 
     base, reduced = build((10, 10)), build((6, 10))
     query = PlacementQuery("d")
-    flags = t3api.Outputs(
+    flags = ng.Outputs(
         edge_flows=True,
         residual=True,
         edge_reservations=True,

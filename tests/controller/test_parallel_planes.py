@@ -7,7 +7,7 @@ caps); integer lossless bounds are checked against the independent no-drop oracl
 import netgraph_core as ngc
 import pytest
 
-import ngraph as t3api
+import ngraph as ng
 from tests.controller.helpers import (
     delivered,
     demand,
@@ -21,7 +21,7 @@ from tests.controller.helpers import (
 )
 from tests.controller.test_tables import WCMP_SCOPE, wcmp_scope_tree
 
-ECMP = t3api.ForwardingModel(t3api.ShortestPaths())
+ECMP = ng.ForwardingModel(ng.ShortestPaths())
 
 
 def ebb_links(name, plane7_cost=1):
@@ -193,9 +193,7 @@ def test_s5_ecmp_versus_controller_and_s4_native_ecmp_at_q_1():
     assert delivered(ebb("S5", q=1))[0]["d|0|0"] == 3000
     assert native("S4", ECMP, 10000) == 3100
     assert (
-        native(
-            "S4", t3api.ForwardingModel(t3api.ShortestPaths(), admission="none"), 3100
-        )
+        native("S4", ng.ForwardingModel(ng.ShortestPaths(), admission="none"), 3100)
         == 3100
     )
 

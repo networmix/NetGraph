@@ -6,7 +6,7 @@ from fractions import Fraction
 import pytest
 from netlab_model import PlacementTotals
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph import Flow
 from ngraph.analysis.demands import scaled_expansion
 from ngraph.analysis.max_scale import MaxScaleQuery
@@ -18,7 +18,7 @@ from ngraph.results import ExpansionLeaf
 from tests.forwarding_inputs import declared
 from tests.prepared import prepare, run_scale
 
-TE = t3api.Mesh("te-16", 16, t3api.CentralizedTE("optimized", prefer_headroom=True))
+TE = ng.Mesh("te-16", 16, ng.CentralizedTE("optimized", prefer_headroom=True))
 
 
 def network():
@@ -41,7 +41,7 @@ def test_wholly_excluded_root_keeps_its_declared_reason(reason):
             "d|0",
             11,
             Unplaced(reason),
-            forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+            forwarding=ng.ForwardingModel(ng.ShortestPaths()),
         )
     )
     ds = prepared.rosters["d"]
@@ -77,14 +77,14 @@ def test_each_declaration_owns_its_exclusion_reason(first_reason):
         "d|0",
         4,
         Flow((0,), (1,)),
-        forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+        forwarding=ng.ForwardingModel(ng.ShortestPaths()),
     )
     second_reason = "filtered" if first_reason == "self_pair" else "self_pair"
     second = Demand(
         "d|1",
         6,
         Unplaced(second_reason),
-        forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+        forwarding=ng.ForwardingModel(ng.ShortestPaths()),
     )
     ds = prepared_demands(first, second).rosters["d"]
     assert [(d.id, d.base_id, d.nominal_units) for d in ds._demands] == [
@@ -131,7 +131,7 @@ def test_wholly_excluded_pooled_declaration_owns_no_pool_or_budget(admission, ex
         ((), 6, excluded)
     ]
     before, after = (
-        placement_query.run(p, workers=2, outputs=t3api.Outputs(edge_flows=True))
+        placement_query.run(p, workers=2, outputs=ng.Outputs(edge_flows=True))
         for p in (control, augmented)
     )
     assert before.delivered.tolist() == after.delivered.tolist()
@@ -161,7 +161,7 @@ def test_max_scale_nothing_offered_is_one_probe_with_accounting(kind):
         "zero",
         0,
         Flow((1,), (2,)),
-        forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+        forwarding=ng.ForwardingModel(ng.ShortestPaths()),
     )
     reason = (
         "filtered"
@@ -175,9 +175,7 @@ def test_max_scale_nothing_offered_is_one_probe_with_accounting(kind):
         if kind == "empty_groups"
         else Unplaced(reason)
     )
-    dead = Demand(
-        "dead", 6, root, forwarding=t3api.ForwardingModel(t3api.ShortestPaths())
-    )
+    dead = Demand("dead", 6, root, forwarding=ng.ForwardingModel(ng.ShortestPaths()))
     specs = {"zero": (live_zero,), "discarded_and_zero": (dead, live_zero)}.get(
         kind, (dead,)
     )
@@ -194,7 +192,7 @@ def test_max_scale_nothing_offered_is_one_probe_with_accounting(kind):
         "up_to",
     )
     assert result.history == (
-        t3api.MaxScaleProbe(
+        ng.MaxScaleProbe(
             0,
             Fraction(4),
             "feasible",
@@ -240,7 +238,7 @@ def test_max_scale_tiny_and_unreachable_traffic_still_offer_traffic():
                 "d",
                 volume,
                 Flow(source, target),
-                forwarding=t3api.ForwardingModel(t3api.ShortestPaths()),
+                forwarding=ng.ForwardingModel(ng.ShortestPaths()),
             ),
             network_=net,
         )

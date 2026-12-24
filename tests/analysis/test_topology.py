@@ -4,7 +4,7 @@ from dataclasses import FrozenInstanceError
 
 import pytest
 
-import ngraph as t3api
+import ngraph as ng
 from ngraph import Case, DirectedLink, Flow, SyntheticIngress
 from ngraph.analysis.cases import resolve_cases
 from ngraph.analysis.topology import _Ingress, _intersect_exclusions
@@ -106,8 +106,8 @@ def test_pool_attachments_at_q_2_minus_13_are_finite_and_inside_the_range():
         "d",
         150,
         Flow((0, 1), (2,)),
-        forwarding=t3api.Mesh(
-            "te-16", 16, t3api.CentralizedTE("optimized", prefer_headroom=True)
+        forwarding=ng.Mesh(
+            "te-16", 16, ng.CentralizedTE("optimized", prefer_headroom=True)
         ),
     )
     topology = prepare(
