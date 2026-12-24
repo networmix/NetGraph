@@ -203,17 +203,26 @@ def test_a_router_that_the_traffic_does_not_reach_needs_no_entry():
     assert delivered(result) == [8] * 5
 
 
-def test_a_soft_drain_can_make_the_next_hop():
+@pytest.mark.parametrize(
+    ("phases", "effect"),
+    [
+        ([{"drain": "soft"}], ""),
+        ([{"drain": "soft"}, {"after": 600, "effect": "down"}], " (soft)"),
+    ],
+)
+def test_a_soft_drain_can_make_the_next_hop(phases, effect):
     fields = {
         "metrics": {"sb": 2},
-        "maintenance": {"work": {"select": {"nodes": ["A"]}, "drain": "soft"}},
+        "maintenance": {"work": {"select": {"nodes": ["A"]}, "phases": phases}},
     }
     question = {"maintenance": {"work": {"any": 1}}}
     item = refusal({("S", "sa"): 3}, question=question, **fields)
-    assert "'sb' without failures during work: A" in item.message
+    assert f"'sb' without failures during work: A{effect}." in item.message
     # The healthy network is not a case of this question.
     _, result = answer({("S", "sb"): 3}, question=question, **fields)
-    assert delivered(result) == [8]
+    assert len(result.studies) == len(phases)
+    for study in result.studies:
+        assert [int(units) * result.q for units in study.delivered.ravel()] == [8]
 
 
 def test_parallel_links_are_separate_next_hops():

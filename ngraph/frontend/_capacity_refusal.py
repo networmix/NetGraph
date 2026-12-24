@@ -143,7 +143,8 @@ def missing_weight_refusal(
             down += f" and {len(causes) - 3} more"
         tasks = ", ".join(
             f"{plan}: {target if isinstance(target, str) else target['link']}"
-            for plan, _, target in request.states[study.state].tasks
+            + "".join(f" ({part})" for part in effect)
+            for plan, _, target, *effect in request.states[study.state].tasks
         )
         case = f" with {down} failed" if down else " without failures"
         case += f" during {tasks}" if tasks else ""

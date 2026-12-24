@@ -16,6 +16,10 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Limits by class**: read the lists of `{demands, limit}` that NetLab-Model now has for `max_loss`, `max_loss_ratio` and `max_delay`. The map from an address is gone from the language.
 - **Answers file**: With NetLab-Model 0.4.1, `ngraph run` writes `netlab-answers/6` if any case has `cause_weights`. Otherwise it writes `netlab-answers/2`. NetLab-Model 0.4.0 cannot open version 6. The other fields do not change. See [Find a case](docs/reference/answers.md#find-a-case).
 
+### Fixed
+
+- **Missing weight during work of several phases**: the refusal names the router, the link and the effect of the task, such as `during work: A (soft)`. It used to fail with a Python `ValueError`.
+
 ## [0.29.0] - 2026-12-23
 
 ### Added
