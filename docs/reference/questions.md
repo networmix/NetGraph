@@ -85,8 +85,8 @@ a full delay histogram.
 ## Keep traffic off selected elements
 
 Exclude `cheap` from the maximum-flow question. This leaves 10 Gb/s
-on `wide`. When `wide` fails, the study reads zero. The healthy reference
-still has 10 Gb/s because the exclusion applies there too.
+on `wide` in the healthy case, which is case 0. When `wide` fails, the
+study reads zero.
 
 ```python
 restricted = build_model({

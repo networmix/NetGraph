@@ -75,10 +75,10 @@ it also serves an answer that was saved earlier.
 Pairs can use the same capacity, so adding their maxima can overstate
 what the network can carry at once. For competing demands use placement.
 
-Read pair rates with `study.value("flow", case)`. The native reference keeps
-the question's exclusions but omits study failures and maintenance drains.
+Read pair rates with `study.value("flow", case)`. The question's exclusions
+apply in every case, also in the healthy one.
 The [exclusion example](questions.md#keep-traffic-off-selected-elements)
-shows a failed case with zero delivery and a healthy reference of 10.
+reads 10 in the healthy case and zero in the failed one.
 
 ## Failure cases
 
@@ -110,8 +110,8 @@ that shares it.
 directions for that traffic in placement and maximum scale. Other demands
 can still use them. If exclusions leave a demand with no permitted path,
 computed placement records the resulting loss in `lost_path_units`.
-On `max_flow`, the question's exclusion applies to every pair, including
-the healthy reference.
+On `max_flow`, the question's exclusion applies to every pair in every
+case.
 
 A last-resort preference cannot reopen an excluded element. A demand
 cannot exclude its own endpoints, including pool members. Computed WCMP
