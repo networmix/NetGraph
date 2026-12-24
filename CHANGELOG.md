@@ -3,38 +3,35 @@
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.30.0] - YYYY-MM-DD
 
-### Added
-
-- **Uncertain demand**: a placement question places every draw of the demand that NetLab-Model supplies as a case of its own, together with its failures. See [Draw uncertain demand](docs/reference/questions.md#draw-uncertain-demand).
-- **Paths laid for a forecast**: `ForwardingModel` and `Mesh` with centralized TE take `traffic_matrix` and `headroom`. With `forecast` the paths are computed once for each failure state, for the declared rates times `headroom`, and each case sends its own offers over them. See [Paths laid for a forecast](docs/reference/api.md#paths-laid-for-a-forecast).
-- **Loads of a scale search**: `Outputs(loads=True)` and `ngraph run --loads` keep the loads of each case at the scale that its search found. Read them with `study.loads(case, rows)` or under `scopes` in the answers file. The command used to refuse, and `frontend.run` without evidence left the loads out of the study.
+Placement questions can cover uncertain demand. Deliveries of LSP meshes after a failure can differ from those of 0.29.0, and `residual` of a `max_flow` question could be wrong there. NetGraph 0.30.0 needs NetLab-Model 0.5.0, where limits by class have a new form.
 
 ### Changed
 
-- **Limits by class**: read the lists of `{demands, limit}` that NetLab-Model now has for `max_loss`, `max_loss_ratio` and `max_delay`. The map from an address is gone from the language.
-- **Answers file**: `ngraph run` writes `netlab-answers/7`, and NetLab-Model opens no other version. Run the questions again to replace an older file. For a recorded table, a pair names its `destinations`, before `targets`, and `most_loaded_wires` gives the capacity before failures as `configured`, before `capacity`. See [Answers file](docs/reference/answers.md).
-- **Refusals**: the rule of a refusal for traffic that a recorded table cannot replay is `not-implemented`, before `release-1`.
-- **Large shared tunnel designs**: `plan`, `forwarding` and `cost_distribution` answer when the demands of one set ask for more than 2^63 - 1 units together, with the exact design. They used to refuse.
-- **Fractions in refusals**: a refused amount reads `got 1/2` and no longer `got Fraction(1, 2)`. A refusal of the type still shows the type. A capacity below the quantum reads `0.000000001` and no longer `1E-9`.
-- **Extra readings of `max_flow`**: `frontend.run` refuses `loads` and `forwarding`, which a maximum flow answer does not have. It refuses `calls` and `cost` unless `evidence=True`, the only place where they appear.
+- **Installation**: **BREAKING** Require `netgraph-core>=0.16.0,<0.17` and `netlab-model>=0.5.0,<0.6`.
+- **LSP meshes**: **BREAKING** `centralized_te` with a fixed number of tunnels can put other links into each tunnel, so delivery after a failure can change, and sometimes delivery without one. Run the questions that you compare again. See [the example](https://github.com/networmix/NetGraph-Core/blob/v0.16.0/docs/semantics.md#t2-the-controllers-equal-tunnels).
+- **Limits by class**: **BREAKING** `max_loss` and `max_delay` take a list of `{demands, limit}`. Write `max_loss: [{demands: gold, limit: 0}]` for `max_loss: {gold: 0}`.
+- **Answers file**: **BREAKING** `ngraph run` writes `netlab-answers/7`, and NetLab-Model 0.5.0 opens no other version. Run the questions of older files again. If your program reads the file, see which fields changed in the [changes of NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md).
+- **Native result of `max_flow`**: **BREAKING** `Result.native` is `None` for `max_flow`, and `ngraph.CapacityAnalysis` is gone. Read the studies that `netlab_model.attach` gives, such as `study.value("flow", 0)`. For calls and cost, use `frontend.run(request, outputs=Outputs(calls=True, cost=True), evidence=True)`.
+- **Installed forwarding**: **BREAKING** `ngraph run --forwarding` is gone, because an answers file cannot hold an installation. Use `Outputs(forwarding=True)` in Python without `evidence=True`. A `max_flow` question installs none and refuses it.
+- **Scale search in Python**: **BREAKING** `MaxScaleAnalysis.probes`, which was `None` for every question, is gone. Read `history` and `best`.
+- **Refusals**: **BREAKING** the rule `release-1` is now `not-implemented`.
+- **Large LSP meshes**: `plan`, `forwarding` and `cost_distribution` answer when the demands of one mesh ask for more than 2^63 - 1 units together between two nodes. They were refused.
+- **Groups that fail through a member**: answers of questions with `expand_groups: true` can change. See the [changes of NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md).
 
-### Removed
+### Added
 
-- **Native result of `max_flow`**: **BREAKING** `Result.native` is `None` for `max_flow`, and `ngraph.CapacityAnalysis` is gone. Read the studies from `netlab_model.attach`, such as `study.value("flow", 0)`.
-
-- **Forwarding on the command line**: `ngraph run --forwarding` is gone, because an answers file cannot hold an installation. Use `Outputs(forwarding=True)` in Python.
-- **Probes of a scale search**: `MaxScaleAnalysis.probes` is gone, and no question could fill it. Read `history` and `best`.
+- **Uncertain demand**: a placement question places each draw of the demand as a case of its own, together with its failures. See [Draw uncertain demand](docs/reference/questions.md#draw-uncertain-demand).
+- **Paths laid for a forecast**: `ForwardingModel` and `Mesh` with centralized TE take `traffic_matrix` and `headroom`. With `forecast` a placement computes the paths once for each failure state, for the mean demand times `headroom`, and each case sends its own offers over them. A scale search still computes them for each scale. See [Paths laid for a forecast](docs/reference/api.md#paths-laid-for-a-forecast).
+- **Loads of a scale search**: `ngraph run --loads` and `Outputs(loads=True)` keep the loads of each case at the scale that its search found. Read them with `study.loads(case, rows)`, or under `scopes` in the answers file.
 
 ### Fixed
 
-- **Missing weight during work of several phases**: the refusal names the router, the link and the effect of the task, such as `during work: A (soft)`. It used to fail with a Python `ValueError`.
-- **Residual capacity of `max_flow`**: with a drain that raises a metric, `residual` could show capacity on a failed link and none on a working one. It now reads 0 exactly on the directions that the case removes.
-- **Link capacity in `ngraph inspect`**: the hierarchy counts a link by the mean of its two directions, as the network statistics do. It used to count only the direction from the first end.
-- **Decimals in `ngraph inspect`**: the numbers no longer depend on the decimal context of the program that calls the command.
-- **Residual capacity with closed transit**: the `residual` of a `max_flow` pair reads 0 at routers that do not carry its transit traffic. It used to show their free capacity, unless a failure of the case dropped traffic.
-- **Saturated boundary of `max_flow`**: `saturated_boundary_edges` is empty for a source that a drain or a failure removes, also when another failure drops traffic. It used to fail with a Python `ValueError`.
+- **`residual` of `max_flow`** was wrong in two cases. If a drain raised a metric, it could show capacity on a failed link and none on a working one. If routers of the network carry no transit traffic for a pair, it showed their free capacity. Run questions again if you read `residual`.
+- **`saturated_boundary_edges` of `max_flow`** failed with a `ValueError` if a drain or a failure removed the source and another failure dropped traffic. It is now empty for such a source.
+- **Link capacity in `ngraph inspect`**: the hierarchy counted only the direction from the first end of a link. It now takes the mean of both directions, as the statistics do.
+- **Numbers in `ngraph inspect`** no longer depend on the `decimal` context of a Python program that calls the command.
 
 ## [0.29.0] - 2026-12-23
 

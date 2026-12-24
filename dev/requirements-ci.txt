@@ -1,2 +1,2 @@
 -r requirements-model.txt
-netgraph-core==0.15.0
+netgraph-core==0.16.0
