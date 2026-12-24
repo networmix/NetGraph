@@ -699,6 +699,7 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
                     assert caps is not None and case_loads is not None
                     fullest.append(_fullest(request, bound, caps, case_loads))
                 if loads is not None and scoped is not None:
+                    assert case_loads is not None
                     loads[i] = case_loads
                     scoped.add(i, result, local)
                 for j, (pos, masked) in enumerate(zip(positions, excused, strict=True)):
