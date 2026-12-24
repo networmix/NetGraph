@@ -664,7 +664,7 @@ from `end_b`, in the model's unit of rate.
 **Raises**
 
 - `ngraph.InputError` for an invalid quantum or a positive capacity below it.
-- `ngraph.InputError` for a row in `capacities` that `link_rows` lacks.
+- `ngraph.InputError` for a noninteger row in `capacities`, or one `link_rows` lacks.
 - `ngraph.InputError` for a row in `capacities` that is given twice.
 - `ngraph.InputError` for a new capacity that is negative or not finite.
 

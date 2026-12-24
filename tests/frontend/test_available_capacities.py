@@ -195,6 +195,9 @@ def test_the_unit_is_checked_against_the_new_capacity():
     ("pairs", "place", "message"),
     [
         ([(999, 10)], (0, 0), "999"),
+        ([(False, 10)], (0, 0), "expected an integer.*False"),
+        ([(0, 10), (True, 10)], (1, 0), "expected an integer.*True"),
+        ([(1 + 0j, 10)], (0, 0), "expected an integer"),
         ([(0, 10), (1, -1)], (1, 1), "-1"),
         ([(0, math.nan)], (0, 1), "nan"),
         ([(0, math.inf)], (0, 1), "inf"),

@@ -18,7 +18,7 @@ from numpy.typing import NDArray
 
 from ngraph._errors import InputError
 from ngraph.analysis.units import _capacity_units, validate_resolution
-from ngraph.utils.values import Number, physical_amount
+from ngraph.utils.values import Number, integer, physical_amount
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +72,7 @@ def available_capacities(
     **Raises**
 
     - `ngraph.InputError` for an invalid quantum or a positive capacity below it.
-    - `ngraph.InputError` for a row in `capacities` that `link_rows` lacks.
+    - `ngraph.InputError` for a noninteger row in `capacities`, or one `link_rows` lacks.
     - `ngraph.InputError` for a row in `capacities` that is given twice.
     - `ngraph.InputError` for a new capacity that is negative or not finite.
     """
@@ -82,7 +82,8 @@ def available_capacities(
     rows = network.link_rows
     positions = {int(row): i for i, row in enumerate(rows)}
     installed: dict[int, Fraction] = {}
-    for i, (row, value) in enumerate(capacities):
+    for i, (given, value) in enumerate(capacities):
+        row = integer(given, ("capacities", i, 0))
         if row not in positions:
             raise InputError(
                 ("capacities", i, 0), "expected the row of a forwarding link", row
