@@ -8,10 +8,13 @@ InputPath: TypeAlias = tuple[str | int, ...]
 """An argument followed by field names, mapping keys and sequence positions."""
 
 
+def _clipped(text: str) -> str:
+    return text if len(text) <= 60 else text[:57] + "..."
+
+
 def shown(value: object) -> str:
     """Render a value in at most sixty characters."""
-    rendered = repr(value)
-    return rendered if len(rendered) <= 60 else rendered[:57] + "..."
+    return _clipped(repr(value))
 
 
 def path_label(path: InputPath) -> str:
@@ -29,7 +32,14 @@ class InputError(ValueError):
         self.reason = reason
         self.value = value
         location = f"{path_label(path)}: " if path else ""
-        super().__init__(f"{location}{reason}, got {shown(value)}")
+        super().__init__(f"{location}{reason}, got {self._got}")
+
+    @property
+    def _got(self) -> str:
+        """The value as a message shows it, with a fraction as a number."""
+        if isinstance(self.value, Fraction):
+            return _clipped(str(self.value))
+        return shown(self.value)
 
     def __reduce__(self) -> tuple[type["InputError"], tuple[object, ...]]:
         return type(self), (self.path, self.reason, self.value)
@@ -37,6 +47,11 @@ class InputError(ValueError):
 
 class InputTypeError(InputError, TypeError):
     """An input refusal caused by a value of the wrong Python type."""
+
+    @property
+    def _got(self) -> str:
+        """The value with its type, which is what the refusal is about."""
+        return shown(self.value)
 
 
 class _SubQuantumCapacityError(InputError):

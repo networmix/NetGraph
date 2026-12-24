@@ -33,7 +33,6 @@ from ngraph._errors import (
     _PlacementCostRefusal,
     _SubQuantumCapacityError,
 )
-from ngraph._errors import shown as _shown
 from ngraph.analysis.capacity import CapacityQuery as _CapacityQuery
 from ngraph.analysis.capacity import max_flows as _max_flows
 from ngraph.analysis.cases import Case as _Case
@@ -247,7 +246,7 @@ def _engine_refusal(
     site: _Place,
     element: str,
 ) -> _Refused:
-    message = f"{error.reason}, got {_shown(error.value)}"
+    message = f"{error.reason}, got {error._got}"
     rule = (
         "rule-refused"
         if isinstance(error, _ForwardingRestrictionRefusal)

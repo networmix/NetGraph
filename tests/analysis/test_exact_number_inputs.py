@@ -225,6 +225,7 @@ def test_public_input_errors_pickle(step, kind, path, value):
     if kind is UnitRangeError:
         assert error.q == Fraction(1) and error.units == LIMIT
         assert "2^62" in error.reason
+        assert str(error).endswith(", got 9223372036854775807/2")
         assert placed(1, 1).reference_request_units == 1
 
 
