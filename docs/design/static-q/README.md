@@ -7,7 +7,7 @@ from many equal splits can land on the same bottleneck. A local bound
 at each split misses this effect. Counting all possible splits gives a
 common budget for the question's failure cases, even when routes change.
 
-In the [`fanin50` fixture](scenarios/fanin50.yml), 50 sources divide traffic among three spines. Each spine
+In the `fanin50` example, 50 sources divide traffic among three spines. Each spine
 can carry 1. A local bound selects `q = 2^-10` and admits 3,024 units
 (2.953125) against a fluid capacity of 3. The [static count](#the-selector)
 gives `q = 2^-17` and 393,172 units (about 2.99966).
@@ -56,8 +56,7 @@ also needs the [assumptions of the proof](PROOFS.md).
 ## Selector checks
 
 The [independent reference](reference.py) tests the count on a separate
-mathematical model with binary64 inputs and half-up rounding. The YAML
-files in `scenarios/` are fixtures for that comparison. For runnable
+mathematical model with binary64 inputs and half-up rounding. For runnable
 NetLab-Model input, see the [tutorial](../../getting-started/tutorial.md).
 
 The half-up conversion error is at most `q/2`, so the reference uses an
@@ -123,10 +122,3 @@ The independent DC-BB calculation reads the
 [compressed fixture](scenarios/dcbb12.yml.gz) changes, verify the expanded
 node and link order, capacities and costs before updating the digests in
 `examples.py`. Hash the decompressed YAML and the compressed graph.
-
-For the optional `ngraph` comparison, put this directory under
-`docs/design/static-q/` in a NetGraph 0.26.0 checkout. From the checkout
-root, activate a virtual environment and run
-`python -m pip install -e . 'netgraph-core==0.12.0'`. Then run
-`python -B docs/design/static-q/examples.py ngraph`. This mode checks the
-half-up fixtures.

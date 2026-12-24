@@ -1,6 +1,0 @@
-# One link of 1.00015 and a traffic-engineered maximum flow.
-network:
-  nodes: {A: {}, B: {}}
-  links: [{source: A, target: B, capacity: 1.00015}]
-workflow:
-  - {type: MaxFlow, name: cap, source: ^A$, target: ^B$}
