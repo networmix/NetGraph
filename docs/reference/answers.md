@@ -57,7 +57,7 @@ Check for a failure diagnostic before reading measurements.
 | --- | --- |
 | Computed `placement` | `demands` for totals per demand, `rows` for individual flows, `scopes` for losses and requested loads by domain or mesh. |
 | `max_flow` | `pairs` for independent endpoint pairs. |
-| `max_scale` | `scale` and `history`, plus `rows` and `totals` for the winning placement, if any. |
+| `max_scale` | `scale` and `history`, plus `rows`, `totals` and requested loads in `scopes` for the winning placement, if any. |
 | Recorded table | `table`, `digest_check`, `pairs`, `most_loaded_wires` and `edge_flows`. |
 
 A placement with bounds includes `verdict` and `violations` on the answer.

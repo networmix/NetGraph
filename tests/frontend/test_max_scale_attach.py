@@ -176,6 +176,72 @@ def test_diamond_factor_never_hides_an_offer_remainder(resolution):
         assert not next_probe.totals.feasible
 
 
+def test_loads_of_each_case_are_those_of_a_placement_at_its_scale():
+    nodes = {name: {} for name in "abcxyz"}
+    shortest = {"routing": "shortest_paths"}
+    question = {"demands": "**", "failures": "one"}
+    model = build_model(
+        {
+            "units": {"resolution": 1},
+            "network": {
+                "nodes": nodes,
+                "links": {
+                    "ab": {"ends": ["a", "b"], "capacity": 10},
+                    "ac": {"ends": ["a", "c"], "capacity": 6},
+                    "bc": {"ends": ["b", "c"], "capacity": 6, "metric": 2},
+                    "xy": {"ends": ["x", "y"], "capacity": 12},
+                },
+            },
+            "domains": {
+                "left": {"nodes": ["a", "b", "c"], "forwarding": shortest},
+                "right": {"nodes": ["x", "y"], "forwarding": shortest},
+            },
+            "demands": {
+                "ab": {"source": "a", "destination": "b", "rate": 2},
+                "xy": {"source": "x", "destination": "y", "rate": 2},
+            },
+            "failures": {"one": {"links": ["ab", "xy"], "any": 1}},
+            "questions": {
+                "most": {"type": "max_scale", "resolution": 1, "up_to": 9} | question,
+                "fixed": {"type": "placement"} | question,
+            },
+        }
+    )
+    request = ask(model, "most")
+    result = frontend.run(
+        request, workers=1, outputs=ng.Outputs(loads=True), evidence=True
+    )
+    answer = attach(model, request, result)
+    (study,) = answer.studies
+    # Healthy, ab fits 5 times. Without it, the path over c fits 3 times.
+    assert [study.value("scale", case) for case in range(3)] == [5, 3, None]
+    rows = tuple(map(int, request.network.link_rows))
+    fixed = ask(model, "fixed")
+    for case, scale in enumerate((5, 3)):
+        at_scale = replace(fixed, scale=scale)
+        placed = attach(
+            model,
+            at_scale,
+            frontend.run(at_scale, workers=1, outputs=ng.Outputs(loads=True)),
+        )
+        for scope in study.scopes:
+            assert study.loads(case, rows, scope=scope) == placed.studies[0].loads(
+                case, rows, scope=scope
+            )
+    assert study.loads(1, rows, scope=("domain", "left"))[1] == {0: 6, 2: 0}
+    with pytest.raises(ValueError, match="case 2 has no scale"):
+        study.loads(2, rows)
+
+    versions = {name: version(name) for name in ("ngraph", "netgraph-core")}
+    document = project_answers(model, (answer,), versions=versions)
+    cases = document["answers"][0]["result"]["studies"][0]["cases"]
+    left, right = cases[0]["scopes"]
+    assert left["scope"] == {"kind": "domain", "address": "left"}
+    assert left["loads"]["ab"] == {"a": 10, "b": 0}
+    assert right["loads"]["xy"] == {"x": 10, "y": 0}
+    assert "scopes" not in cases[2]
+
+
 def test_down_ends_are_excused_in_scale_but_drains_and_drops_are_not():
     model = build_model(
         {

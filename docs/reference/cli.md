@@ -52,7 +52,7 @@ question.
 | To see | Use |
 | --- | --- |
 | Directed traffic for each placement row or capacity pair | `--edge-flows` |
-| Placement loads by domain or mesh | `--loads`. For `max_flow` or `max_scale`, use `--edge-flows` instead. |
+| Loads by domain or mesh, for a placement or at the scale that a search found | `--loads`. For `max_flow`, use `--edge-flows` instead. |
 | Delivered units by path cost, or marginal costs for capacity | `--cost-distribution` |
 | Delivered units by one-way delay | `--delay-distribution` |
 

@@ -54,6 +54,7 @@ from ngraph.frontend._outputs import (
     _native_node_rows,
 )
 from ngraph.frontend._placement_reader import (
+    ScopeLoads,
     _accounting,
     _conditions,
     placement_result,
@@ -725,6 +726,11 @@ def _max_scale_result(request, bound, query, outputs, workers, *, evidence=False
             if value.failure is not None
         }
         empty = _read_only(_np.zeros((len(values), 0), dtype=_np.int64))
+        loads = ScopeLoads(request, len(values)) if outputs.loads else None
+        if loads is not None:
+            for i, value in enumerate(values):
+                if value.best is not None:
+                    loads.add(i, value.best, 0)
         studies.append(
             _ResultStudy(
                 study.name,
@@ -749,6 +755,7 @@ def _max_scale_result(request, bound, query, outputs, workers, *, evidence=False
                     else search_evidence(edges, value, outputs, detailed=evidence)
                     for value in values
                 ),
+                **({} if loads is None else loads.fields()),
             )
         )
     return _Result(request.token, bound.q, tuple(studies), native=tuple(native))
@@ -792,8 +799,6 @@ def _check_outputs(request: _Request, outputs: Outputs, evidence: bool) -> None:
                 refused[name] = "for a maximum flow without evidence", None
     elif evidence:
         refused["forwarding"] = "as a document reading", None
-        if request.type == "max_scale":
-            refused["loads"] = "for a scale search", "edge_flows"
     for name, (reason, instead) in refused.items():
         if getattr(outputs, name):
             raise _OutputRefusal(name, reason, instead)

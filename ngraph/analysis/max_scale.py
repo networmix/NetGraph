@@ -19,7 +19,7 @@ from ngraph._errors import (
 )
 from ngraph.analysis.cases import Case, check_case_sequence
 from ngraph.analysis.demands import _SearchRosters, query_roster, roster_reference
-from ngraph.analysis.flow_results import _DEFAULT_OUTPUTS, Outputs, PlacementAnalysis
+from ngraph.analysis.flow_results import Outputs, PlacementAnalysis
 from ngraph.analysis.next_hops import check_next_hops, roster_flows
 from ngraph.analysis.placement import (
     Forwarding,
@@ -283,6 +283,8 @@ def _search(
     delivery: Case | None,
     search_rosters: _SearchRosters,
 ) -> MaxScaleAnalysis:
+    # Loads come with each trial, so that they need no other placement.
+    probed = Outputs(loads=outputs.loads)
     history: list[MaxScaleProbe] = []
     by_index: dict[int, MaxScaleProbe] = {}
     best: PlacementAnalysis | None = None
@@ -334,7 +336,7 @@ def _search(
         scale = index * step
         number = len(history)
         try:
-            placed, in_source = place(scale, _DEFAULT_OUTPUTS)
+            placed, in_source = place(scale, probed)
         except UnitRangeError as error:
             capacity_sum = isinstance(error, _CapacitySumRangeError)
             refusal = RangeRefusal(
@@ -449,7 +451,7 @@ def _search(
         assert outcome in ("infeasible", "range")
         reason = "offer_range" if outcome == "range" else "resolution"
     best_probe = None if chosen is None else chosen.index
-    if outputs != _DEFAULT_OUTPUTS and best is not None:
+    if outputs != probed and best is not None:
         best, _ = place(best.scale, outputs)
     return MaxScaleAnalysis(
         None if chosen is None else chosen.scale,

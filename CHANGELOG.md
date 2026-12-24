@@ -9,6 +9,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Uncertain demand**: a placement question places every draw of the demand that NetLab-Model supplies as a case of its own, together with its failures. See [Draw uncertain demand](docs/reference/questions.md#draw-uncertain-demand).
 - **Paths laid for a forecast**: `ForwardingModel` and `Mesh` with centralized TE take `traffic_matrix` and `headroom`. With `forecast` the paths are computed once for each failure state, for the declared rates times `headroom`, and each case sends its own offers over them. See [Paths laid for a forecast](docs/reference/api.md#paths-laid-for-a-forecast).
+- **Loads of a scale search**: `Outputs(loads=True)` and `ngraph run --loads` keep the loads of each case at the scale that its search found. Read them with `study.loads(case, rows)` or under `scopes` in the answers file. The command used to refuse, and `frontend.run` without evidence left the loads out of the study.
 
 ### Changed
 

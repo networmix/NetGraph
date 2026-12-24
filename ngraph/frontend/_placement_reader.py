@@ -544,6 +544,30 @@ def _case_outputs(link_rows, case_count, positions, readings, failures):
     return CaseOutputs(case_count, **dense, **readings, failures=failures)
 
 
+class ScopeLoads:
+    """The loads of each case by forwarding scope, link and sending end."""
+
+    def __init__(self, request, case_count):
+        self._scopes = request.scope_keys
+        self._index = {key: i for i, key in enumerate(self._scopes)}
+        links = len(request.network.link_rows)
+        self._units = np.zeros((case_count, len(self._scopes), links, 2), np.int64)
+
+    def add(self, case, native, at):
+        loads = native.outputs.scope_loads
+        assert loads is not None
+        for i, scope in enumerate(native.scopes):
+            self._units[case, self._index[_scope_key(scope)]] = loads[at, i]
+
+    def fields(self):
+        """The fields of `ResultStudy` that hold the loads."""
+        return {
+            "scope_from_a": _read_only(self._units[..., 0]),
+            "scope_from_b": _read_only(self._units[..., 1]),
+            "load_scopes": self._scopes,
+        }
+
+
 def scale_outputs(request, bound, analyses, outputs, failures):
     best = next((value.best for value in analyses if value.best is not None), None)
     if best is None:
@@ -595,8 +619,6 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
     healthy = None
     replay_delay = _unsupported_delay(request, _INSTALLED_DELAY_REASON)
 
-    scopes = request.scope_keys
-    scope_index = {key: i for i, key in enumerate(scopes)}
     for study, cases, batches, first in _projection(
         request, bound, query, outputs, workers
     ):
@@ -611,11 +633,7 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
         loads = (
             np.zeros((len(cases), link_count, 2), dtype=np.int64) if public else None
         )
-        scoped = (
-            np.zeros((len(cases), len(scopes), link_count, 2), dtype=np.int64)
-            if public
-            else None
-        )
+        scoped = ScopeLoads(request, len(cases)) if public else None
         leaf_values = np.zeros((5, len(cases), len(request.leaves)), dtype=np.int64)
         totals = np.zeros((5, len(cases), len(request.demands.rows)), dtype=np.int64)
         fullest, delay_within = [], []
@@ -681,15 +699,8 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
                     assert caps is not None and case_loads is not None
                     fullest.append(_fullest(request, bound, caps, case_loads))
                 if loads is not None and scoped is not None:
-                    assert (
-                        case_loads is not None
-                        and result.outputs.scope_loads is not None
-                    )
                     loads[i] = case_loads
-                    for j, scope in enumerate(result.scopes):
-                        scoped[i, scope_index[_scope_key(scope)]] = (
-                            result.outputs.scope_loads[local, j]
-                        )
+                    scoped.add(i, result, local)
                 for j, (pos, masked) in enumerate(zip(positions, excused, strict=True)):
                     assert caps is not None
                     reference = int(result._offered[local, j])
@@ -764,12 +775,10 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
                 state=study.state,
                 fullest=tuple(fullest) if request.max_utilization is not None else None,
                 delay_within=tuple(delay_within) if request.delay_bounds else None,
-                scope_from_a=None if scoped is None else _read_only(scoped[..., 0]),
-                scope_from_b=None if scoped is None else _read_only(scoped[..., 1]),
-                load_scopes=scopes if public else (),
                 leaves=request.leaves,
                 leaf_amounts=dict(zip(_NAMES, leaf_values, strict=True)),
                 evidence=None if case_evidence is None else tuple(case_evidence),
+                **({} if scoped is None else scoped.fields()),
             )
         )
     if healthy is None:

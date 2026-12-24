@@ -176,7 +176,6 @@ def test_evidence_rejects_non_boolean(scale_model):
     [
         ("scale", "forwarding", "as a document reading"),
         ("flow", "loads", "for independent capacity pairs; use --edge-flows"),
-        ("scale", "loads", "for a scale search; use --edge-flows"),
     ],
 )
 def test_evidence_path_keeps_publication_refusals(
