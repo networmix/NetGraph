@@ -2,6 +2,7 @@
 
 import json
 import os
+from decimal import ROUND_DOWN, Inexact, localcontext
 from pathlib import Path
 
 import pytest
@@ -803,6 +804,19 @@ network:
     assert "site  2 nodes  1 internal link  5 Gb/s  1 external link  1.5 Gb/s" in output
     assert "<root>  3 nodes  2 internal links  6.5 Gb/s" in output
     assert "2 links  6.5 Gb/s link capacity" in output
+
+
+def test_inspect_does_not_depend_on_the_caller_decimal_context(model, capsys):
+    model.write_text("""\
+network:
+  nodes: {A: {}, B: {}}
+  links: {ab: {ends: [A, B], capacity: 0.1234567890123456}}
+""")
+    with localcontext() as context:
+        context.rounding = ROUND_DOWN
+        context.traps[Inexact] = True
+        main(["inspect", str(model), "--quiet"])
+    assert "1 internal link  0.123456789012346 Gb/s" in capsys.readouterr().out
 
 
 def test_inspect_formats_decimals_consistently(model, capsys):

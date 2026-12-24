@@ -1,7 +1,7 @@
 """Render an inspection of the model's resolved tables."""
 
 from collections import defaultdict
-from decimal import Decimal, localcontext
+from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from fractions import Fraction
 from pathlib import Path
 from typing import cast
@@ -29,8 +29,7 @@ def _decimal(value: int | float | Fraction) -> str:
     if isinstance(value, Fraction):
         if value.denominator == 1:
             return str(value.numerator)
-        with localcontext() as context:
-            context.prec = 15
+        with localcontext(Context(prec=15, rounding=ROUND_HALF_EVEN)):
             decimal = Decimal(value.numerator) / Decimal(value.denominator)
             return format(decimal.normalize(), "g")
     if isinstance(value, int):
