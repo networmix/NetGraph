@@ -23,6 +23,7 @@ from ngraph.analysis.cases import (
 )
 from ngraph.analysis.delays import _DelayGroups
 from ngraph.analysis.demands import (
+    _SearchRosters,
     controller_refusal,
     query_roster,
     rebind_roster,
@@ -53,6 +54,7 @@ from ngraph.analysis.meshes import (
     controlled_design_error,
     controlled_plan,
     controlled_sets,
+    unassigned_units,
 )
 from ngraph.analysis.meshes import (
     deliver as _deliver,
@@ -70,6 +72,7 @@ from ngraph.analysis.topology import (
 from ngraph.analysis.workers import (
     Workers,
     checked_workers,
+    finished_cases,
     resolve_workers,
     schedule_cases,
 )
@@ -81,12 +84,14 @@ from ngraph.model.demand import (
     PinnedDAG,
     PinnedRoutes,
     WCMPController,
+    native_admission,
 )
 from ngraph.results import ExpansionAccounting, Leaf, ResolvedDemand, Roster
-from ngraph.utils.values import Number, physical_amount
+from ngraph.utils.values import Number, as_fraction, physical_amount
 from ngraph.utils.values import address_order as _address
 
 if TYPE_CHECKING:
+    from ngraph.analysis.flow_results import TunnelPlan
     from ngraph.analysis.preparation import Prepared
 
 
@@ -418,7 +423,15 @@ def _place(
     search_rosters=None,
     delay_groups: _DelayGroups | None = None,
     check_weights=True,
+    offers: Sequence[Sequence[Number]] | None = None,
+    case_offers: _CaseOffers | None = None,
 ):
+    """Place the query's roster on every case.
+
+    `offers` gives each case its own offer of every demand, in declaration order.
+    Pass one `case_offers` to all calls that place the same query, so that they
+    share graphs and the paths laid for the forecast.
+    """
     workers = _run_options(outputs, workers)
     check_case_sequence(cases)
     roster = query_roster(prepared, query.demands)
@@ -457,11 +470,31 @@ def _place(
         accounting,
     )
     terminal_pools = _terminal_pools(roster)
-    jobs = _placement_cases(topology, cases, roster, terminal_pools)
+    if offers is not None or _forecast(roster):
+        if case_offers is None:
+            case_offers = _CaseOffers(prepared, query)
+        if offers is None:
+            offers = (case_offers.rates,) * len(cases)
+    jobs = _placement_cases(
+        topology, cases, roster, terminal_pools, use_ingress_offers=offers is None
+    )
     if check_weights:
         check_next_hops(topology, jobs, roster_flows(roster))
 
     def evaluated(executor):
+        if offers is not None:
+            assert case_offers is not None
+            yield from case_offers.evaluate(
+                work,
+                jobs,
+                offers,
+                terminal_pools,
+                outputs,
+                delay_groups,
+                workers,
+                executor,
+            )
+            return
         for variant, group in case_groups(
             topology,
             jobs,
@@ -506,6 +539,177 @@ def _place(
             tuple(job.record.pattern for job in jobs),
             evaluated(executor),
         )
+
+
+def _forecast(roster) -> bool:
+    return any(
+        parent.policy.traffic_matrix == "forecast"
+        for parent in roster._expansion_template
+    )
+
+
+@dataclass(frozen=True)
+class _Laid:
+    """The paths of one row, computed for the forecast in one failure state."""
+
+    program: ngc.ForwardingProgram
+    plan: TunnelPlan | None
+    ingress: tuple[int, ...]
+
+
+class _CaseOffers:
+    """Place each case's own offer. Cases share graphs and the paths of a failure state."""
+
+    def __init__(self, prepared: Prepared, query: PlacementQuery):
+        roster = query_roster(prepared, query.demands)
+        parents = roster._expansion_template
+        scale = as_fraction(query.scale)
+        self.roster = roster
+        self.rosters = _SearchRosters(prepared, roster)
+        self.rates = tuple(
+            as_fraction(parent.physical_volume) * scale for parent in parents
+        )
+        self.planned = self._units(
+            tuple(
+                rate * as_fraction(parent.policy.headroom)
+                for rate, parent in zip(self.rates, parents, strict=True)
+            )
+        )
+        self.forecast = tuple(
+            row.forwarding.traffic_matrix == "forecast" for row in roster.leaves
+        )
+        # Admission control on paths laid for the same offer changes nothing.
+        self.controlled = all(
+            row.forwarding.admission == "controlled"
+            for row, forecast in zip(roster.leaves, self.forecast, strict=True)
+            if forecast
+        )
+        self.laid: dict[tuple[int, Case], tuple[_Laid | None, ...] | _Evaluation] = {}
+
+    def _units(self, rates: Sequence[Number]) -> tuple[int, ...]:
+        """What each row offers when the demands offer these rates."""
+        amounts, _ = scaled_expansion(self.roster, 1, self.rosters.prepared.q, rates)
+        return tuple(amounts[row.id] for row in self.roster._demands)
+
+    def evaluate(
+        self,
+        work,
+        jobs,
+        offers,
+        terminal_pools,
+        outputs,
+        delay_groups,
+        workers,
+        executor,
+    ):
+        """Yield the position and evaluation of every case."""
+        graphs: dict[int, tuple[_Topology, list[int]]] = {}
+        for i, rates in enumerate(offers):
+            topology = self.rosters.at_scale(1, rates)._topology
+            assert topology is not None
+            graphs.setdefault(topology.graph.uid(), (topology, []))[1].append(i)
+        for topology, positions in graphs.values():
+            for variant, group in case_groups(
+                topology,
+                tuple(jobs[i] for i in positions),
+                terminal_pools,
+                variant_for=self.rosters.case,
+            ):
+                items = tuple(
+                    (
+                        positions[at],
+                        job,
+                        replace(work, reference=self._units(offers[positions[at]])),
+                    )
+                    for at, job in group
+                )
+                yield from self._evaluate_group(
+                    items,
+                    self.rosters.bind(variant),
+                    variant,
+                    outputs,
+                    delay_groups,
+                    workers,
+                    executor,
+                )
+
+    def _evaluate_group(
+        self, items, bound, variant, outputs, delay_groups, workers, executor
+    ):
+        uid = variant.graph.uid()
+
+        def needs_paths(units):
+            return any(self.forecast) and not (
+                self.controlled and units == self.planned
+            )
+
+        states = {}
+        for _, job, work in items:
+            key = uid, job.record.pattern
+            if needs_paths(work.reference) and key not in self.laid:
+                states[key] = job, replace(work, reference=self.planned)
+        lay = partial(self._lay, bound, variant, outputs)
+        keys = tuple(states)
+        for i, laid in finished_cases(tuple(states.values()), lay, workers, executor):
+            self.laid[keys[i]] = laid
+
+        def solve(item):
+            _, job, work = item
+            laid = None
+            if needs_paths(work.reference):
+                laid = self.laid[uid, job.record.pattern]
+                if isinstance(laid, _Evaluation):
+                    return laid
+            return _compute_case(
+                work,
+                bound,
+                variant,
+                job,
+                outputs=outputs,
+                delay_groups=delay_groups,
+                laid=laid,
+            )
+
+        for i, result in finished_cases(items, solve, workers, executor):
+            yield items[i][0], result
+
+    def _lay(self, bound, variant, outputs, item):
+        """Compute the paths of one failure state, or return its failed evaluation."""
+        job, work = item
+        planned = _compute_case(
+            work,
+            bound,
+            variant,
+            job,
+            outputs=Outputs(forwarding=True, plan=outputs.plan),
+            laying=True,
+        )
+        if planned.failure is not None:
+            return planned
+        laid: list[_Laid | None] = [None] * len(self.forecast)
+        for group, installed in zip(
+            work.groups, planned.forwarding._installations, strict=True
+        ):
+            if not isinstance(installed, _CapturedPriority):
+                continue
+            for i, program, ingress in zip(
+                group, installed.programs, installed._ingresses, strict=True
+            ):
+                if not self.forecast[i]:
+                    continue
+                row = self.roster.leaves[i]
+                if isinstance(row.forwarding, Mesh) and len(row.flow.destinations) > 1:
+                    names = variant._public_names
+                    raise InputError(
+                        ("demands", row.demand, *row.branch, "destinations"),
+                        f"mesh {row.forwarding.name} lays its LSPs for a forecast, and "
+                        "Core cannot keep how the forecast split one demand between "
+                        "several tails. Ask for the tails as separate demands",
+                        tuple(names[node] for node in row.flow.destinations),
+                    )
+                assert program is not None
+                laid[i] = _Laid(program, planned.rows[i].mesh_plan, ingress)
+        return tuple(laid)
 
 
 def remove_policies(policies: Sequence[ngc.FlowPolicy]) -> None:
@@ -659,7 +863,21 @@ def _entries(roster, topology, mask, job, marks):
     return tuple(entries), caps
 
 
-def _compute_case(work, roster, topology, job, *, outputs, delay_groups=None):
+def _compute_case(
+    work,
+    roster,
+    topology,
+    job,
+    *,
+    outputs,
+    delay_groups=None,
+    laid: tuple[_Laid | None, ...] | None = None,
+    laying=False,
+):
+    """Place one case, on the `laid` paths where a row has them.
+
+    `laying` computes the paths for a forecast, so its priorities are controlled.
+    """
     graph = topology.graph
     mask = _intersect_exclusions(topology, job.nodes, job.edges)
     marks = mark_mask(graph, mask, job.marks)
@@ -681,7 +899,10 @@ def _compute_case(work, roster, topology, job, *, outputs, delay_groups=None):
     unassigned = [0] * len(rows)
     try:
         for group_index, group in enumerate(work.groups):
-            lossy = rows[group[0]].forwarding.admission == "none"
+            lossy = rows[group[0]].forwarding.admission == "none" and not (
+                laying
+                and any(rows[i].forwarding.traffic_matrix == "forecast" for i in group)
+            )
             policies = [entries[i] for i in group]
             distances = {}
             if marks is not None or job.mark_nodes or job.prefixes:
@@ -736,9 +957,33 @@ def _compute_case(work, roster, topology, job, *, outputs, delay_groups=None):
                             else costs
                         )
                     policies[j] = config, allowed, request
+            terminal = {i for i in group if active_demands[i] is not demands[i]}
+            paths: dict[int, _Laid] = {}
+            if laid is not None:
+                for j, i in enumerate(group):
+                    if (row := laid[i]) is None:
+                        continue
+                    paths[j] = row
+                    policies[j] = (
+                        ngc.FlowPolicyConfig(
+                            routing=ngc.Pinned(row.program),
+                            admission=native_admission(rows[i].forwarding.admission),
+                        ),
+                        *policies[j][1:],
+                    )
+                    active_demands[i] = replace(
+                        demands[i],
+                        _native_endpoints=(
+                            row.program.sources,
+                            row.program.destinations,
+                        ),
+                    )
             requested = tuple(work.reference[i] for i in group)
             endpoints = tuple(active_demands[i]._native_endpoints for i in group)
-            mesh_batch = any(isinstance(rows[i].forwarding, Mesh) for i in group) and (
+            mesh_batch = any(
+                isinstance(rows[i].forwarding, Mesh) and j not in paths
+                for j, i in enumerate(group)
+            ) and (
                 len(group) > 1
                 or isinstance(entries[group[0]][0].routing, ngc.DistributedTE)
                 or any(len(end) > 1 for end in endpoints[0])
@@ -760,6 +1005,7 @@ def _compute_case(work, roster, topology, job, *, outputs, delay_groups=None):
             )
             opts = ngc.OutputOptions(
                 edge_flows=lossy
+                or (outputs.cost and bool(paths))
                 or outputs.edge_flows
                 or delay_sources
                 or (outputs.loads and len(work.scopes) > 1),
@@ -797,6 +1043,7 @@ def _compute_case(work, roster, topology, job, *, outputs, delay_groups=None):
                         mask,
                         marks,
                         job.mark_nodes,
+                        frozenset(paths),
                     )
                     if any(isinstance(row.forwarding, Mesh) for row in bound_rows)
                     else ({}, {}, {})
@@ -819,7 +1066,9 @@ def _compute_case(work, roster, topology, job, *, outputs, delay_groups=None):
                         attached, ingress = bindings[j]
                     else:
                         attached = None
-                        if demand.pool is not None and isinstance(
+                        if j in paths:
+                            ingress = paths[j].ingress
+                        elif demand.pool is not None and isinstance(
                             config.routing, ngc.Pinned
                         ):
                             owner = demand.pool.head.owner, demand.pool._tail
@@ -892,7 +1141,11 @@ def _compute_case(work, roster, topology, job, *, outputs, delay_groups=None):
                         if outputs.residual or outputs.saturated_boundary_edges
                         else None,
                         mesh_plan=(
-                            controlled_plan(topology, row, bindings[j][0], plans, mesh)
+                            paths[j].plan
+                            if j in paths
+                            else controlled_plan(
+                                topology, row, bindings[j][0], plans, mesh
+                            )
                             if outputs.plan and isinstance(mesh, Mesh)
                             else None
                         ),
@@ -903,9 +1156,24 @@ def _compute_case(work, roster, topology, job, *, outputs, delay_groups=None):
                             else None
                         ),
                         shortest_costs=distances.get(i),
-                        terminal_cost=active_demands[i] is not demands[i],
+                        terminal_cost=i in terminal,
+                        laid=j in paths,
                     )
                 continue
+
+            def as_replay(j, native, ask, group=group, paths=paths):
+                i = group[j]
+                if j not in paths:
+                    return _as_replay(topology, demands[i], native, ask)
+                mesh = rows[i].forwarding
+                return bind_captured(
+                    topology,
+                    rows[i],
+                    native,
+                    mesh.name if isinstance(mesh, Mesh) else None,
+                    paths[j].ingress,
+                )
+
             if mesh_batch:
                 draws, replays, carried, reserved = _place_mesh(
                     topology,
@@ -919,22 +1187,25 @@ def _compute_case(work, roster, topology, job, *, outputs, delay_groups=None):
                     unreserved,
                     opts,
                     outputs,
-                    _as_replay,
+                    as_replay,
                     remove_policies,
                     keep_holds=group_index + 1 < len(work.groups),
                     marks=marks,
                     marked_nodes=job.mark_nodes,
+                    laid=frozenset(paths),
                 )
                 available = available - carried
                 if reserved is not None:
                     unreserved = unreserved - reserved
                 if outputs.forwarding:
                     installed.append(replays)
-                for i, draw in zip(group, draws, strict=True):
+                for j, (i, draw) in enumerate(zip(group, draws, strict=True)):
                     evaluation[i] = replace(
                         draw,
+                        mesh_plan=paths[j].plan if j in paths else draw.mesh_plan,
                         shortest_costs=distances.get(i),
-                        terminal_cost=active_demands[i] is not demands[i],
+                        terminal_cost=i in terminal,
+                        laid=j in paths,
                     )
                     if outputs.forwarding:
                         unassigned[i] = draw.unassigned
@@ -959,8 +1230,10 @@ def _compute_case(work, roster, topology, job, *, outputs, delay_groups=None):
                     for owner, request in zip(owners, requested, strict=True)
                 )
                 fixed = tuple(
-                    _as_replay(topology, demands[i], native, ask)
-                    for i, native, ask in zip(group, setup, requested, strict=True)
+                    as_replay(j, native, ask)
+                    for j, (native, ask) in enumerate(
+                        zip(setup, requested, strict=True)
+                    )
                 )
                 admitted = requested
                 if len(group) == 1:
@@ -971,13 +1244,17 @@ def _compute_case(work, roster, topology, job, *, outputs, delay_groups=None):
                     carried = setup[0].edge_flows
                 else:
                     devices = range(graph.num_nodes())
-                    delivered = native_forwarding(
-                        ngc.replay_forwarding,
-                        graph,
-                        fixed,
-                        capacities=available,
-                        down=mask,
-                        local_repair=devices,
+                    delivered = (
+                        _deliver(topology, fixed, mask, available, devices, ())
+                        if any(isinstance(row, MeshInstall) for row in fixed)
+                        else native_forwarding(
+                            ngc.replay_forwarding,
+                            graph,
+                            cast(tuple[ngc.ForwardingReplay, ...], fixed),
+                            capacities=available,
+                            down=mask,
+                            local_repair=devices,
+                        )
                     )
                     carried = np.zeros_like(available)
                     for delivery in delivered:
@@ -1002,9 +1279,7 @@ def _compute_case(work, roster, topology, job, *, outputs, delay_groups=None):
                     result = delivered[j]
                     replay = fixed[j]
                     pending = (
-                        0
-                        if replay is None
-                        else admitted[j] - sum(units for _, units in replay.injections)
+                        0 if replay is None else unassigned_units(replay, admitted[j])
                     )
                     unassigned[i] = pending
                     code = source.termination
@@ -1017,8 +1292,10 @@ def _compute_case(work, roster, topology, job, *, outputs, delay_groups=None):
                         pending if isinstance(result, ngc.ForwardingDelivery) else 0,
                         demands[i],
                         snapshot=snapshot,
+                        mesh_plan=paths[j].plan if j in paths else None,
                         shortest_costs=distances.get(i),
-                        terminal_cost=active_demands[i] is not demands[i],
+                        terminal_cost=i in terminal,
+                        laid=j in paths,
                     )
             finally:
                 remove_policies(owners)

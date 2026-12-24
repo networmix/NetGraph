@@ -243,7 +243,7 @@ def _placement_rows(
             int(getattr(native, field)[at])
             for field in ("requested", "admitted", "delivered")
         )
-        reference = int(native.reference[pos])
+        reference = int(native._offered[at])
         cost = None if native.outputs.cost is None else native.outputs.cost[at]
         calls = {}
         if outputs.calls and (call := native.outputs.calls) is not None:

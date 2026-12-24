@@ -291,6 +291,8 @@ class PlacementAnalysis(FlowAnalysis):
     scope_of: NDArray[np.int64]
     _prepared: Prepared
     _path_refused: NDArray[np.int64]
+    _offered: NDArray[np.int64]
+    """What every row offered in every case, before admission."""
     _case_residual: NDArray[np.int64] | None = None
     _delay_within: tuple[tuple[_GroupReading, ...] | None, ...] | None = _field(
         default=None, repr=False

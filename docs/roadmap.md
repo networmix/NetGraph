@@ -58,6 +58,7 @@ available until its row says so.
 | NG-19 | Resolve static Open/R over the settled link costs supplied by Model. | NetLab-Model:M-22 | [Model questions](reference/questions.md#converged-openr) | implemented | [Open/R receiver tests](../tests/frontend/test_open_r.py) |
 | NG-18 | Retain each placement leaf's least healthy path cost on request for stretch measurements. | NG-2, NG-16 | [Python API](reference/api.md#healthy-reference-path-cost) | implemented | [Reference path cost](../tests/frontend/test_model_api_boundary.py) |
 | NG-20 | Place the tunnels of a controller on the topology it sees, and let a tunnel head repair a failed link of its own by `local_repair` and a failure further along by `switchover`. | NG-8, NetLab-Model:M-23 | [Tunnels for a controller](reference/api.md#tunnels-for-a-controller), [Replay](reference/api.md#replay) | implemented | [Controller tunnels](../tests/frontend/test_place_tunnels.py), [head reactions](../tests/analysis/test_head_repair.py) |
+| NG-21 | Place each draw of uncertain demand, on paths laid once for each failure state for the forecast with headroom, or for the demand of the draw. | NG-2, NetLab-Model:M-24 | [Paths laid for a forecast](reference/api.md#paths-laid-for-a-forecast), [Model questions](reference/questions.md#draw-uncertain-demand) | implemented | [Engine tests](../tests/analysis/test_forecast_paths.py), [drawn questions](../tests/frontend/test_drawn_demand.py) |
 
 ## Deferred
 

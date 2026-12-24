@@ -136,6 +136,34 @@ Demands at the same priority must use the same admission mode.
   `arriving_units / (granted_units + 1)`. If sharing cycles or reaches the iteration
   limit, the case has a forwarding failure and no loss measurement.
 
+### Paths laid for a forecast
+
+`ForwardingModel` and `Mesh` with centralized TE have `traffic_matrix` and
+`headroom`. With `measured`, the default, the paths are computed for the offers
+of each case. With `forecast` they are computed once for each failure state, for
+the declared rates times `headroom`, and each case sends its own offers over
+them.
+
+- The paths are laid by controlled admission in priority order, whatever
+  `admission` says. The units placed on each path become its share.
+- If the forecast does not fit, the paths that were placed stay. A demand
+  that got none has no tunnel, and its traffic counts as capacity loss.
+- The written `admission` then applies to the offers. `controlled` keeps
+  the shares, so a demand stops growing when one of its paths is full. `none`
+  sends everything and loses the excess on the congested links.
+- `none` is also allowed without a tunnel count, because the paths exist before
+  the traffic arrives.
+- A mesh demand split between several tails by one flow is refused.
+  Ask for the tails as separate demands.
+
+The time of a case depends on whether it fits. In a network with thousands of
+paths, a controlled case with full links takes far longer than one without.
+Python API callers pass constant rates. NetLab-Model questions supply the
+[drawn demand](questions.md#draw-uncertain-demand).
+
+A scale search computes the paths for each demand it tries, so `max_scale` and
+`max_flow` questions do not read these fields.
+
 ### Replay
 
 `forwarding: {from: question}` uses an earlier installation under new

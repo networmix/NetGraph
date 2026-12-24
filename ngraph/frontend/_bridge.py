@@ -3,6 +3,7 @@
 from collections.abc import Mapping as _Mapping
 from collections.abc import Sequence as _Sequence
 from dataclasses import replace as _replace
+from fractions import Fraction as _Fraction
 from itertools import product as _product
 from re import escape as _escape
 from re import sub as _sub
@@ -302,8 +303,13 @@ def _forwarding(
     links: dict[int, int],
     owner: str,
     domain: str | None,
+    *,
+    laid: bool,
 ) -> _DemandPolicy:
-    """Lower one resolved, authored scope without reparsing its grammar."""
+    """Lower one resolved, authored scope without reparsing its grammar.
+
+    A question that is not `laid` computes the paths for each demand it tries.
+    """
 
     def directed(ref):
         return _DirectedLink(links[ref.link], nodes[ref.from_])
@@ -318,6 +324,13 @@ def _forwarding(
             raise _engine_refusal(error, value.place((*path, *tail)), owner) from error
 
     options = {k: _plain(v) for k, v in value.options.items()}
+    planning = {
+        key: options.pop(key)
+        for key in ("traffic_matrix", "headroom")
+        if key in options
+    }
+    if not laid:
+        planning = {}
     supports = {
         name: tuple(map(directed, spec.edges)) for name, spec in value.supports.items()
     }
@@ -375,6 +388,7 @@ def _forwarding(
             up_to=value.up_to,
             admission=value.admission,
             supports=supports,
+            **planning,
         )
     routes = {
         name: build(
@@ -405,6 +419,7 @@ def _forwarding(
         routes,
         supports,
         weights,
+        **planning,
     )
 
 
@@ -450,6 +465,18 @@ def _query(
         )
     return _CapacityQuery(
         pairs=pairs, forwarding=_ForwardingModel(_CentralizedTE("optimized"))
+    )
+
+
+def _offer_bounds(request: _Request) -> tuple[tuple[int | _Fraction, ...], ...]:
+    """Each demand's smallest and largest offer over all draws."""
+    cases = [
+        request.case_amounts(i, j)
+        for i, study in enumerate(request.studies)
+        for j in range(len(study.demand_factors))
+    ]
+    return tuple(map(min, zip(*cases, strict=True))), tuple(
+        map(max, zip(*cases, strict=True))
     )
 
 
@@ -513,7 +540,14 @@ def _prepare(request: _Request, *, delay_distribution: bool = False):
                     if model.domain is None
                     else request.model.domains.address((model.domain,))[0]
                 )
-                policies[selected] = _forwarding(model, indices, wires, address, domain)
+                policies[selected] = _forwarding(
+                    model,
+                    indices,
+                    wires,
+                    address,
+                    domain,
+                    laid=request.type == "placement",
+                )
             demands.append(
                 _Demand(
                     address,
@@ -533,6 +567,9 @@ def _prepare(request: _Request, *, delay_distribution: bool = False):
             else {},
             (query,),
             question=name,
+            offers={name: _offer_bounds(request)}
+            if request.type == "placement" and demand_columns.drawn_scales
+            else {},
         )
         return prepared, query
     except _SubQuantumCapacityError as error:

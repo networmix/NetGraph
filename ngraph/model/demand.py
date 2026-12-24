@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from numbers import Integral
 from types import MappingProxyType
-from typing import Literal, TypeAlias
+from typing import Any, Literal, TypeAlias
 
 import netgraph_core as ngc
 import numpy as np
@@ -366,6 +366,25 @@ def _route(value, path) -> RouteSpec:
     return value
 
 
+def _traffic_matrix(policy: ForwardingModel | Mesh) -> dict[str, Any]:
+    """Check which demand the paths are computed for."""
+    matrix = choice(
+        policy.traffic_matrix, ("traffic_matrix",), ("forecast", "measured")
+    )
+    headroom = physical_amount(policy.headroom, ("headroom",), positive=True)
+    if matrix == "forecast" and not isinstance(policy.routing, CentralizedTE):
+        raise InputError(
+            ("traffic_matrix",), "only CentralizedTE reads a traffic matrix", matrix
+        )
+    if headroom < 1:
+        raise InputError(("headroom",), "must be at least 1", policy.headroom)
+    if headroom > 1 and matrix != "forecast":
+        raise InputError(
+            ("headroom",), "headroom multiplies a forecast", policy.headroom
+        )
+    return {"traffic_matrix": matrix, "headroom": headroom}
+
+
 @dataclass(frozen=True)
 class ForwardingModel:
     """Routing and admission for traffic not laid out as a mesh."""
@@ -380,6 +399,8 @@ class ForwardingModel:
     weights: Mapping[str, Sequence[tuple[DirectedLink, int]]] = field(
         default_factory=dict, hash=False
     )
+    traffic_matrix: Literal["forecast", "measured"] = "measured"
+    headroom: Number = 1
 
     def __post_init__(self) -> None:
         routing = self.routing
@@ -410,6 +431,7 @@ class ForwardingModel:
             routes=_mapping(self.routes, ("routes",), _route),
             supports=_mapping(self.supports, ("supports",), _support),
             weights=_mapping(self.weights, ("weights",), _weights),
+            **_traffic_matrix(self),
         )
 
 
@@ -425,6 +447,8 @@ class Mesh:
     supports: Mapping[str, Sequence[DirectedLink]] = field(
         default_factory=dict, hash=False
     )
+    traffic_matrix: Literal["forecast", "measured"] = "measured"
+    headroom: Number = 1
 
     def __post_init__(self) -> None:
         count = integer(self.count, ("count",), minimum=1, maximum=10001)
@@ -461,6 +485,7 @@ class Mesh:
             up_to=up_to,
             admission=choice(self.admission, ("admission",), ("controlled", "none")),
             supports=supports,
+            **_traffic_matrix(self),
         )
 
 

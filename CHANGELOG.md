@@ -8,9 +8,12 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - **Capacity left in a case**: `ngraph.frontend.available_capacities` gives the capacity that failures and drains leave in each link direction, in whole units. `max_utilization` divides the load by the same number.
+- **Uncertain demand**: a placement question places every draw of the demand that NetLab-Model supplies as a case of its own, together with its failures. See [Draw uncertain demand](docs/reference/questions.md#draw-uncertain-demand).
+- **Paths laid for a forecast**: `ForwardingModel` and `Mesh` with centralized TE take `traffic_matrix` and `headroom`. With `forecast` the paths are computed once for each failure state, for the declared rates times `headroom`, and each case sends its own offers over them. See [Paths laid for a forecast](docs/reference/api.md#paths-laid-for-a-forecast).
 
 ### Changed
 
+- **Limits by class**: read the lists of `{demands, limit}` that NetLab-Model now has for `max_loss`, `max_loss_ratio` and `max_delay`. The map from an address is gone from the language.
 - **Answers file**: With NetLab-Model 0.4.1, `ngraph run` writes `netlab-answers/6` if any case has `cause_weights`. Otherwise it writes `netlab-answers/2`. NetLab-Model 0.4.0 cannot open version 6. The other fields do not change. See [Find a case](docs/reference/answers.md#find-a-case).
 
 ## [0.29.0] - 2026-12-23

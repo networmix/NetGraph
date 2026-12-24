@@ -301,20 +301,23 @@ def _leaf_expansions(rows: Iterable[Leaf]) -> Iterator[int]:
         yield index
 
 
-def roster_ingresses(plans, nodes, q, *, scale: Number = 1, path=None):
+def roster_ingresses(plans, nodes, q, *, scale: Number = 1, path=None, rates=None):
+    """Find the shared ingress heads. `rates` replaces the plans' own rates in plan order."""
+    if rates is None:
+        rates = tuple(plan.rate for plan in plans)
     if not any(pooled((0, 1), plan.forwarding) for plan in plans):
         if path is not None:
-            for plan in plans:
-                required_units(plan.rate, q, path, scale=scale)
+            for rate in rates:
+                required_units(rate, q, path, scale=scale)
         return ()
     offers = {}
-    for plan in plans:
+    for plan, rate in zip(plans, rates, strict=True):
         lossy = plan.forwarding.admission == "none"
         if path is not None or (
             lossy and any(leaf._pooled for leaf in leaves(plan.root))
         ):
             amount_path = path or ("demand", plan.base_id, "rate")
-            total = required_units(plan.rate, q, amount_path, scale=scale)
+            total = required_units(rate, q, amount_path, scale=scale)
             if lossy:
                 offers.update(
                     (leaf.id, units)
@@ -363,7 +366,7 @@ def roster_topology(prepared, roster, scale) -> _Topology:
 
 
 class _SearchRosters:
-    """Reuse graph and roster bindings while a scale search changes the offer."""
+    """Reuse graph and roster bindings while the offer changes."""
 
     def __init__(self, prepared: Prepared, roster: Roster):
         base = roster._topology
@@ -388,7 +391,8 @@ class _SearchRosters:
             tuple(_ingress_capacities(self._outgoing, ingresses)),
         )
 
-    def at_scale(self, scale):
+    def at_scale(self, scale, rates=None):
+        """The roster for `scale` times its rates, or times the given rates in plan order."""
         if not self.base._ingresses:
             return self.roster
         ingresses = roster_ingresses(
@@ -396,6 +400,7 @@ class _SearchRosters:
             self.prepared._physical._public_id_by_name,
             self.prepared.q,
             scale=scale,
+            rates=rates,
         )
         key = self._signature(ingresses)
         with self._lock:
@@ -474,7 +479,11 @@ def materialize_config(
     pool_id: _PoolKey | None = None,
 ) -> ngc.FlowPolicyConfig:
     model = policy.routing
-    admission = native_admission(policy.admission)
+    # Paths for a forecast are computed as a controlled placement of it. The
+    # written admission applies to the traffic that later arrives on them.
+    admission = native_admission(
+        "controlled" if policy.traffic_matrix == "forecast" else policy.admission
+    )
     if isinstance(model, (PinnedRoutes, PinnedDAG)):
         from ngraph.analysis.programs import pinned_config
 
@@ -560,13 +569,22 @@ def expand_units(
 
 
 def scaled_expansion(
-    demands: Roster, scale: Number, q: float
+    demands: Roster,
+    scale: Number,
+    q: Number,
+    rates: Sequence[Number] | None = None,
 ) -> tuple[Mapping[str, int], tuple[ExpansionAccounting, ...]]:
-    """Rescale physical parents; retain exact discard accounting and zero leaves."""
+    """Rescale physical parents; retain exact discard accounting and zero leaves.
+
+    `rates` replaces the parents' own rates in declaration order.
+    """
     amounts, accounting = {}, []
-    for parent in demands._expansion_template:
+    parents = demands._expansion_template
+    if rates is None:
+        rates = tuple(parent.physical_volume for parent in parents)
+    for parent, rate in zip(parents, rates, strict=True):
         declared = required_units(
-            parent.physical_volume, q, ("demand", parent.base_id, "rate"), scale=scale
+            rate, q, ("demand", parent.base_id, "rate"), scale=scale
         )
         discards = []
         branches = None

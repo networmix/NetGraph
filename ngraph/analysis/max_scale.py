@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, cast
 from netlab_model import ForwardingFailure, PlacementTotals
 
 from ngraph._errors import (
+    InputError,
     UnitRangeError,
     _CapacitySumRangeError,
     _PlacementCostRefusal,
@@ -76,6 +77,19 @@ def _run_searches(
     _check_delay_column(prepared, outputs.delay_distribution)
     # Check every case on the fixed capacity floor before probing. Only the
     # extra ingress capacity from a probe's rounded offer waits for that probe.
+    for parent in roster._expansion_template:
+        if parent.policy.traffic_matrix == "forecast":
+            raise InputError(
+                (
+                    "demands",
+                    query.demands,
+                    parent.declaration_ordinal,
+                    "forwarding",
+                    "traffic_matrix",
+                ),
+                "a scale search computes the paths for each demand it tries",
+                "forecast",
+            )
     topology = roster._topology
     assert topology is not None
     jobs = _placement_cases(topology, cases, roster, use_ingress_offers=False)
@@ -231,7 +245,7 @@ def _totals(
     feasible = True
     for masked, goal, ask, admit, sent, source, edge in zip(
         excused,
-        placed.reference.tolist(),
+        placed._offered[case].tolist(),
         placed.requested[case].tolist(),
         placed.admitted[case].tolist(),
         placed.delivered[case].tolist(),

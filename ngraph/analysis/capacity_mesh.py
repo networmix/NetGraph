@@ -77,7 +77,7 @@ def combined_mesh(
         free,
         selected,
         Outputs(plan=selected.program),
-        _as_replay,
+        lambda _, native, ask: _as_replay(topology, demand, native, ask),
         remove_policies,
         keep_holds=False,
         capacity_design=design,

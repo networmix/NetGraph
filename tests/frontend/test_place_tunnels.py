@@ -134,3 +134,21 @@ def test_the_given_topology_replaces_the_written_one(request_, change):
 
 def test_an_unreachable_tail_gets_no_tunnel(request_):
     assert place(request_, {"gold": 10}, gone=["B-D", "C-D"]) == []
+
+
+def test_a_forecast_admits_the_tunnels_it_lays():
+    # Without the way through C, B-D of 25 has room for gold only.
+    doc = copy.deepcopy(DOCUMENT)
+    meshes = doc["domains"]["wan"]["meshes"]
+    loss = nm.ask(nm.build_model(doc), "loss")
+    offers = {"gold": 24, "bulk": 10}
+    assert place(loss, offers, gone=["C-D"]) == [
+        ("gold", ["A-B", "B-D"], 2),
+        ("bulk", ["A-B", "B-D"], 1),
+    ]
+    for mesh in meshes.values():
+        mesh["traffic_matrix"] = "forecast"
+    loss = nm.ask(nm.build_model(doc), "loss")
+    assert place(loss, {"gold": 25, "bulk": 10}, gone=["C-D"]) == [
+        ("gold", ["A-B", "B-D"], 2)
+    ]

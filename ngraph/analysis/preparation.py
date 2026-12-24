@@ -52,7 +52,7 @@ from ngraph.model.demand import (
     ShortestPaths,
 )
 from ngraph.results import PreparationScope, approximations
-from ngraph.utils.values import as_fraction, collection, text
+from ngraph.utils.values import Number, as_fraction, collection, text
 
 
 def _declared_counts(declaration, heads):
@@ -105,7 +105,13 @@ def _prepare_columns(
     question=None,
     replay_amounts=(),
     replay_leaves=0,
+    offers: Mapping[str, Sequence[Sequence[Number]]] = MappingProxyType({}),
 ):
+    """Bind the network and rosters at one quantum.
+
+    `offers` gives a roster's smallest and largest offers when cases have their own,
+    in declaration order, so that the quantum suits every case.
+    """
     if not isinstance(settings, UnitsSettings):
         raise InputTypeError(("units",), "expected UnitsSettings", settings)
     if not isinstance(demands, Mapping):
@@ -144,6 +150,17 @@ def _prepare_columns(
     for name, rows in demand_rows.items():
         for atom in demand_amounts(rows, ("demands", name)):
             inputs[atom[2]] = atom
+        for ordinal, demand in enumerate(rows):
+            at = ("demands", name, ordinal, "forwarding", "headroom")
+            if demand.forwarding.headroom > 1:
+                amount = as_fraction(demand.rate) * as_fraction(
+                    demand.forwarding.headroom
+                )
+                inputs[at] = "demand", amount, at
+        for bound, amounts in enumerate(offers.get(name, ())):
+            for ordinal, amount in enumerate(amounts):
+                at = ("demands", name, ordinal, "rate")
+                inputs[(*at, bound)] = "demand", amount, at
     for index, query in enumerate(queries):
         path = ("queries", index)
         if isinstance(query, CapacityQuery):
@@ -186,6 +203,12 @@ def _prepare_columns(
         graph = _GraphPlan(at_one, path)
         graphs.append(graph)
         nominal[name] = graph
+        if name in offers:
+
+            def at_largest(q, plans=plans, rates=offers[name][1]):
+                return roster_ingresses(plans, node_ids, q, rates=rates)
+
+            graphs.append(_GraphPlan(at_largest, path))
     groups, selected, bindings = [], [], []
     for index, query in enumerate(queries):
         path = ("queries", index)

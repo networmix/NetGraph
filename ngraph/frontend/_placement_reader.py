@@ -3,7 +3,6 @@
 from collections import defaultdict
 from dataclasses import replace
 from fractions import Fraction
-from functools import partial
 
 import netgraph_core as ngc
 import numpy as np
@@ -38,7 +37,7 @@ from ngraph.analysis.cases import Case, Elements
 from ngraph.analysis.delays import _INSTALLED_DELAY_REASON, _DelayGroups
 from ngraph.analysis.demands import _leaf_expansions
 from ngraph.analysis.flow_results import Unavailable
-from ngraph.analysis.placement import _excused_leaves, _place
+from ngraph.analysis.placement import _CaseOffers, _excused_leaves, _forecast, _place
 from ngraph.analysis.units import _check_capacity_quantum, capacity_units
 from ngraph.frontend._capacities import withdraw
 from ngraph.frontend._capacity_refusal import reduced_capacity_refusal
@@ -250,9 +249,32 @@ def _projection(request, bound, query, outputs, workers):
             request.model.demands.address(request.demands.rows),
             tuple((group.limit, group.positions) for group in request.delay_bounds),
         )
-        compute = partial(_place, bound, query, delay_groups=groups)
     else:
-        compute = partial(query.run, bound)
+        groups = None
+    # Cases of drawn demand and paths laid for a forecast share their graphs.
+    drawn = bool(request.demands.drawn_scales)
+    shared = (
+        _CaseOffers(bound, query)
+        if drawn or _forecast(bound.rosters[query.demands])
+        else None
+    )
+
+    def place(study_index, start, end, outputs, delay_groups=None):
+        return _place(
+            bound,
+            query,
+            tuple(item[0] for item in cases[start:end]),
+            outputs,
+            workers,
+            delay_groups=delay_groups,
+            offers=tuple(
+                request.case_amounts(study_index, i) for i in range(start, end)
+            )
+            if drawn
+            else None,
+            case_offers=shared,
+        )
+
     seen = {}
     first = native = None
     healthy = Case()
@@ -266,17 +288,18 @@ def _projection(request, bound, query, outputs, workers):
         i = 0
         while i < len(cases):
             plan, delivery, _ = cases[i]
+            # The healthy network with the mean demand is also the native result.
+            nominal = plan == healthy and not (drawn and i)
             if before or delivery.dropped:
-                if plan not in seen:
+                # A draw admits its own offer, so it shares no installation.
+                if drawn or plan not in seen:
                     try:
-                        seen[plan] = query.run(
-                            bound,
-                            cases=(plan,),
+                        seen[plan] = place(
+                            study_index,
+                            i,
+                            i + 1,
                             # The requested reading is on delivery, not installation.
-                            outputs=replace(
-                                options, forwarding=True, delay_distribution=False
-                            ),
-                            workers=workers,
+                            replace(options, forwarding=True, delay_distribution=False),
                         )
                     except (_MissingWeightRefusal, _PlacementCostRefusal) as error:
                         raise error.located(offset=i, study=study_index) from error
@@ -284,7 +307,8 @@ def _projection(request, bound, query, outputs, workers):
                 f = source.outputs.forwarding[0]
                 j = i + 1
                 while (
-                    j < len(cases)
+                    not drawn
+                    and j < len(cases)
                     and j - i < chunk
                     and cases[j][0] == plan
                     and (before or cases[j][1].dropped)
@@ -307,7 +331,7 @@ def _projection(request, bound, query, outputs, workers):
                     first = source
                 if (
                     native is None
-                    and plan == healthy
+                    and nominal
                     and not options.delay_distribution
                     and not request.delay_bounds
                 ):
@@ -316,21 +340,17 @@ def _projection(request, bound, query, outputs, workers):
                 j = i + 1
                 # Isolate a healthy case so it can also be the native result.
                 while (
-                    plan != healthy
+                    not nominal
                     and j < len(cases)
                     and j - i < chunk
-                    and cases[j][0] != healthy
+                    and (drawn or cases[j][0] != healthy)
                     and not cases[j][1].dropped
                 ):
                     j += 1
-                result = native if plan == healthy else None
+                result = native if nominal else None
                 if result is None:
                     try:
-                        result = compute(
-                            cases=tuple(item[0] for item in cases[i:j]),
-                            outputs=options,
-                            workers=workers,
-                        )
+                        result = place(study_index, i, j, options, groups)
                     except (
                         _MissingWeightRefusal,
                         _PlacementCostRefusal,
@@ -340,7 +360,7 @@ def _projection(request, bound, query, outputs, workers):
                 batches.append((i, j, result, None))
                 if first is None:
                     first = result
-                if native is None and plan == healthy:
+                if native is None and nominal:
                     native = result
             i = j
         yield study, cases, batches, first
@@ -614,11 +634,9 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
                 _, delivery, down = cases[i]
                 local = i - start
                 excused = _excused_leaves(rows, down)
-                failure = (
-                    source.failures.get(0)
-                    if result is None
-                    else result.failures.get(local)
-                )
+                placed, at = (source, 0) if result is None else (result, local)
+                assert placed is not None
+                failure = placed.failures.get(at)
                 if failure is not None:
                     failures[i] = replace(failure, in_source=result is None)
                 elif case_evidence is not None:
@@ -675,7 +693,7 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
                         )
                 for j, (pos, masked) in enumerate(zip(positions, excused, strict=True)):
                     assert caps is not None
-                    reference = int(result.reference[j])
+                    reference = int(result._offered[local, j])
                     if masked:
                         values = 0, 0, 0, 0, reference
                     else:
@@ -691,8 +709,15 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
                             ]
                         )
                         if rows[j].forwarding.admission == "none":
-                            # Traffic without a weighted continuation has no edge drop.
-                            path = lost - sum(item.units for item in routed) + edge_path
+                            path = edge_path
+                            if (
+                                rows[j].forwarding.traffic_matrix != "forecast"
+                                or result.termination[local, j] == Termination.NO_ROUTE
+                            ):
+                                # Traffic without a weighted continuation has no edge
+                                # drop. On paths laid for a forecast it is a demand
+                                # that did not fit then.
+                                path += lost - sum(item.units for item in routed)
                         else:
                             path = int(result.source_drops[local, j]) + edge_path
                             if result.termination[local, j] == Termination.NO_ROUTE:

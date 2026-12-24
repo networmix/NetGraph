@@ -320,6 +320,8 @@ A named counted TE forwarding declaration. Only centralized TE reads supports.
 - `up_to` (bool) = False
 - `admission` (Literal['controlled', 'none']) = controlled
 - `supports` (Mapping[str, Sequence[DirectedLink]]) = {}
+- `traffic_matrix` (Literal['forecast', 'measured']) = measured
+- `headroom` (Number) = 1
 
 ### ngraph.ControllerGroup
 
@@ -412,6 +414,8 @@ Routing and admission for traffic not laid out as a mesh.
 - `routes` (Mapping[str, RouteSpec]) = {}
 - `supports` (Mapping[str, Sequence[DirectedLink]]) = {}
 - `weights` (Mapping[str, Sequence[tuple[DirectedLink, int]]]) = {}
+- `traffic_matrix` (Literal['forecast', 'measured']) = measured
+- `headroom` (Number) = 1
 
 ### ngraph.InputError
 

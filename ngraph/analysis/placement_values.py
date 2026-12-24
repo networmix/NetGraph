@@ -65,6 +65,8 @@ class _Draw:
     mesh_program: Program | None = None
     shortest_costs: dict[int, int | None] | None = None
     terminal_cost: bool = False
+    laid: bool = False
+    """The row used paths computed for a forecast, which report no cost of their own."""
 
 
 @dataclass(frozen=True)
@@ -284,6 +286,7 @@ def _publish(
     )
     shape = (c, r)
     amounts = np.zeros((5, *shape), dtype=np.int64)
+    offered = np.tile(np.array(work.reference, dtype=np.int64), (c, 1))
     path_refused = np.zeros(shape, dtype=np.int64)
     termination = np.full(shape, Termination.NOT_RUN, dtype=np.int8)
     dead_caps = _cells((c,))
@@ -404,6 +407,8 @@ def _publish(
                 for edge, units in result.edge_drops
                 if not isinstance(ref := refs[edge], _Egress)
             )
+            if not replay:
+                offered[at] = draw.requested
             amounts[:, i, j] = (
                 draw.requested,
                 draw.admitted,
@@ -413,7 +418,8 @@ def _publish(
             )
             termination[at] = draw.termination
             alloc = None
-            if scope_by_row is not None or flags.edge_flows or (flags.cost and replay):
+            costed = flags.cost and (replay or draw.laid)
+            if scope_by_row is not None or flags.edge_flows or costed:
                 alloc = result.edge_flows
                 if not isinstance(result, ngc.PlacementResult):
                     alloc = np.zeros(graph.num_edges(), dtype=np.int64)
@@ -556,7 +562,7 @@ def _publish(
                     reading = native.total_cost - (
                         native.delivered if draw.terminal_cost else 0
                     )
-                elif name == "cost" and replay and alloc is not None:
+                elif name == "cost" and costed and alloc is not None:
                     declaration = work.roster.leaves[j].forwarding
                     from ngraph.model.demand import (
                         CentralizedTE,
@@ -694,6 +700,7 @@ def _publish(
         scope_of=_read_only(np.array(scope_of, dtype=np.int64)),
         _prepared=work.prepared,
         _path_refused=_read_only(path_refused),
+        _offered=_read_only(offered),
         _delay_within=None if delay_within is None else tuple(delay_within),
     )
 

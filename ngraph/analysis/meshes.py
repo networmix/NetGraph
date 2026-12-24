@@ -473,9 +473,10 @@ def bind_captured(topology, row, native, mesh, ingress):
     ]
     units = [int(flow.assigned) for flow in native.by_tunnel]
     left = {item.source: int(item.admitted) for item in native.by_source}
-    for source, count in zip(sources, units, strict=True):
+    for path, source, count in zip(program.tunnels, sources, units, strict=True):
         if count:
-            left[source] -= count
+            # A policy with a shared ingress head reports that head as the source.
+            left[source if source in left else path.head] -= count
     sets = {}
     return _install(
         topology,
@@ -524,6 +525,14 @@ def _install(
         injected,
         weighted=True,
     )
+
+
+def unassigned_units(replay, offered):
+    """Units of an offer that an ordinary row's forwarding could not send anywhere."""
+    if isinstance(replay, MeshInstall):
+        # Its delivery already counts the units without an LSP at their source.
+        return 0
+    return offered - sum(units for _, units in replay.injections)
 
 
 def _redirect(replays, graph, allowed, repairs, switches):
@@ -603,14 +612,14 @@ def _shares(total, weights):
     return amounts
 
 
-def _sets(topology, rows, demands, address, marks):
+def _sets(topology, rows, demands, address, marks, laid):
     pools = {ingress.pair: ingress.key for ingress in topology._ingresses}
     declarations = {}
     members = defaultdict(list)
     choices = {}
     for i, (row, demand) in enumerate(zip(rows, demands, strict=True)):
         mesh = row.forwarding
-        if not isinstance(mesh, Mesh):
+        if not isinstance(mesh, Mesh) or i in laid:
             continue
         choices[i] = mesh_pairs(row, topology)
         declarations[mesh.name] = (mesh, demand)
@@ -652,10 +661,15 @@ def _sets(topology, rows, demands, address, marks):
     return sets, choices
 
 
-def controlled_sets(topology, rows, demands, address, mask, marks, marked_nodes):
-    """Bind the physical sets and ingress alternatives of one native priority."""
+def controlled_sets(
+    topology, rows, demands, address, mask, marks, marked_nodes, laid=frozenset()
+):
+    """Bind the physical sets and ingress alternatives of one native priority.
+
+    `laid` positions already have their LSPs and need no set.
+    """
     graph = topology.graph
-    specs, choices = _sets(topology, rows, demands, address, marks)
+    specs, choices = _sets(topology, rows, demands, address, marks, laid)
     ranks = {key: i for i, key in enumerate(specs)}
     sets = {}
     marked = set(marked_nodes)
@@ -1061,10 +1075,14 @@ def place(
     capacity_design=None,
     marks=None,
     marked_nodes=(),
+    laid=frozenset(),
 ):
-    """Install uncontrolled offers or evaluate one separately sized capacity pair."""
+    """Install uncontrolled offers or evaluate one separately sized capacity pair.
+
+    `laid` positions already have their LSPs, so they are placed like ordinary rows.
+    """
     graph = topology.graph
-    sets, choices = _sets(topology, rows, demands, address, marks)
+    sets, choices = _sets(topology, rows, demands, address, marks, laid)
     restrictions = tuple(demand._restrictions for demand in demands)
     set_masks = _set_masks(topology, mask, sets, restrictions)
     row_masks = tuple(
@@ -1418,7 +1436,7 @@ def place(
             replays = tuple(
                 mesh_programs[i]
                 if i in mesh_programs
-                else as_replay(topology, demands[i], normal[i], vector[i])
+                else as_replay(i, normal[i], vector[i])
                 for i in range(len(rows))
             )
             results = deliver(
@@ -1477,11 +1495,7 @@ def place(
     draws = []
     for i, result in enumerate(results):
         native = normal.get(i)
-        pending = (
-            0
-            if i in choices
-            else accepted[i] - sum(units for _, units in replays[i].injections)
-        )
+        pending = 0 if i in choices else unassigned_units(replays[i], accepted[i])
         termination = (
             Termination.COMPLETE
             if accepted[i] == asks[i]

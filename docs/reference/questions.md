@@ -132,6 +132,64 @@ The dependent placement inherits both the factor and the bandwidth unit.
 See [maximum scale](api.md#maximum-scale) for multiple cases and searches
 without a finite answer.
 
+## Draw uncertain demand
+
+A demand can state a mean and a spread in place of one number. Each draw
+is then a case of its own. With `traffic_matrix: forecast` the controller lays
+its paths for the mean, here times a `headroom` of 1.5, and the drawn demand
+arrives on them.
+
+```python
+from netlab_model import build_model
+
+network = {
+    "nodes": {"a": {}, "b": {}, "c": {}},
+    "links": {
+        "direct": {"ends": ["a", "b"], "capacity": 100},
+        "first": {"ends": ["a", "c"], "capacity": 100},
+        "second": {"ends": ["c", "b"], "capacity": 100},
+    },
+}
+te = {"routing": "centralized_te", "traffic_matrix": "forecast", "headroom": 1.5}
+uncertain = build_model({
+    "units": {"rate": "Gb/s", "resolution": 1},
+    "network": network,
+    "domains": {"wan": {"nodes": "**", "forwarding": te}},
+    "demands": {
+        "load": {
+            "source": "a",
+            "destination": "b",
+            "rate": 80,
+            "scale": {"mean": 1, "distribution": "lognormal", "sigma": 0.3},
+        }
+    },
+    "questions": {
+        "risk": {
+            "type": "placement",
+            "demands": "load",
+            "iterations": 100,
+            "seed": 11,
+            "max_loss_ratio": 0.01,
+        }
+    },
+})
+risk = ask(uncertain, "risk")
+answer = attach(uncertain, risk, frontend.run(risk))
+study = answer.studies[0]
+
+# The paths for 80 x 1.5 = 120 are 100 on the direct link and 20 through c.
+for case in range(101):
+    (offered,), (delivered,) = study.value("offered", case), study.value("delivered", case)
+    assert delivered == min(offered, 120)
+assert answer.verdict == "violated"
+```
+
+Case 0 has the mean demand and is not a draw. A draw above 120 fills the direct
+link, and admission control stops the growth on both paths because their
+shares are fixed. With `traffic_matrix: measured` the controller lays new paths
+for each draw, and this network then carries up to 200. See
+[paths laid for a forecast](api.md#paths-laid-for-a-forecast).
+
 ## Replay a recorded table
 
 This table routes traffic only over `cheap`. Its digest identifies the

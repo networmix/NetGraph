@@ -4,7 +4,9 @@
 `read_answers` validates the file without loading the input model. With
 NetLab-Model 0.4.1 the `schema` is `netlab-answers/6` if a case has
 `cause_weights`, otherwise `netlab-answers/2`. NetLab-Model 0.4.0 writes
-only version 2 of these answers and cannot open version 6.
+only version 2 of these answers and cannot open version 6. Answers with drawn
+demand or `max_loss_ratio` use `netlab-answers/7`, which needs a NetLab-Model
+that reads these fields.
 
 ## Read the tutorial results
 
@@ -103,6 +105,7 @@ An empty cut is `[]`. A requested but inapplicable cut has an
   `marginal_curve` instead.
 - With `max_delay`, the result gives `time_unit`, `delay_percentile` and
   `delay_bounds`. Each measured case lists `delay_within` in bound order.
+  The `key` of a bound is its place in the written list.
   Its `within`, `delivered` and `offered` values count quanta. A case excluded
   from the verdict can carry a refusal reason in place of these counts.
 - With [`--delay-distribution`](cli.md#delay-histograms), each measured

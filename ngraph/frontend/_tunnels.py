@@ -48,7 +48,7 @@ def place_tunnels(
             assert model.domain is not None
             (domain,) = request.model.domains.address((model.domain,))
             policies[model.mesh] = _forwarding(
-                model, nodes, links, f"{domain}/{model.mesh}", domain
+                model, nodes, links, f"{domain}/{model.mesh}", domain, laid=True
             )
             priorities[model.mesh] = 0 if priority is None else int(priority)
     demands = [

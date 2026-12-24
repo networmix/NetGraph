@@ -109,6 +109,12 @@ class CapacityQuery:
     def __post_init__(self) -> None:
         pairs = own_pairs(self.pairs)
         _check_forwarding(self.forwarding, ("query", "forwarding"))
+        if self.forwarding.traffic_matrix == "forecast":
+            raise InputError(
+                ("query", "forwarding", "traffic_matrix"),
+                "a capacity query has no forecast to compute paths for",
+                "forecast",
+            )
         if self.offer is not None:
             object.__setattr__(self, "offer", physical_amount(self.offer, ("offer",)))
         if self.design_demand is not None:
