@@ -300,13 +300,17 @@ If you swap the capacities of the two paths, the odd unit still goes through
 ## Converged Open/R
 
 A domain with `forwarding: {routing: open_r, admission: none}` is computed as
-an Open/R network after it has converged. Traffic splits equally over all
-shortest paths, parallel links included. Open/R uses the larger of the metrics
-at the two ends of a link, so a link with cost 1 in one direction and 9 in the
-other costs 9 both ways, where `shortest_paths` would keep 1 and 9. Soft
-drains are applied at each end before the larger metric is taken. Draining a
-destination therefore makes the last link to it more expensive, with no
-further cost for its address.
+an Open/R network after it has converged. Each router splits its traffic
+equally among its next hops on shortest paths and counts parallel links as
+separate next hops. Whole paths can therefore get unequal shares: if S reaches
+D through A or B at the same cost, each of them gets half of the traffic, also
+when A has two parallel links to D and B has one.
+
+Open/R uses the larger of the metrics at the two ends of a link, so a link
+with cost 1 in one direction and 9 in the other costs 9 both ways, where
+`shortest_paths` would keep 1 and 9. Soft drains are applied at each end
+before the larger metric is taken. Draining a destination therefore makes the
+last link to it more expensive, with no further cost for its address.
 
 The question must have a single routing domain. For convergence over time, or
 for BGP over Open/R, use NetLab-Sim.
