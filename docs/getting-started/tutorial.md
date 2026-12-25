@@ -22,10 +22,11 @@ questions:
   unrestricted: {type: max_flow, source: A, destination: B}
 ```
 
-Run both questions and save the answers:
+Run both questions and save the answers. By default they contain only totals,
+so ask for the flow on each link as well:
 
 ```bash
-ngraph run model.yaml --results model.answers.json
+ngraph run model.yaml --edge-flows --results model.answers.json
 ```
 
 The answers in `model.answers.json` contain these flows:

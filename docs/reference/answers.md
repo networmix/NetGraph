@@ -8,7 +8,8 @@ file, run the questions again.
 ## Read the tutorial results
 
 This example reads the flows of the [tutorial](../getting-started/tutorial.md)
-on each link. Run its model with `--edge-flows`:
+on each link, which the file has only if you ran the model with
+`--edge-flows`:
 
 ```bash
 ngraph run model.yaml --edge-flows
