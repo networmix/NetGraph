@@ -2,18 +2,18 @@
 
 A question is solved for one or more *cases*. Case 0 is the network without
 the question's failures, and each other case describes what has failed or lost
-capacity. Cases are grouped into *studies*: every failure set that the question
-names has its own study, and if the question covers several states of a
-maintenance plan, it has one for each state. Every link has two directions,
+capacity. Cases are grouped into *studies*: every failure set that the
+question names has its own study, and if the question covers several states of
+a maintenance plan, it has one for each state. Every link has two directions,
 which can differ in capacity and metric.
 
 ## Precision and the choice of q
 
-NetGraph moves traffic in whole units, so that sums and comparisons are
-exact. The size of one unit is the *quantum* `q`, a rate in the model's units
-(Gb/s by default). A result in units times `q` is a rate: 8 units at
-`q = 0.5` are 4 Gb/s. All cases of a question use the same quantum, which
-makes their counts comparable.
+NetGraph moves traffic in whole units, so that sums and comparisons are exact.
+The size of one unit is the *quantum* `q`, a rate in the model's units (Gb/s
+by default). A result in units times `q` is a rate: 8 units at `q = 0.5` are 4
+Gb/s. All cases of a question use the same quantum, which makes their counts
+comparable.
 
 ### What gets rounded?
 
@@ -32,23 +32,25 @@ longer fits on a path.
 
 A capacity of zero is valid, but NetGraph refuses a question in which a
 positive capacity is smaller than one quantum, because rounding would turn a
-working link into a dead one. At `q = 1` it refuses a link of 0.9 Gb/s, and
-at `q = 0.5` the same link carries one unit. The refusal also applies to a
+working link into a dead one. At `q = 1` it refuses a link of 0.9 Gb/s, and at
+`q = 0.5` the same link carries one unit. The refusal also applies to a
 capacity that becomes this small in one of the cases, after a circuit loss.
 
 ### Choose a resolution
 
 The default, `units.resolution: auto`, lets NetGraph choose `q`. To fix it,
 set `resolution` to a power of two from 2⁻³² to 2³². A placement that reads
-its scale from a [`max_scale` answer](reference/questions.md#use-a-scale-answer-in-placement)
-uses the quantum of that answer.
+its scale from a [`max_scale`
+answer](reference/questions.md#use-a-scale-answer-in-placement) uses the
+quantum of that answer.
 
 The automatic choice aims at the relative precision `p` given by
-`units.precision`, which is 0.001 by default and can be at most 0.5. NetGraph
-takes the largest supported power of two that is within two bounds:
+`units.precision`, which is 0.001 by default and must be above 0 and at most
+0.5. NetGraph takes the largest supported power of two that is within two
+bounds:
 
-- The *input bound* is `p` times the smallest positive bandwidth in the
-  input. It limits the error of rounding a single amount.
+- The *input bound* is `p` times the smallest positive bandwidth in the input.
+  It limits the error of rounding a single amount.
 - The *split bound* is `p` times the smallest positive capacity of a link
   direction, divided by a count that grows with the size of the network, the
   number of equal splits and the number of tunnels. It limits the error that
@@ -65,12 +67,15 @@ The choice uses the network before failures. If a failure leaves a link with
 less than one quantum, `auto` does not adapt to it: lower `precision` or write
 a finer `resolution`.
 
-Every amount, and the sum of the capacities of all link directions, must stay
-below 2⁶² units. If the chosen quantum is too fine for that, `auto` doubles it
-until they fit, and refuses the question if even 2³² is too small. A quantum
-that you fixed is never changed, so the question is refused at once. In the
-two extreme cases, `auto` starts from 2³² if the input has no positive
-bandwidth, and from 2⁻³² if a bound is smaller than that.
+Every amount must stay below 2⁶² units, and so must the sum of the capacities
+of all link directions. In a mesh with `source_allocation: optimized`, the
+sources of a demand form a pool. NetGraph adds a link from the pool to each
+source and counts these links in the sum too, so a pool can require a coarser
+quantum than the network alone. If the chosen quantum is too fine, `auto`
+doubles it until everything fits, and refuses the question if even 2³² is too
+small. A quantum that you fixed is never changed, so the question is refused
+at once. In the two extreme cases, `auto` starts from 2³² if the input has no
+positive bandwidth, and from 2⁻³² if a bound is smaller than that.
 
 ## Exact amounts and costs
 
@@ -93,12 +98,11 @@ in every case. A weight of 0 sends nothing over the link. If a weight is
 missing, NetGraph refuses the question before solving any case and names the
 router, the link and what had failed in the first case that needs it.
 
-The next hops follow from the metrics, the drains and the options
-`multipath`, `parallel_edges` and `tie_break`, and do not depend on the
-offered traffic. A `tie_break` other than `fewer_hops` picks a link by capacity
-or load, so every link that it could pick needs a weight. For pinned routes,
-the next hops are the links of the support that lead from its head to a
-destination.
+The next hops follow from the metrics, the drains and the options `multipath`,
+`parallel_edges` and `tie_break`, and do not depend on the offered traffic. A
+`tie_break` other than `fewer_hops` picks a link by capacity or load, so every
+link that it could pick needs a weight. For pinned routes, the next hops are
+the links of the support that lead from its head to a destination.
 
 If all next hops of a router have weight 0, no traffic passes it. What that
 means for a demand depends on `admission`:
