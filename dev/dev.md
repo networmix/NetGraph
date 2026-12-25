@@ -1,13 +1,15 @@
 # Development
 
-Use a task-local environment. Run `bash .superset/workspace.sh setup` with the project
-dependencies available, and `bash .superset/workspace.sh check` for formatting, lint,
-type checks, tests and a strict documentation build.
+Work in an environment of its own for each worktree.
+`bash .superset/workspace.sh setup` creates `venv/` if there is none and
+installs the package with its development dependencies.
+`bash .superset/workspace.sh check` then runs the checks that do not change
+files: formatting, lint, types, tests and a strict build of the documentation.
 
-To use the Core and Model releases from PyPI selected by CI, run these commands
-from the repository root in a worktree without `venv/`. In an existing
-environment, pip may keep a package of the same version installed from a
-different source.
+CI pins the releases of NetGraph-Core and NetLab-Model that it tests with. To
+use the same ones from PyPI, run these commands from the repository root in a
+worktree that has no `venv/` yet. In an existing environment, pip may keep a
+package that has the same version but was installed from another source.
 
 ```bash
 make venv &&
@@ -15,7 +17,10 @@ make venv &&
     bash .superset/workspace.sh check
 ```
 
-After public signature or docstring changes run `make docs`. Run `make validate` to compare
-file and stdout output for a maximum-flow question and check the answer
-with NetLab-Model. For the bandwidth unit and its checks, see
-[Why a static count](../docs/design/static-q/README.md#why-a-static-count).
+The [API reference](../docs/reference/api-full.md) is generated from the
+source, so run `make docs` after you change a public signature or a docstring.
+`make validate` answers a maximum-flow question on the command line, compares
+the answers written to a file with those written to stdout and checks them with
+NetLab-Model. How NetGraph chooses the bandwidth unit, and how that choice is
+checked, is described in
+[Choosing the bandwidth quantum from a static count](../docs/design/static-q/README.md).
