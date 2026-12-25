@@ -58,12 +58,13 @@ of each pair instead.
 ## Tunnels for a controller
 
 [`frontend.place_tunnels`](api-full.md#ngraphfrontendplace_tunnels) computes
-the paths of a centralized controller for a simulator, which calls it each
-time the controller reads the network. Its arguments are a time question whose
-demands use meshes, the topology that the controller sees, with one
-`TopologyEdge` for each direction, and the traffic that each head offers, as
-`TunnelOffer` values. The metrics and capacities come from this topology and
-not from the model.
+the paths of a centralized controller for a simulator. NetLab-Sim asks for
+them when the controller first reads the network, and again when a later
+reading finds another topology or other offers. The arguments are a time
+question whose demands use meshes, the topology that the controller sees, with
+one `TopologyEdge` for each direction, and the traffic that each head offers,
+as `TunnelOffer` values. The metrics and capacities come from this topology
+and not from the model.
 
 The result has one `Tunnel` for each path, with its weight. It is the same as
 that of a placement on that topology: meshes are placed in priority order, and
@@ -270,9 +271,9 @@ factor fits in one of the cases that count, `answer.scalar` is `None`.
 
 `attach` raises an exception if there is no answer. If every case that counts
 is unlimited, it is `netlab_model.Refused`, which asks for `up_to`. If the
-forwarding calculation fails during a search that counts, or the search needs
-more than 1,024 trials, it is `netlab_model.BoundRefused`. In the latter case,
-reduce `up_to` or choose a larger step.
+forwarding calculation fails during a search that counts, or if the search of
+one such case needs more than 1,024 trials, it is `netlab_model.BoundRefused`.
+In the latter case, reduce `up_to` or choose a larger step.
 
 A [dependent placement](questions.md#use-a-scale-answer-in-placement) uses the
 factor and the quantum of the answer. The factor is known to fit only for the
