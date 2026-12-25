@@ -1,110 +1,132 @@
 # How NetGraph computes
 
-Each link has two directions. A question can use different capacities and
-metrics in each direction. A *study* groups cases for a plan state. Each
-*case* describes which elements fail or lose capacity. The cases share the
-same bandwidth unit, so their counts are comparable.
+A question is solved for one or more *cases*. Case 0 is the network without
+the question's failures, and each other case describes what has failed or lost
+capacity. Cases are grouped into *studies*: every failure set that the question
+names has its own study, and if the question covers several states of a
+maintenance plan, it has one for each state. Every link has two directions,
+which can differ in capacity and metric.
 
 ## Precision and the choice of q
 
-NetGraph moves whole units of traffic. One unit, the *quantum* `q`, is a
-rate in the model's units (Gb/s by default). Multiply a result in units by
-`q` to get the rate. For example, 8 units at `q = 0.5` mean 4 Gb/s.
+NetGraph moves traffic in whole units, so that sums and comparisons are
+exact. The size of one unit is the *quantum* `q`, a rate in the model's units
+(Gb/s by default). A result in units times `q` is a rate: 8 units at
+`q = 0.5` are 4 Gb/s. All cases of a question use the same quantum, which
+makes their counts comparable.
 
 ### What gets rounded?
 
-| Quantity | At `q = 1` | Rule |
+Available capacity is rounded down, and any amount that has to fit into it is
+rounded up. A result therefore never relies on capacity that is not there.
+
+| Quantity | 2.5 at `q = 1` | Rule |
 | --- | --- | --- |
-| Available capacity of 2.5 | 2 units | Round down after any circuit losses. |
-| Demand of 2.5 | 3 units | Apply the scale exactly, then round up once, before splitting the demand. |
-| Tunnel design amount or minimum unreserved bandwidth of 2.5 | 3 units | Round up. |
+| Available capacity | 2 units | Rounded down, after any circuit losses. |
+| Demand | 3 units | Scaled exactly, then rounded up once, before it is split. |
+| Tunnel design amount, minimum unreserved bandwidth | 3 units | Rounded up. |
 
-Each conversion changes the amount by less than one quantum. Splits and
-routing decisions can change delivery by more. For example, a rounded
-request may no longer fit on a path.
+Each rounding changes an amount by less than one quantum. Its effect on
+delivery can be larger, for example when a demand that was rounded up no
+longer fits on a path.
 
-A zero capacity is valid. A positive forwarding capacity below one quantum
-causes a refusal, even if it falls below `q` only after a failure or during
-table replay. At `q = 1`, a direction with 0.9 Gb/s cannot carry one unit.
-At `q = 0.5`, it can carry one.
+A capacity of zero is valid, but NetGraph refuses a question in which a
+positive capacity is smaller than one quantum, because rounding would turn a
+working link into a dead one. At `q = 1` it refuses a link of 0.9 Gb/s, and
+at `q = 0.5` the same link carries one unit. The refusal also applies to a
+capacity that becomes this small in one of the cases, after a circuit loss.
 
 ### Choose a resolution
 
-Set `units.resolution` to a power of two from 2⁻³² through 2³² to fix `q`.
-The default, `auto`, chooses it once per question. It uses the network and
-question inputs before failures. A placement that reads a
-[scale answer](reference/questions.md#use-a-scale-answer-in-placement)
-inherits that answer's quantum.
+The default, `units.resolution: auto`, lets NetGraph choose `q`. To fix it,
+set `resolution` to a power of two from 2⁻³² to 2³². A placement that reads
+its scale from a [`max_scale` answer](reference/questions.md#use-a-scale-answer-in-placement)
+uses the quantum of that answer.
 
-With `auto`, the target `p` is `units.precision`, default `0.001`, with
-`0 < p ≤ 0.5`. NetGraph chooses the largest supported power of two at or
-below both of these bounds, ignoring a bound with no positive input.
+The automatic choice aims at the relative precision `p` given by
+`units.precision`, which is 0.001 by default and can be at most 0.5. NetGraph
+takes the largest supported power of two that is within two bounds:
 
-- The input bound is `p` times the smallest positive bandwidth input.
-- The split bound is `p` times the smallest positive directional capacity
-  divided by a count that accounts for the network size, equal splits and
-  tunnels.
+- The *input bound* is `p` times the smallest positive bandwidth in the
+  input. It limits the error of rounding a single amount.
+- The *split bound* is `p` times the smallest positive capacity of a link
+  direction, divided by a count that grows with the size of the network, the
+  number of equal splits and the number of tunnels. It limits the error that
+  many splits can add up to on one link.
 
-If both bounds are absent, selection starts at 2³². If a bound falls below
-2⁻³², it starts at 2⁻³². Each amount and the sum of directed capacities,
-including added pool connections, must fit in fewer than 2⁶² units.
-Automatic selection doubles `q` as needed to fit this range and refuses
-the question if no supported value works. A fixed resolution cannot change
-to accommodate an overflow.
+For the [tutorial](getting-started/tutorial.md) with `resolution: auto`, the
+smallest capacity is 2 and the count is 7/2. The split bound is
+`0.001 × 2 ÷ (7/2) = 1/1750`, which is below the input bound of 1/500, so `q`
+is 1/2048. The placement then delivers 8192 units, the same 4 Gb/s as with
+`resolution: 1`. The [units report](reference/answers.md#units-report) of an
+answer shows both bounds and which of them decided.
 
-For the [tutorial](getting-started/tutorial.md), changing `resolution: 1` to
-`resolution: auto` gives a split count of 7/2 and a split bound of
-`0.001 × 2 ÷ (7/2) = 1/1750`. The chosen `q` is 1/2048. The placement
-delivers 8192 units, still 4 Gb/s. See the [units report](reference/answers.md#units-report)
-to check which bound determined your result.
+The choice uses the network before failures. If a failure leaves a link with
+less than one quantum, `auto` does not adapt to it: lower `precision` or write
+a finer `resolution`.
 
-If a failure leaves less than one unit, try a finer resolution or a smaller
-`precision` with `auto`. A finer resolution is possible only within the
-supported range.
+Every amount, and the sum of the capacities of all link directions, must stay
+below 2⁶² units. If the chosen quantum is too fine for that, `auto` doubles it
+until they fit, and refuses the question if even 2³² is too small. A quantum
+that you fixed is never changed, so the question is refused at once. In the
+two extreme cases, `auto` starts from 2³² if the input has no positive
+bandwidth, and from 2⁻³² if a bound is smaller than that.
 
 ## Exact amounts and costs
 
-NetLab-Model interprets a floating-point model input by its shortest
-round-tripping decimal representation. For example, `max_stretch: 1.2`
-sets an inclusive cost ratio of 6/5. If the shortest path costs 5, a path
-costing 6 qualifies.
-
-When constructing native Python records directly, use an integer or
-`Fraction` for `DistributedTE.max_stretch`. For bandwidth fields, a Python
-float denotes its stored binary value. Integers and fractions retain their
-exact values, and NumPy floating scalars retain their own precision.
+A decimal number in a model means what is written, not its nearest binary
+fraction. With `max_stretch: 1.2` the limit on path cost is exactly 6/5 of the
+shortest path, so if the shortest path costs 5, a path that costs 6 is still
+allowed.
 
 ## Weight tables
 
-`edge_weights` names a table of directed links and integer weights in the
-forwarding's `weights`. A router that the table does not list splits equally
-over its next hops. A router that it lists needs a weight for every next hop
-to which it sends traffic of the question; 0 sends nothing. A missing weight
-raises `InputError` with the router, the link and the first case, in caller
-order, in which the link is a next hop. All cases are checked before any is
-solved. A model question reports the same refusal with the failed elements.
+With `allocation: weighted`, a router splits traffic over its next hops in
+proportion to the capacities of the links, or to the weights of a table that
+`edge_weights` names. The table belongs to the forwarding's `weights` and
+gives integer weights to directed links.
 
-Routing decides what a next hop is: metrics, drains, `multipath`,
-`parallel_edges` and `tie_break`, not the offer. When one link is picked by
-capacity or load, that is, with a `tie_break` other than `fewer_hops`, every
-link it can be picked from needs a weight. For a pinned support, the next hops
-are its edges on a way from the head to a destination, in every case.
+A weight affects only the split at the router where it is written, and a
+router that is not in the table splits equally. A router that is in the table
+needs a weight for every next hop that the question's traffic can take there,
+in every case. A weight of 0 sends nothing over the link. If a weight is
+missing, NetGraph refuses the question before solving any case and names the
+router, the link and what had failed in the first case that needs it.
 
-Weights affect only the split at the router where they are written. If all
-its next-hop weights are zero, traffic reaching it is lost with
-`admission="none"`. With controlled admission, the offer fits only up to the
-last amount whose split delivers every unit. Without `edge_weights`,
-`allocation="weighted"` uses the capacities. Controlled placement counts the
-offer beyond the fixed routes' zero-weight limit as path loss. A separate
-capacity limit can reduce the amount delivered below that path limit.
-If the WCMP controller assigns zero weight to every next hop at a router
-when allocating whole units, traffic blocked there counts as path loss
-(`lost_path`) because the router has no forwarding row for that destination.
+The next hops follow from the metrics, the drains and the options
+`multipath`, `parallel_edges` and `tie_break`, and do not depend on the
+offered traffic. A `tie_break` other than `fewer_hops` picks a link by capacity
+or load, so every link that it could pick needs a weight. For pinned routes,
+the next hops are the links of the support that lead from its head to a
+destination.
+
+If all next hops of a router have weight 0, no traffic passes it. What that
+means for a demand depends on `admission`:
+
+- With `admission: none`, the traffic that reaches the router is lost there.
+- With `admission: controlled`, the demand is admitted only up to the last
+  amount whose split delivers every unit. The rest counts as path loss.
+
+For example, a router S offers 8 units and splits them 3:1 over A and B, and
+the next hop of B has weight 0. Without admission control, 6 units arrive
+through A and the 2 units sent to B are lost. With controlled admission only
+the first 3 units are admitted, because the fourth would go to B, and 5 units
+are path loss. If the links could carry only 1 unit, 1 would arrive, 2 would
+be capacity loss and the same 5 path loss.
 
 ## Weight approximation
 
-The weighted equal-cost multipath (WCMP) controller reduces exact shares to
-integer weights. With `all_routers`, a demand's nominal rate is divided among
-its sources that can reach the destination. If a reduced weight reaches
-2⁶², the controller apportions a total of 2⁶² − 1 instead. The units report
-records the largest relative error in the affected shares.
+The controller of weighted ECMP (`routing: wcmp_controller`) computes exact
+shares and reduces them to integer weights. With `scope: all_routers`, it
+divides the nominal rate of a demand equally among those of its sources that
+can reach the destination.
+
+Weights must stay below 2⁶². If a reduced weight does not, the controller
+distributes a total of 2⁶² − 1 as close to the exact shares as it can, and
+`weight_approximations` in the units report gives the largest relative error
+of a share.
+
+The weights of `all_routers` come from a flow in whole units, and a router
+whose part of it is less than one unit can get weight 0 for every next hop. It
+then has no route to that destination, and the traffic that reaches it counts
+as path loss.
