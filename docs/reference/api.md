@@ -1,11 +1,16 @@
 # Python API
 
+This page explains, by topic, what NetGraph computes for each type of question
+and how to read the results in Python. The [examples](questions.md) show
+complete programs, and the [generated reference](api-full.md) lists every
+public name.
+
 ## NetLab-Model questions
 
-Use `ask` to resolve a model question, [`frontend.run`](api-full.md#ngraphfrontendrun)
-to compute it and `attach` to read results by model address.
-For [the tutorial's `model.yaml`](../getting-started/tutorial.md), the first
-case has one demand and delivers 4 Gb/s.
+NetLab-Model's `ask` resolves a question,
+[`frontend.run`](api-full.md#ngraphfrontendrun) computes it, and `attach`
+gives the results under the addresses of the model. This is the placement of
+[the tutorial's `model.yaml`](../getting-started/tutorial.md):
 
 ```python
 from netlab_model import ask, attach, read_model
@@ -27,247 +32,266 @@ print(answer.native.reference_cost)
 (1,)
 ```
 
-The list gives delivered rates by demand. The tuple gives a
-[reference cost](#healthy-reference-path-cost) of 1 for the single flow.
-A demand can expand into several flows, called *leaves*. Use
-`study.leaves` to identify them and `study.leaf_value("delivered", 0)`
-for their individual rates.
+`study.value` returns one rate for each demand, here 4 Gb/s for the only one.
+The tuple is the [reference cost](#healthy-reference-path-cost) of the single
+flow. A demand can expand into several flows, which are called its *leaves*.
+`study.leaves` identifies them, and `study.leaf_value("delivered", 0)` gives
+their rates.
 
-| Keyword on `frontend.run` | Default | Use |
+`frontend.run` takes these keyword arguments:
+
+| Keyword | Default | Use |
 | --- | --- | --- |
-| `workers` | `None` | Use the CPU count for parallel cases, or supply a positive integer to limit threads. |
-| [`outputs`](api-full.md#ngraphoutputs) | `Outputs()` | Request extra readings such as `edge_flows=True`. |
-| `evidence` | `False` | Set to `True` to [publish answers](questions.md#publish-from-python). |
+| `workers` | `None` | Number of threads that compute cases in parallel. `None` uses the CPU count. |
+| [`outputs`](api-full.md#ngraphoutputs) | `Outputs()` | Extra readings, for example `Outputs(edge_flows=True)`. |
+| `evidence` | `False` | `True` keeps the data needed to [publish the answers](questions.md#publish-from-python). |
 
-For an [`InputError`](api-full.md#ngraphinputerror), check `path`,
-`reason` and `value`. For example, `workers=0` fails at `("workers",)`.
-For `netlab_model.Refused`, inspect `error.refusals` for messages and
-model locations. A reading can depend on both the question and the
-publication mode. For `max_flow`, requesting `loads` raises `Refused`
-without evidence and `InputError` with evidence. Use `edge_flows`
-to read each pair separately.
+Two exceptions report bad input. [`InputError`](api-full.md#ngraphinputerror)
+concerns an argument and has a `path`, a `reason` and a `value`. For example,
+`workers=0` fails at the path `("workers",)`. `netlab_model.Refused` concerns
+the model, and its `refusals` have messages and places in the model. A reading
+that a question cannot give raises one or the other: `loads` of a `max_flow`
+question, for example, raises `Refused`, but with `evidence=True` it raises
+`InputError`, because the reading then cannot be published. Use `edge_flows`
+for the flow of each pair instead.
 
 ## Tunnels for a controller
 
-[`frontend.place_tunnels`](api-full.md#ngraphfrontendplace_tunnels) is the
-path computation of a centralized controller. A simulator calls it each time
-the controller reads the network. It takes a time question whose demands use
-meshes, the topology the controller sees (`TopologyEdge` per direction) and the
-traffic each head offers (`TunnelOffer`). It returns one `Tunnel` per strict
-path with its weight.
+[`frontend.place_tunnels`](api-full.md#ngraphfrontendplace_tunnels) computes
+the paths of a centralized controller for a simulator, which calls it each
+time the controller reads the network. Its arguments are a time question whose
+demands use meshes, the topology that the controller sees, with one
+`TopologyEdge` for each direction, and the traffic that each head offers, as
+`TunnelOffer` values. The metrics and capacities come from this topology and
+not from the model.
 
-The answer is that of a placement on the same topology. Meshes are placed in
-priority order, and later ones use the capacity the earlier ones leave. The
-metrics and capacities come from the given topology and not from the model.
+The result has one `Tunnel` for each path, with its weight. It is the same as
+that of a placement on that topology: meshes are placed in priority order, and
+later ones use the capacity that the earlier ones leave.
 
 ## Capacity
 
-`max_flow` finds the maximum flow of each endpoint pair independently.
-Pairs can use the same capacity, so adding their maxima can overstate
-what the network can carry at once. For competing demands use placement.
+`max_flow` finds the maximum flow of each pair of endpoints as if the pair had
+the network to itself. Several pairs can count on the same capacity, so the
+sum of their maxima can be more than the network carries at once. For demands
+that compete, use a placement.
 
-Read pair rates with `study.value("flow", case)`. The question's exclusions
-apply in every case, also in the healthy one.
-The [exclusion example](questions.md#keep-traffic-off-selected-elements)
-reads 10 in the healthy case and zero in the failed one.
+`study.value("flow", case)` gives the rate of each pair. The exclusions of the
+question apply in every case, also in the healthy one, as in this
+[example](questions.md#keep-traffic-off-selected-elements).
 
 ## Failure cases
 
-Set failures, maintenance and studies on the question. Iterate over
-`answer.studies` in model order. Case numbers start at zero within each
-study. Check `study.failure(case)` before interpreting a missing measurement
-as zero. A `drop` failure tests forwarding installed before the drop.
-A capacity reduction applies before [rounding](../concepts.md).
+Failures, maintenance and studies are set on the question. `answer.studies`
+has the studies in model order, and each study numbers its cases from zero. A
+case that could not be computed has no measurements, so check
+`study.failure(case)` before you take a missing number for zero. A failure
+with the effect `drop` tests the forwarding that was installed before the
+failure. A capacity reduction is applied before [rounding](../concepts.md).
 
-To read `saturated_boundary_edges`, start at the row's sources and follow
-directions with spare capacity. The boundary consists of eligible,
-positive-capacity directions leaving the reachable set. It uses the row's
-snapshot in the delivery case. A [minimum cut](https://github.com/networmix/NetGraph-Core/blob/v0.16.0/docs/semantics.md#the-result)
-instead uses the residual network of a maximum flow, including the option
-to undo flow. Its boundary can include directions with zero capacity.
+Two optional readings describe what limits a flow, and they answer different
+questions. For `saturated_boundary_edges`, start at the sources of a row and
+follow every direction that still has spare capacity after the row was placed.
+The boundary is made up of the usable directions of positive capacity that
+lead out of the part reached. A [minimum
+cut](https://github.com/networmix/NetGraph-Core/blob/v0.16.0/docs/semantics.md#the-result)
+uses the residual network of a maximum flow instead, where flow can also be
+undone, and it can include directions of zero capacity.
 
 ### Routing-domain transit
 
-A router outside all routing domains may carry transit traffic. A router
-in one or more domains may do so if any of them permits transit or contains
-a physical endpoint of the flow. Each leaf uses its own endpoints, even
-when a virtual ingress connects a pool of sources. A shared set of
-label-switched paths (LSPs) may use only routers open to every flow
-that shares it.
+A router outside all routing domains may carry transit traffic. A router in
+one or more domains may do so if one of them permits transit, or if one of
+them contains a physical endpoint of the flow. Each leaf counts with its own
+endpoints, even if its sources form a pool with a virtual ingress. A set of
+label-switched paths (LSPs) that several flows share may use only the routers
+that are open to all of them.
 
 ### Per-demand exclusions
 
-`exclude` on a demand or demand set removes nodes, links or sending
-directions for that traffic in placement and maximum scale. Other demands
-can still use them. If exclusions leave a demand with no permitted path,
-computed placement records the resulting loss in `lost_path_units`.
-On `max_flow`, the question's exclusion applies to every pair in every
-case.
+`exclude` on a demand or a demand set keeps that traffic off nodes, links or
+sending directions in placements and scale searches, while other demands can
+still use them. If no permitted path is left, a computed placement counts the
+loss in `lost_path_units`. For `max_flow`, the `exclude` of the question
+applies to every pair in every case.
 
-A last-resort preference cannot reopen an excluded element. A demand
-cannot exclude its own endpoints, including pool members. Computed WCMP
-controller forwarding refuses per-demand exclusions. An explicit route
-or set of allowed edges that crosses an exclusion is refused at that input.
+A demand cannot exclude its own endpoints, including the members of a pool. An
+excluded element stays excluded even if a last-resort preference would allow
+it. An explicit route or a set of allowed edges that crosses an exclusion is
+refused where it is written, and forwarding that a WCMP controller computes
+does not support exclusions per demand.
 
 ## Placement and installed forwarding
 
-Lower priority numbers go first. Each priority uses the service capacity
-and reservable bandwidth left by earlier traffic and reservations.
-Demands at the same priority must use the same admission mode.
+Demands with a lower priority number are placed first. Each priority uses the
+capacity and the reservable bandwidth that earlier traffic and reservations
+leave. All demands of one priority must have the same admission mode:
 
-- **Controlled admission** grants whole units in turns. Among unfinished
-  requests, the smallest `(2x + 1)/(2a)` goes first, where `x` is the current
-  grant and `a` the offer. Ties follow demand address and branch order.
-  Two offers of 10 on a link of capacity 9 get 5 and 4. The controller
-  releases unused capacity between rounds and retries short requests.
-  See [Placing one controlled priority](https://github.com/networmix/NetGraph-Core/blob/v0.16.0/docs/semantics.md#placing-one-controlled-priority).
-- With **`admission: none`**, forwarding sends the full offers. A congested
-  direction shares its capacity by [highest averages](https://github.com/networmix/NetGraph-Core/blob/v0.16.0/docs/semantics.md#losses-on-shared-edges).
-  The next unit goes to the demand with the largest
-  `arriving_units / (granted_units + 1)`. If sharing cycles or reaches the iteration
-  limit, the case has a forwarding failure and no loss measurement.
+- **`admission: controlled`** grants whole units in turns, so that demands
+  share a full link fairly. The next unit goes to the unfinished demand with
+  the smallest `(2x + 1)/(2a)`, where `x` is what it has been granted and `a`
+  what it offers. Ties follow the address of the demand and the order of its
+  branches. For example, two offers of 10 on a link of capacity 9 get 5 and 4.
+  Between rounds the controller releases capacity that was not used and tries
+  again for demands that fell short. See [Placing one controlled
+  priority](https://github.com/networmix/NetGraph-Core/blob/v0.16.0/docs/semantics.md#placing-one-controlled-priority).
+- **`admission: none`** sends the full offers. On a congested direction the
+  demands share the capacity by [highest
+  averages](https://github.com/networmix/NetGraph-Core/blob/v0.16.0/docs/semantics.md#losses-on-shared-edges):
+  the next unit goes to the one with the largest
+  `arriving_units / (granted_units + 1)`. If this calculation runs in a cycle
+  or reaches its iteration limit, the case has a forwarding failure and no
+  measured loss.
 
 ### Paths laid for a forecast
 
-`ForwardingModel` and `Mesh` with centralized TE have `traffic_matrix` and
-`headroom`. With `measured`, the default, the paths are computed for the offers
-of each case. With `forecast` they are computed once for each failure state, for
-the declared rates times `headroom`, and each case sends its own offers over
-them.
+Forwarding with `routing: centralized_te`, with or without a mesh, has the
+fields `traffic_matrix` and `headroom`. With `traffic_matrix: measured`, the
+default, the paths are computed for the offers of each case. With `forecast`
+they are computed once for each failure state, for the declared rates times
+`headroom`, and every case sends its own offers over them. The [example with
+uncertain demand](questions.md#draw-uncertain-demand) uses this.
 
-- The paths are laid by controlled admission in priority order, whatever
-  `admission` says. The units placed on each path become its share.
-- If the forecast does not fit, the paths that were placed stay. A demand
-  that got none has no tunnel, and its traffic counts as capacity loss.
-- The written `admission` then applies to the offers. `controlled` keeps
-  the shares, so a demand stops growing when one of its paths is full. `none`
-  sends everything and loses the excess on the congested links.
-- `none` is also allowed without a tunnel count, because the paths exist before
-  the traffic arrives.
-- A mesh demand split between several tails by one flow is refused.
-  Ask for the tails as separate demands.
+The forecast is placed with controlled admission in priority order, whatever
+the written `admission`, and the units placed on each path become its share of
+the traffic. If the forecast does not fit, the paths that were placed stay. A
+demand that got no path has no tunnel, and its traffic counts as capacity
+loss.
 
-The time of a case depends on whether it fits. In a network with thousands of
-paths, a controlled case with full links takes far longer than one without.
-Python API callers pass constant rates. NetLab-Model questions supply the
-[drawn demand](questions.md#draw-uncertain-demand).
+The written `admission` then applies to the actual offers. With `controlled`,
+the shares stay fixed and a demand stops growing when one of its paths is
+full. With `none`, everything is sent and the excess is lost on the congested
+links. `none` does not need a tunnel count here, because the paths exist
+before the traffic arrives.
 
-A scale search computes the paths for each demand it tries, so `max_scale` and
-`max_flow` questions do not read these fields.
+A mesh demand that one flow splits between several tails is refused with
+`forecast`. Write a demand for each tail instead. `max_scale` and `max_flow`
+questions ignore the two fields: a scale search computes the paths for each
+demand that it tries.
+
+In a network with thousands of paths, a controlled case in which links fill up
+takes much longer to compute than one that fits.
 
 ### Replay
 
-`forwarding: {from: question}` uses an earlier installation under new
-failures or drains. Traffic that cannot reach its destination after a route is cut counts
-as path loss.
-Traffic turned away at admission for lack of capacity counts as capacity
-loss. Device settings can enable local repair or LSP switchover. If the
-outcome depends on a missing setting, NetGraph refuses the question.
+A replay sends traffic through forwarding that already exists. With
+`forwarding: {from: question}` it takes the forwarding that another placement
+installed and applies new failures or drains to it. Traffic that cannot reach
+its destination because a route is cut counts as path loss, and traffic turned
+away for lack of capacity counts as capacity loss.
 
-The two settings divide the failures of a tunnel head between them:
+Two device settings decide what the head of a tunnel does when an LSP fails:
 
 | The LSP fails | Setting | On | Off |
 | --- | --- | --- | --- |
 | on the head's own link | `local_repair` | the head splits its traffic over the other LSPs, including any that failed further along | the traffic is lost on the link |
 | further along | `switchover` | the head splits its traffic over the live LSPs, and drops it if none is left | the traffic is lost at the break |
 
-A head sends 40 over two LSPs with `local_repair: true` and `switchover: false`.
-If the first link of one LSP fails, all 40 arrive. If its second link fails,
-20 arrive. If every LSP of a head leaves over a failed link, the traffic is lost
-on those links whatever the settings.
+For example, a head with `local_repair: true` and `switchover: false` sends 40
+over two LSPs. If the first link of one of them fails, all 40 arrive. If its
+second link fails, 20 arrive. If all LSPs of a head leave over a failed link,
+the traffic is lost on those links whatever the settings. When the result
+depends on a setting that the model does not state, NetGraph refuses the
+question.
 
-Use `forwarding: {table: saved}` to [replay a recorded table](questions.md#replay-a-recorded-table).
-The target uses the capture's injections. You can read loads and directional
-flows. The original solver's residuals, per-source flows, forwarding
-program and cost readings are unavailable.
+With `forwarding: {table: saved}` the forwarding comes from a [recorded
+table](questions.md#replay-a-recorded-table), and the replay uses the traffic
+that was recorded with it. You can read loads and flows by direction. Residual
+capacities, flows by source, the forwarding program and costs belong to the
+original calculation and are not available.
 
-With `max_utilization`, replay ranks all directions with positive capacity
-in the target case by carried load divided by capacity. Both are in units
-of q, with capacity rounded down after circuit reductions. Ties follow
-typed addresses in link, sending-node and receiving-node order, even when
-every direction carries zero. `ResultStudy.fullest` keeps the witness with the
-default outputs. Its entry is `None` if no direction has positive capacity.
+For a `max_utilization` limit, the replay of a table ranks all directions that
+have positive capacity in the case by carried load divided by capacity. Both
+are in units of `q`, and the capacity is rounded down after circuit losses.
+Ties follow the addresses of the link, the sending node and the receiving
+node, also when no direction carries traffic. `ResultStudy.fullest` has the
+first direction in this order without any extra output, or `None` if no
+direction has positive capacity.
 
-To keep a computed installation in Python, use `Outputs(forwarding=True)`
-without publication evidence. Its `rows` identify the leaves or pairs and
-`programs` describe their forwarding in the source case. Each tunnel has
-an `entry_id`. A tunnel rejected by its cost limit reports `bound_exceeded`.
+To keep the forwarding that a placement computed, use
+`Outputs(forwarding=True)` without `evidence=True`. In each `Forwarding`,
+`rows` identifies the leaves and `programs` describes their forwarding in the
+source case. Each tunnel has an `entry_id`, and a tunnel that its cost limit
+rejected has the status `bound_exceeded`.
 
 ### Path cost
 
-`Outputs(cost_distribution=True)` groups delivered units by actual path
-cost. Physical cost excludes virtual pool connections and destination
-prefix preferences. Equal costs share a bin, and zero delivery gives an
-empty histogram. NetGraph refuses a placement histogram if it cannot
-assign delivered traffic to costs, for example on a mixed-cost split,
-a WCMP controller table or replay. A capacity question can instead report
-the marginal cost of increasing flow.
+`Outputs(cost_distribution=True)` groups the delivered units by the cost of
+the path they took. Only physical links count, without the virtual connections
+of a pool and without preferences on the prefix of a destination. Paths of
+equal cost share a bin, and a flow that delivers nothing has an empty
+histogram. NetGraph refuses the histogram of a placement if it cannot tell
+which path a unit took, for example when a router splits over paths of
+different cost, with the weights of a WCMP controller, or in a replay. A
+`max_flow` question can give the marginal cost of a growing flow instead.
 
 ### Healthy reference path cost
 
-`Outputs(reference_cost=True)` adds `answer.native.reference_cost` in
-`answer.native.rows` order. Each entry is the least total physical metric
-between the leaf's endpoints before any traffic, failures or drains.
-Directions need positive capacity. Transit rules and exclusions apply.
-Pool attachments add no cost. A leaf without an eligible path gets `None`.
+`Outputs(reference_cost=True)` adds `answer.native.reference_cost`, a tuple in
+the order of `answer.native.rows`. Each entry is the smallest total metric
+between the endpoints of the leaf in the network without traffic, failures or
+drains, over directions with positive capacity and subject to the transit
+rules and exclusions. Attachments of a pool cost nothing. A leaf without a
+path has `None`.
 
-This tuple stays in Python even with `evidence=True`. Recorded tables,
-`max_flow` and `max_scale` refuse the option at `("outputs", "reference_cost")`.
+The tuple exists only in Python and is not published, even with
+`evidence=True`. Recorded tables, `max_flow` and `max_scale` refuse the option
+at `("outputs", "reference_cost")`.
 
 ### Path delay
 
-Set `max_delay` on a placement to count units delivered within a one-way
-delay limit. Read `study.delay_within(case)` in demand-group order.
-The required share uses offered traffic after removing traffic excused
-because its own endpoint failed.
-If the count cannot be determined for a case that contributes to the
-verdict, `attach` raises `netlab_model.BoundRefused`.
+A `max_delay` limit on a placement counts the units that arrive within a
+one-way delay. `study.delay_within(case)` gives the counts in the order of the
+demand groups. The required share refers to the offered traffic without the
+traffic that is excused because its own endpoint failed. If the count cannot
+be determined for a case that contributes to the verdict, `attach` raises
+`netlab_model.BoundRefused`.
 
-Request `Outputs(delay_distribution=True)` for the full histogram and read
-`study.output("delay_distribution", case)`. Supply a delay for each
-forwarding direction in the model's time unit. A missing delay names the
-direction. If the forwarding data cannot attribute delivered units to
-path delays, NetGraph refuses the histogram request even when it can
-check the bound alone.
+For the full histogram, request `Outputs(delay_distribution=True)` and read
+`study.output("delay_distribution", case)`. Every forwarding direction then
+needs a delay, and an error names the direction that has none. NetGraph
+refuses the histogram if it cannot assign the delivered units to path delays.
+The limit alone may still be computable in that case.
 
 ## Maximum scale
 
-`max_scale` tests positive multiples of the question's `resolution`, a
-step in scale factors separate from the network's bandwidth unit.
-An optional `up_to` must be a whole multiple of the step. The search
-finds the largest fitting grid point within the limit and the engine's
-offer range for each bounded case. A smaller factor can fail
-even when a larger one fits. The [search record](answers.md#check-a-scale-result)
-shows which factors were tested and why the search stopped.
+`max_scale` multiplies the demands by the multiples of the question's
+`resolution`, a step for the factor that has nothing to do with the bandwidth
+unit, and finds the largest factor at which they still fit. An optional
+`up_to`, a whole multiple of the step, limits the search. So does the numeric
+range of the engine. A smaller factor can fail where a larger one fits, and
+the [history of the search](answers.md#check-a-scale-result) shows which
+factors were tried and why it stopped.
 
-`answer.scalar` is the least finite maximum over the cases that count.
-These include case zero in each study and cases with positive probability
-or a positive draw count. A case where every multiple fits imposes no
-limit. If no positive factor fits in a counted case,
-`answer.scalar` is `None`.
+`answer.scalar` is the smallest result of the cases that count: case 0 of each
+study and every case with a positive probability or a positive number of
+draws. A case in which every factor fits does not limit the answer. If no
+factor fits in one of the cases that count, `answer.scalar` is `None`.
 
-If every counted case is unbounded, `attach` raises `netlab_model.Refused`
-and asks for `up_to`.
-If forwarding fails during a counted search or the probe budget runs out,
-`attach` raises `netlab_model.BoundRefused`. For a budget refusal, reduce
-`up_to` or increase the grid step. A [dependent placement](questions.md#use-a-scale-answer-in-placement)
-reuses the factor and quantum. Changing the demands or cases can change
-what fits.
+`attach` raises an exception if there is no answer. If every case that counts
+is unlimited, it is `netlab_model.Refused`, which asks for `up_to`. If the
+forwarding calculation fails during a search that counts, or the search needs
+more than 1,024 trials, it is `netlab_model.BoundRefused`. In the latter case,
+reduce `up_to` or choose a larger step.
 
-With an all-zero next-hop row, the maximum scale can depend on the
-bandwidth quantum. A branch leading to that row can receive zero units
-with a coarse quantum and a positive share with finer units. Use
-`units.resolution: auto` to check the scale at the automatic quantum.
+A [dependent placement](questions.md#use-a-scale-answer-in-placement) uses the
+factor and the quantum of the answer. The factor is known to fit only for the
+demands and cases of the search.
+
+If a router has weight 0 for all of its next hops, the result can depend on
+the quantum: a branch that leads to this router can get zero units at a coarse
+quantum and some at a finer one. Use `units.resolution: auto` to check the
+result at the automatic quantum.
 
 ## Network values
 
-Use the attached studies for model addresses and rates. Native arrays use
-node and link indices and whole units of `q`. A
-[`DirectedLink`](api-full.md#ngraphdirectedlink) identifies a link and
-the sending node. `answer.native` depends on the question.
+The attached studies use model addresses and rates. `answer.native` gives the
+arrays of the engine instead, which use indices of nodes and links and whole
+units of `q`. In them a [`DirectedLink`](api-full.md#ngraphdirectedlink)
+stands for a link and the node that sends.
 
-| Question | Native result |
+| Question | `answer.native` |
 | --- | --- |
-| Computed placement | Healthy [`PlacementAnalysis`](api-full.md#ngraphplacementanalysis) |
-| Maximum scale | One [`MaxScaleAnalysis`](api-full.md#ngraphmaxscaleanalysis) per case in study order |
-| Maximum flow or recorded table | `None`; read the attached studies |
+| Computed placement | [`PlacementAnalysis`](api-full.md#ngraphplacementanalysis) of the healthy network |
+| Maximum scale | One [`MaxScaleAnalysis`](api-full.md#ngraphmaxscaleanalysis) for each case, in study order |
+| Maximum flow or recorded table | `None` |
