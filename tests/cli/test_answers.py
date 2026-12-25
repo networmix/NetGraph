@@ -172,14 +172,19 @@ def test_evidence_rejects_non_boolean(scale_model):
 
 
 @pytest.mark.parametrize(
-    ("name", "flag", "reason"),
+    ("name", "flag", "reason", "printed"),
     [
-        ("scale", "forwarding", "as a document reading"),
-        ("flow", "loads", "for independent capacity pairs; use --edge-flows"),
+        ("scale", "forwarding", "cannot publish as a document reading", None),
+        (
+            "flow",
+            "loads",
+            "a max_flow question has no such reading; use edge_flows",
+            "a max_flow question has no --loads reading; use --edge-flows",
+        ),
     ],
 )
 def test_evidence_path_keeps_publication_refusals(
-    scale_model, capsys, name, flag, reason
+    scale_model, capsys, name, flag, reason, printed
 ):
     request = n.ask(n.read_model(scale_model), name)
     outputs = Outputs(**{flag: True})
@@ -187,7 +192,7 @@ def test_evidence_path_keeps_publication_refusals(
         with pytest.raises(n.Refused) as native:
             frontend.run(request, outputs=outputs, evidence=False)
         assert native.value.refusals[0].message == (
-            "cannot publish loads for independent capacity pairs; use edge_flows"
+            "a max_flow question has no loads reading; use edge_flows"
         )
     else:
         assert (
@@ -197,21 +202,18 @@ def test_evidence_path_keeps_publication_refusals(
     assert frontend.run(
         request, outputs=Outputs(edge_flows=True), evidence=True
     ).token is (request.token)
-    expected = f"Question {name!r}: cannot publish --{flag} {reason}"
     with pytest.raises(InputError) as caught:
         frontend.run(request, outputs=outputs, evidence=True)
     assert caught.value.path == ("outputs", flag)
     assert caught.value.value is True
-    assert caught.value.reason == (
-        "cannot publish " + reason.replace("use --edge-flows", "use edge_flows")
-    )
+    assert caught.value.reason == reason
 
-    if flag == "forwarding":  # Only Python can read an installation.
+    if printed is None:  # Only Python can read an installation.
         return
     with pytest.raises(SystemExit) as caught:
         main(["run", str(scale_model), "--question", name, f"--{flag}", "-r", "-"])
     assert caught.value.code == 1
-    assert capsys.readouterr() == ("", expected + "\n")
+    assert capsys.readouterr() == ("", f"Question {name!r}: {printed}\n")
 
 
 @pytest.fixture

@@ -112,7 +112,7 @@ def test_maximum_flow_shows_its_tunnels():
 @pytest.mark.parametrize(
     ("name", "reason"),
     [
-        ("loads", "cannot publish loads .*; use edge_flows"),
+        ("loads", "a max_flow question has no loads reading; use edge_flows"),
         ("forwarding", "cannot publish forwarding for a maximum flow"),
         ("calls", "evidence"),
         ("cost", "evidence"),

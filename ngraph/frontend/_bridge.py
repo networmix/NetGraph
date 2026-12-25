@@ -28,6 +28,7 @@ from ngraph._errors import InputTypeError as _InputTypeError
 from ngraph._errors import (
     _ForwardingRestrictionRefusal,
     _MissingWeightRefusal,
+    _NoReadingRefusal,
     _OutputRefusal,
     _PlacementCostRefusal,
     _SubQuantumCapacityError,
@@ -792,7 +793,8 @@ def _check_outputs(request: _Request, outputs: Outputs, evidence: bool) -> None:
             if name not in kept
         }
     elif request.type == "max_flow":
-        refused["loads"] = "for independent capacity pairs", "edge_flows"
+        if outputs.loads:
+            raise _NoReadingRefusal("loads", "a max_flow question", "edge_flows")
         refused["forwarding"] = "for a maximum flow, which installs none", None
         if not evidence:
             for name in ("calls", "cost"):

@@ -157,19 +157,30 @@ class _OutputRefusal(InputError):
 
     def __init__(self, output: str, why: str, instead: str | None = None):
         self.output, self.why, self.instead = output, why, instead
-        super().__init__(
-            ("outputs", output), f"cannot publish {why}{self._use(str)}", True
-        )
+        super().__init__(("outputs", output), self._claim() + self._use(str), True)
+
+    def _claim(self, reading: str | None = None) -> str:
+        """Say what is refused, without the reading's name if the path gives it."""
+        name = "" if reading is None else f"{reading} "
+        return f"cannot publish {name}{self.why}"
 
     def _use(self, spell: Callable[[str], str]) -> str:
         return "" if self.instead is None else f"; use {spell(self.instead)}"
 
     def text(self, spell: Callable[[str], str] = str) -> str:
         """Name the reading in the sentence, spelled as its reader asks for it."""
-        return f"cannot publish {spell(self.output)} {self.why}{self._use(spell)}"
+        return self._claim(spell(self.output)) + self._use(spell)
 
     def __reduce__(self) -> tuple[type[InputError], tuple[object, ...]]:
         return type(self), (self.output, self.why, self.instead)
+
+
+class _NoReadingRefusal(_OutputRefusal):
+    """A requested reading that the question named by `why` never has."""
+
+    def _claim(self, reading: str | None = None) -> str:
+        name = "such" if reading is None else reading
+        return f"{self.why} has no {name} reading"
 
 
 class _PlacementDelayRefusal(InputError):
