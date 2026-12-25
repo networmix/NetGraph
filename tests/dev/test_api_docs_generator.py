@@ -42,6 +42,11 @@ def test_list_outside_code_gets_surrounding_blank_lines() -> None:
     )
 
 
+def test_wrapped_list_items_stay_whole() -> None:
+    text = "Intro:\n\n- one\n  goes on\n- two\n  goes on\n\nAfter."
+    assert normalize(text) == text
+
+
 def test_public_record_help_shows_plain_types():
     import dataclasses
     import inspect

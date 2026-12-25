@@ -61,6 +61,17 @@ def _normalize_markdown_lists(markdown: str) -> str:
             return True, "ol"
         return False, ""
 
+    def in_list_item(block: list[str], index: int) -> bool:
+        # True for an item and for the indented lines that continue its text.
+        while (
+            index > 0
+            and block[index].startswith(" ")
+            and block[index].strip()
+            and not is_list_item(block[index])[0]
+        ):
+            index -= 1
+        return is_list_item(block[index])[0]
+
     def fenced_flags(block: list[str]) -> list[bool]:
         # True for fence delimiters and every line between them.
         flags: list[bool] = []
@@ -116,7 +127,9 @@ def _normalize_markdown_lists(markdown: str) -> str:
             prev_idx = previous_nonblank_index(normalized_lines)
             if prev_idx is not None:
                 prev_line = normalized_lines[prev_idx]
-                if prev_line.strip() != "" and not is_list_item(prev_line)[0]:
+                if prev_line.strip() != "" and not in_list_item(
+                    normalized_lines, prev_idx
+                ):
                     normalized_lines.append("")
 
         # Reduce excessive indentation for list items (MD007, MD005 consistency)
@@ -148,13 +161,13 @@ def _normalize_markdown_lists(markdown: str) -> str:
         post.append(current)
         if is_list_item(current)[0] and not fenced[i]:
             j = i + 1
-            # A list block spans list items and the blank lines between them.
+            # A list block spans whole list items and the blank lines between them.
             while (
                 j < len(normalized_lines)
                 and not fenced[j]
                 and (
                     normalized_lines[j].strip() == ""
-                    or is_list_item(normalized_lines[j])[0]
+                    or in_list_item(normalized_lines, j)
                 )
             ):
                 post.append(normalized_lines[j])
