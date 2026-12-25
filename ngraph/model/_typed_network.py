@@ -26,7 +26,7 @@ from ngraph.utils.values import (
 
 @dataclass(frozen=True, slots=True)
 class DirectedLink:
-    """A physical link and the node from which the traffic is sent."""
+    """One direction of a physical link, given by the node that sends."""
 
     link: int
     """The index of the physical link in the network columns."""
@@ -75,7 +75,7 @@ class RoutingDomain:
 
 @dataclass(frozen=True, slots=True)
 class SyntheticIngress:
-    """An ingress pool's attachment to a physical source node."""
+    """The connection from the virtual head of a source pool to one of its nodes."""
 
     owner: int
     source: int
@@ -83,7 +83,7 @@ class SyntheticIngress:
 
 
 EdgeRef: TypeAlias = DirectedLink | SyntheticIngress
-"""An edge's physical direction or a pool attachment."""
+"""A direction of a physical link, or the attachment of a source pool."""
 
 
 _Scalar = TypeVar("_Scalar", bound=np.generic)

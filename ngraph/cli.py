@@ -241,12 +241,12 @@ def _positive_workers(value: str) -> int:
 def main(argv: list[str] | None = None) -> None:
     """Run the command line with the supplied arguments."""
     parser = argparse.ArgumentParser(
-        prog="ngraph", description="Run and inspect NetLab network models."
+        prog="ngraph", description="Inspect network models and answer their questions."
     )
     _logging_options(parser, logging.INFO)
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="Answer a model's questions")
-    inspect = commands.add_parser("inspect", help="Show a model's resolved structure")
+    inspect = commands.add_parser("inspect", help="Show what a model contains")
     for command in (run, inspect):
         command.add_argument("model", type=Path, help="Model YAML file")
         command.allow_abbrev = False
@@ -256,7 +256,7 @@ def main(argv: list[str] | None = None) -> None:
             action="append",
             default=[],
             metavar="FILE",
-            help="Read definitions from this library; may be repeated",
+            help="Read shared definitions from this file; may be repeated",
         )
         _logging_options(command, argparse.SUPPRESS)
     run.add_argument(
@@ -264,23 +264,23 @@ def main(argv: list[str] | None = None) -> None:
         action="append",
         default=[],
         metavar="NAME",
-        help="Run a question and its dependencies",
+        help="Answer this question and those it depends on; may be repeated (default: all)",
     )
     for name, help_text in {
-        "loads": "Keep aggregate directed loads",
-        "edge_flows": "Keep directed flows per row",
-        "residual": "Keep residual capacities",
-        "edge_reservations": "Keep reservations by edge",
-        "drops_by_edge": "Keep drops by edge",
-        "calls": "Keep native call readings",
-        "min_cut": "Keep minimum cuts",
-        "saturated_boundary_edges": "Keep saturated boundary edges",
-        "by_source": "Keep flows by source",
-        "by_tunnel": "Keep flows by tunnel",
-        "plan": "Keep tunnel plans",
-        "cost": "Keep aggregate path costs",
-        "cost_distribution": "Keep delivered units by path cost (capacity may report marginal costs)",
-        "delay_distribution": "Keep delivered units by one-way path delay on placement questions",
+        "loads": "Report the load of each link direction by domain or mesh",
+        "edge_flows": "Report the traffic of each flow on each link direction",
+        "residual": "Report the capacity left on each link direction",
+        "edge_reservations": "Report the bandwidth reserved on each link direction",
+        "drops_by_edge": "Report the losses of each flow on each link direction",
+        "calls": "Report what the last step of the calculation changed for each flow",
+        "min_cut": "Report minimum cuts",
+        "saturated_boundary_edges": "Report the full directions around the part of the network that the sources can still reach",
+        "by_source": "Report the traffic by source",
+        "by_tunnel": "Report the traffic by tunnel",
+        "plan": "Report how tunnels were set up",
+        "cost": "Report the total path cost of the traffic",
+        "cost_distribution": "Report delivered units by path cost, or marginal costs for max_flow",
+        "delay_distribution": "Report delivered units by one-way delay, for placement questions",
     }.items():
         run.add_argument(
             "--" + name.replace("_", "-"), action="store_true", help=help_text
@@ -290,27 +290,29 @@ def main(argv: list[str] | None = None) -> None:
         "--results",
         "-r",
         metavar="FILE",
-        help="Answers file (default: <model_stem>.answers.json); use - for stdout",
+        help="File for the answers (default: <model_stem>.answers.json); use - for stdout",
     )
     results.add_argument(
-        "--no-results", action="store_true", help="Run without publishing answers"
+        "--no-results",
+        action="store_true",
+        help="Run the questions and write no answers",
     )
     run.add_argument(
         "--workers",
         type=_positive_workers,
         metavar="N",
-        help="Limit engine work to N threads",
+        help="Compute cases in N threads (default: CPU count)",
     )
     run.add_argument(
         "--profile",
         choices=("time", "memory"),
-        help="Profile executed questions on stderr, optionally tracing memory",
+        help="Print the time, or time and memory, that each question took to stderr",
     )
     inspect.add_argument(
         "--detail",
         "-d",
         action="store_true",
-        help="Show node and link tables and resolved demand leaves",
+        help="Add tables of nodes and links and the endpoints of each demand",
     )
 
     arguments = sys.argv[1:] if argv is None else argv

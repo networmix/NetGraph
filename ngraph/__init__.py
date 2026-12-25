@@ -1,6 +1,8 @@
-"""Exact-unit answers to NetLab-Model questions.
+"""Calculate how much traffic a network carries and how much its routing delivers.
 
-Every public name loads its module on first use, so callers import only the modules they use.
+Questions come from NetLab-Model. ``ngraph.frontend.run`` answers them, and this
+package holds the types of its options and results. Each name loads its module on
+first use, so a program imports only the modules that it needs.
 """
 
 from importlib import import_module

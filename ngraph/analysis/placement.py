@@ -168,7 +168,11 @@ class _InstalledRow(NamedTuple):
 
 @dataclass(frozen=True, slots=True, eq=False, init=False)
 class Forwarding:
-    """A retained installation, bound to its source graph and injections."""
+    """The forwarding that a placement installed in one case.
+
+    It stays bound to the network of that case and to the traffic it was computed
+    for. Request it with `Outputs(forwarding=True)`.
+    """
 
     case: Case
     _work: _Roster = field(repr=False)
@@ -211,7 +215,7 @@ class Forwarding:
 
     @property
     def programs(self) -> tuple[Program, ...]:
-        """The public program of each row on the source case."""
+        """The forwarding of each row in the case that it was computed for."""
         programs: dict[int, Program] = {}
         for indices, installed in zip(
             self._work.groups, self._installations, strict=True

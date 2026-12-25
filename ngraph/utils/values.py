@@ -13,7 +13,7 @@ import numpy as np
 from ngraph._errors import InputError, InputPath, InputTypeError
 
 Number: TypeAlias = int | Fraction | float
-"""An amount, ratio or factor. A float denotes the exact binary64 value it holds."""
+"""An amount, ratio or factor. A float counts at its exact binary value."""
 
 LIMIT = 1 << 62
 """Capacities, offers, costs and weights stay below this bound of NetGraph-Core."""

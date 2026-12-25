@@ -25,7 +25,7 @@ def own_sequence(value: Sequence[_T]) -> Sequence[_T]:
 
 @dataclass(frozen=True)
 class Elements:
-    """Physical nodes, whole links and individual sending directions."""
+    """A set of nodes, links in both directions (`links`) and single directions (`edges`)."""
 
     nodes: Sequence[int] = ()
     links: Sequence[int] = ()

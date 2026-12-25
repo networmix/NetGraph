@@ -32,12 +32,31 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class Outputs:
-    """Request additional results from `frontend.run`.
+    """Extra readings to request from `frontend.run`.
 
-    For placement, `cost_distribution` counts delivered units by path cost
-    and `delay_distribution` by one-way delay. For independent capacity
-    pairs, `cost_distribution` can give marginal costs. Use `reference_cost`
-    for each computed placement leaf's least healthy path cost.
+    A row is a leaf of a placement or a pair of a `max_flow` question. A
+    question refuses some of the readings that it cannot give and marks others
+    as `Unavailable`.
+
+    - `edge_flows`: the traffic of each row on every link direction.
+    - `loads`: the traffic on every link direction, by domain or mesh.
+    - `residual`: the capacity that is left on every link direction.
+    - `edge_reservations`: the bandwidth that tunnels reserve on every direction.
+    - `drops_by_edge`: the units that each row loses on every direction.
+    - `calls`: what the last step of the calculation changed, as `CallValues`.
+    - `min_cut`: a minimum cut, for a flow that may be split freely.
+    - `saturated_boundary_edges`: the full directions that lead out of the part
+      of the network that a row's sources can still reach.
+    - `by_source`: admission, delivery and losses by source, as `SourceFlow`.
+    - `by_tunnel`: delivery and losses by tunnel, as `TunnelFlow`.
+    - `plan`: how tunnels were set up, as `TunnelPlan`.
+    - `cost`: the total path cost of the traffic.
+    - `cost_distribution`: delivered units by path cost, or for a `max_flow`
+      pair the marginal cost of a growing flow.
+    - `delay_distribution`: delivered units by one-way delay.
+    - `forwarding`: the installed forwarding, as `Forwarding`. Python only.
+    - `reference_cost`: the cost of the cheapest path of each placement leaf in
+      the healthy network. Python only.
     """
 
     edge_flows: bool = False
@@ -68,7 +87,7 @@ _DEFAULT_OUTPUTS = Outputs()
 
 @dataclass(frozen=True, slots=True)
 class Unavailable:
-    """Why a requested reading does not have a value."""
+    """Stands in place of a requested reading that has no value, with the reason."""
 
     reason: Literal[
         "inapplicable",
@@ -80,7 +99,11 @@ class Unavailable:
 
 @dataclass(frozen=True, slots=True)
 class EdgeValues:
-    """Directed values in case, row, link and direction order."""
+    """Values for link directions, indexed by case, row, link and direction.
+
+    `ingress` has the values of the attachments of source pools, indexed by case,
+    row and position in the `ingress` of the analysis.
+    """
 
     links: NDArray[np.int64]
     ingress: NDArray[np.int64] | None
@@ -88,7 +111,7 @@ class EdgeValues:
 
 @dataclass(frozen=True, slots=True)
 class EdgeAmount:
-    """An amount at one directed edge, in units of the analysis quantum."""
+    """An amount on one link direction, in units of the quantum `q`."""
 
     edge: EdgeRef
     units: int
@@ -96,7 +119,7 @@ class EdgeAmount:
 
 @dataclass(frozen=True, slots=True)
 class CallValues:
-    """Readings of the action that produced each case and row."""
+    """What the last step of the calculation changed, for each case and row."""
 
     delivered: NDArray[np.int64]
     undelivered: NDArray[np.int64]
@@ -139,7 +162,10 @@ class SourceFlow:
 
 @dataclass(frozen=True, slots=True)
 class DeadCap:
-    """The share reserved for a top-level group with no live member at a router."""
+    """The share of a top-level forwarding group whose members have all failed.
+
+    The router keeps this share, `cap`, for the group and the traffic is lost.
+    """
 
     destination: int
     router: int
@@ -149,7 +175,7 @@ class DeadCap:
 
 @dataclass(frozen=True, slots=True)
 class Tunnel:
-    """One installed path entry, with no hops if setup failed."""
+    """One tunnel of an installed forwarding. `hops` is `None` if setup failed."""
 
     entry_id: int
     head: NodeRef
@@ -166,7 +192,7 @@ class Tunnel:
 
 @dataclass(frozen=True, slots=True)
 class TunnelFlow:
-    """Carried amounts and losses of one installed path entry."""
+    """What one tunnel was assigned, delivered and lost."""
 
     entry_id: int
     head: NodeRef
@@ -178,7 +204,7 @@ class TunnelFlow:
 
 @dataclass(frozen=True, slots=True)
 class TunnelPlan:
-    """Setup of one row's tunnels, with costs over physical links only."""
+    """How the tunnels of one row were set up. Costs count physical links only."""
 
     tunnels_per_head: int
     design_demand: int | None
@@ -197,7 +223,7 @@ class TunnelPlan:
 
 @dataclass(frozen=True, slots=True, init=False)
 class Program:
-    """Public description of the program installed for one row."""
+    """The forwarding that was installed for one row."""
 
     sources: tuple[NodeRef, ...]
     destinations: tuple[int, ...]
@@ -220,14 +246,14 @@ class Program:
 
 
 Cells: TypeAlias = NDArray[np.object_]
-"""Read-only case-by-row cells, each containing the requested value or Unavailable."""
+"""A read-only array by case and row. Each cell holds the reading or `Unavailable`."""
 
 
 @dataclass(frozen=True, slots=True)
 class OutputValues:
-    """Native readings retained for the calculation. Absent readings are `None`.
+    """The readings of an analysis, with `None` for those that it does not have.
 
-    The solver can retain extra fields for accounting, bounds or publication.
+    It can have more than was requested, because the calculation itself needs some.
     """
 
     edge_flows: EdgeValues | None = None
@@ -250,10 +276,10 @@ class OutputValues:
 
 @dataclass(frozen=True, slots=True, eq=False)
 class FlowAnalysis:
-    """Read flow arrays by case, then by row.
+    """Results as arrays that are indexed by case and then by row.
 
-    Multiply the integer counts in `delivered` by `q` to get rates.
-    Check `failed` and `failures` before using a case's counts.
+    Amounts count units of `q`, so `delivered` times `q` is a rate. The counts of a
+    case that `failed` marks are not valid, and `failures` gives the reason.
     """
 
     q: Fraction
@@ -275,10 +301,11 @@ class FlowAnalysis:
 
 @dataclass(frozen=True, slots=True, eq=False)
 class PlacementAnalysis(FlowAnalysis):
-    """Placement with independently indexed rows, priorities and load scopes.
+    """The result of a placement. Its rows are the leaves of the demands.
 
-    Each priority uses the service and reservable bandwidth left by earlier
-    installations.
+    Priorities are placed in order, and each one uses the capacity and the
+    reservable bandwidth that the earlier ones left. `scopes` are the domains and
+    meshes for which loads are summed, and `scope_of` gives the scope of each row.
     """
 
     rows: tuple[Leaf, ...]

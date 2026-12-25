@@ -18,12 +18,13 @@ from ngraph.model.demand import Demand, Flow
 def place_tunnels(
     request: Request, topology: Sequence[TopologyEdge], offers: Sequence[TunnelOffer]
 ) -> tuple[Tunnel, ...]:
-    """Place the tunnels of every offer together, as a placement question does.
+    """Compute the tunnels of a controller for all offers together.
 
-    ``topology`` holds the directions the controller knows, with their metrics
-    and capacities. As in an IGP, a link counts only if both directions are known.
-    An offer of zero gets tunnels too. An offer whose tail cannot be reached gets
-    none. Tunnels of one offer on the same path become one with their total weight.
+    The result is that of a placement question on ``topology``, which holds the
+    directions that the controller knows, with their metrics and capacities. As in
+    an IGP, a link counts only if both of its directions are known. An offer of zero
+    gets tunnels too, and an offer whose tail cannot be reached gets none. Tunnels
+    of one offer that take the same path are returned as one with their total weight.
     """
     cols = request.network
     names = dict(

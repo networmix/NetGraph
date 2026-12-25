@@ -1,7 +1,6 @@
-"""Owned analysis envelopes, exact reports and normalized questions.
+"""Result records of analyses and the units report.
 
-Computational results retain their native lifetime. Native program and source rows
-are retained only when requested by the corresponding output option.
+Programs and flows by source are kept only if the corresponding output was requested.
 """
 
 from __future__ import annotations
@@ -154,7 +153,10 @@ class Endpoints(_ResultRecord):
 
 @_record
 class PoolHead(_ResultRecord):
-    """The head of a pool, shared by claims on the same placement mesh pair."""
+    """The virtual head of a pool of sources.
+
+    Demands on the same pair of a mesh share one.
+    """
 
     owner: int
     """First row that uses the placement pool."""
@@ -171,7 +173,7 @@ class PoolMetadata(_ResultRecord):
 
 @_record
 class DiscardedShare(_ResultRecord):
-    """A branch that received units but did not resolve to a flow."""
+    """Units of a demand that went to a branch without a flow, with the reason."""
 
     branch: tuple[int, ...]
     units: int
@@ -180,7 +182,7 @@ class DiscardedShare(_ResultRecord):
 
 @_record
 class ExpansionAccounting(_ResultRecord):
-    """Whole units declared, resolved and discarded for one demand."""
+    """How many units of one demand became flows and how many were discarded."""
 
     demand: str
     declared: int
@@ -274,7 +276,7 @@ def approximations(demands: Roster) -> tuple[WeightApproximation, ...]:
 
 @_record
 class Leaf(_ResultRecord):
-    """One resolved flow, with its exact share and the whole units at scale one."""
+    """One flow of a demand, with its exact rate and its whole units at scale 1."""
 
     demand: str
     branch: tuple[int, ...]
@@ -463,10 +465,14 @@ class UnitsReport(_ResultRecord):
 
 
 class Termination(IntEnum):
-    """Outcome of one row in a flow analysis.
+    """How the calculation of one row ended.
 
-    Read the code as `Termination(int(analysis.termination[case, row]))`.
-    `NOT_RUN` marks a row that was never evaluated.
+    Read it with `Termination(int(analysis.termination[case, row]))`. `COMPLETE`
+    means that the whole offer was sent or admitted, which with `admission: none`
+    does not mean that it arrived. `NO_ROUTE` means that there is no usable path,
+    `NO_ACTIVE_WEIGHT` that all weights on the usable route are 0, and `EXHAUSTED`
+    that the network admitted less than the offer. A row that was not calculated has
+    `NOT_RUN`.
     """
 
     NOT_RUN = -1
@@ -482,7 +488,7 @@ _ScaleOutcome = Literal["feasible", "infeasible", "range", "failed"]
 
 @_record
 class RangeRefusal(_ResultRecord):
-    """The amount or graph capacity sum that exceeded the units domain."""
+    """The amount or sum of capacities that was too large to count in units of `q`."""
 
     path: InputPath
     reason: Literal["amount", "capacity_sum"]
@@ -494,7 +500,7 @@ class RangeRefusal(_ResultRecord):
 
 @_record
 class MaxScaleProbe(_ResultRecord):
-    """One exact trial scale and its totals, range refusal or placement failure."""
+    """One factor that a scale search tried, and what came of it."""
 
     index: int
     scale: Fraction
@@ -506,7 +512,7 @@ class MaxScaleProbe(_ResultRecord):
 
 @_record
 class MaxScaleAnalysis(_ResultRecord):
-    """A search on one case, reporting the greatest fitting factor on the declared grid."""
+    """The scale search of one case and the largest factor that it found to fit."""
 
     scale: Fraction | None
     """The established finite maximum, if any."""

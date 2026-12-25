@@ -26,12 +26,14 @@ from ngraph.utils.values import LIMIT, Number, frozen_dict, integer, physical_am
 
 @dataclass(frozen=True)
 class Case:
-    """Exclude physical elements, reduce capacities or change routing preferences.
+    """What one case removes from the network or changes in it.
 
-    A link key changes both directions. A DirectedLink key changes just that
-    direction. A direction cannot be named twice in one mapping.
-    Hop-by-hop shortest paths add prefix metrics only at the destination.
-    A node in last_resort marks its prefix; directions are marked separately.
+    `nodes`, `links` and `edges` are removed. In `capacities` and `metrics`, the
+    index of a link changes both directions and a `DirectedLink` only its own, and
+    one direction may not be named twice in a mapping. `prefix_metrics` adds a cost
+    to the address of a node, which hop-by-hop shortest paths count only for
+    traffic to that node. `last_resort` marks elements to use only if there is no
+    other route. A node there marks its address and not its links.
     """
 
     nodes: Sequence[int] = ()

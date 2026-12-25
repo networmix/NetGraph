@@ -41,7 +41,10 @@ _TIES = (
 
 @dataclass(frozen=True)
 class RouteSpec:
-    """One physical node path, link path or named support."""
+    """A route given by its nodes, by its links or by the name of a support.
+
+    A support is a named set of allowed link directions.
+    """
 
     nodes: Sequence[int] | None = None
     links: Sequence[int] | None = None
@@ -137,7 +140,7 @@ def _pinned_options(record: PinnedRoutes | PinnedDAG) -> None:
 
 @dataclass(frozen=True)
 class PinnedRoutes:
-    """Each named route has its own split context."""
+    """Forwarding over named routes, each of which splits its own traffic."""
 
     routes: Sequence[str]
     allocation: Literal["equal", "weighted"] | None = None
@@ -157,7 +160,7 @@ class PinnedRoutes:
 
 @dataclass(frozen=True)
 class PinnedDAG:
-    """One named support shares a split context across all sources."""
+    """Forwarding over one named support, where routers split all sources together."""
 
     support: str
     allocation: Literal["equal", "weighted"] | None = None
@@ -171,11 +174,11 @@ class PinnedDAG:
 
 @dataclass(frozen=True)
 class ShortestPaths:
-    """Route on shortest paths with equal, weighted or optimized allocation.
+    """Forwarding over shortest paths, with an equal split by default.
 
-    Equal splitting is the default. Weighted splitting uses link capacities
-    or a named set of edge weights. A router that the set does not list
-    splits equally. A router that it lists needs a weight for every next hop,
+    A weighted split uses the link capacities or the weight table that
+    `edge_weights` names. A router that the table does not list splits
+    equally, and a router that it lists needs a weight for every next hop,
     0 included.
     """
 
@@ -245,7 +248,10 @@ def _cost_stretch(value: int | Fraction) -> Fraction:
 
 @dataclass(frozen=True)
 class DistributedTE:
-    """Constraint-based routing for an exact-count mesh."""
+    """Tunnels that each head routes itself, within limits on cost and bandwidth.
+
+    It applies to a mesh with an exact number of tunnels.
+    """
 
     max_metric: int | None = None
     max_stretch: int | Fraction | None = None
@@ -284,7 +290,7 @@ class DistributedTE:
 
 @dataclass(frozen=True)
 class CentralizedTE:
-    """Centralized routing, with LSPs only when used in a mesh."""
+    """Paths that a controller computes. Only in a mesh do they become LSPs."""
 
     source_allocation: Literal["equal", "weighted", "optimized"]
     source_weights: Mapping[int, int] | None = field(default=None, hash=False)
@@ -386,7 +392,10 @@ def _traffic_matrix(policy: ForwardingModel | Mesh) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class ForwardingModel:
-    """Routing and admission for traffic not laid out as a mesh."""
+    """The routing and the admission mode of traffic that is not in a mesh.
+
+    `routes`, `supports` and `weights` hold the definitions that `routing` names.
+    """
 
     routing: ShortestPaths | CentralizedTE | PinnedRoutes | PinnedDAG | WCMPController
     admission: Literal["controlled", "none"] = "controlled"
@@ -436,7 +445,10 @@ class ForwardingModel:
 
 @dataclass(frozen=True)
 class Mesh:
-    """A named counted TE forwarding declaration. Only centralized TE reads supports."""
+    """A named mesh with a number of tunnels from each head to each tail.
+
+    Only centralized routing uses `supports`.
+    """
 
     name: str
     count: int
@@ -498,9 +510,10 @@ DemandPolicy: TypeAlias = ForwardingModel | Mesh
 
 @dataclass(frozen=True)
 class Flow:
-    """Ordered physical endpoints of a demand leaf or query row.
+    """The source and destination nodes of one flow.
 
-    The nonempty sets are disjoint, or both name the same single node.
+    Neither end is empty. They have no node in common, unless both are the same
+    single node.
     """
 
     sources: Sequence[int]
@@ -590,7 +603,10 @@ class Demand:
 
 @dataclass(frozen=True)
 class ControllerGroup:
-    """A member edge or a subtree and its share within its parent."""
+    """A share of a router's traffic, given to one link direction or to subgroups.
+
+    `share` counts relative to the other groups of the same parent.
+    """
 
     share: Number = 1
     edge: DirectedLink | None = None
@@ -614,7 +630,7 @@ class ControllerGroup:
 
 @dataclass(frozen=True)
 class ForwardingGroup:
-    """The root groups of one router."""
+    """The top-level groups among which one router divides its traffic."""
 
     router: int
     groups: Sequence[ControllerGroup]
@@ -641,7 +657,12 @@ class ForwardingGroup:
 
 @dataclass(frozen=True)
 class WCMPController:
-    """Program weighted shortest paths for a roster."""
+    """A controller that programs weights for shortest paths (weighted ECMP).
+
+    `scope` selects whose weights it sets: those of the source routers for each
+    next hop, those of the source routers by their `forwarding_groups`, or those of
+    all routers. `igp_domain` and `bgp_edge` are the routers of its domain.
+    """
 
     scope: Literal["next_hop", "group", "all_routers"] = "next_hop"
     igp_domain: Sequence[int] = ()

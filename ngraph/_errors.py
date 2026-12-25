@@ -1,11 +1,11 @@
-"""Path-bearing refusals of NetGraph inputs."""
+"""Errors that name the input they concern."""
 
 from collections.abc import Callable
 from fractions import Fraction
 from typing import TypeAlias
 
 InputPath: TypeAlias = tuple[str | int, ...]
-"""An argument followed by field names, mapping keys and sequence positions."""
+"""The place of a value: an argument, then field names, keys and positions."""
 
 
 def _clipped(text: str) -> str:
@@ -25,7 +25,7 @@ def path_label(path: InputPath) -> str:
 
 
 class InputError(ValueError):
-    """An input refusal with the argument path, reason and original value."""
+    """An invalid input, with its `path`, the `reason` and the `value` that was given."""
 
     def __init__(self, path: InputPath, reason: str, value: object):
         self.path = path
@@ -46,7 +46,7 @@ class InputError(ValueError):
 
 
 class InputTypeError(InputError, TypeError):
-    """An input refusal caused by a value of the wrong Python type."""
+    """An input whose value has the wrong Python type."""
 
     @property
     def _got(self) -> str:
@@ -220,10 +220,10 @@ class _PlacementDelayRefusal(InputError):
 
 
 class UnitRangeError(InputError):
-    """The rounded amount or capacity sum reached the units bound at q.
+    """An amount or a sum of capacities is too large to count in units of `q`.
 
-    A roster graph whose augmented capacity sum is too large at the chosen
-    quantum is refused at ``("demands", name)``.
+    If the capacities of the network are too large together with the attachments
+    of a question's source pools, the path is ``("demands", name)``.
     """
 
     def __init__(

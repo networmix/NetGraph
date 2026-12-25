@@ -595,7 +595,7 @@ def generate_api_documentation(output_to_file=False, modules=PUBLIC_MODULES):
 
 # Python API (generated)
 
-The public names in each module are listed in its `__all__` and documented in its docstrings. The [Python API](api.md) guide shows the API by task, with examples.
+This page lists the public names of each module with their docstrings. The [Python API](api.md) guide explains by topic how to use them.
 
 """
     for module_name, entries in sections:
@@ -608,7 +608,7 @@ The public names in each module are listed in its `__all__` and documented in it
 
     doc += """## Errors
 
-Typed constructors identify invalid fields in their exceptions. The model reader in NetLab-Model reports invalid model documents. See [frontend.run](#ngraphfrontendrun) for errors when computing a question.
+NetLab-Model reports errors in a model document when it reads the document. [frontend.run](#ngraphfrontendrun) lists the errors that computing a question can raise, and a type of this page raises [InputError](#ngraphinputerror) for an invalid field.
 """
 
     if output_to_file:

@@ -2,13 +2,13 @@
 
 # Python API (generated)
 
-The public names in each module are listed in its `__all__` and documented in its docstrings. The [Python API](api.md) guide shows the API by task, with examples.
+This page lists the public names of each module with their docstrings. The [Python API](api.md) guide explains by topic how to use them.
 
 ## ngraph
 
 ### ngraph.CallValues
 
-Readings of the action that produced each case and row.
+What the last step of the calculation changed, for each case and row.
 
 **Attributes:**
 
@@ -23,7 +23,9 @@ Readings of the action that produced each case and row.
 
 ### ngraph.DeadCap
 
-The share reserved for a top-level group with no live member at a router.
+The share of a top-level forwarding group whose members have all failed.
+
+The router keeps this share, `cap`, for the group and the traffic is lost.
 
 **Attributes:**
 
@@ -38,11 +40,11 @@ The share reserved for a top-level group with no live member at a router.
 Cells = NDArray[np.object_]
 ```
 
-Read-only case-by-row cells, each containing the requested value or Unavailable.
+A read-only array by case and row. Each cell holds the reading or `Unavailable`.
 
 ### ngraph.EdgeAmount
 
-An amount at one directed edge, in units of the analysis quantum.
+An amount on one link direction, in units of the quantum `q`.
 
 **Attributes:**
 
@@ -51,7 +53,10 @@ An amount at one directed edge, in units of the analysis quantum.
 
 ### ngraph.EdgeValues
 
-Directed values in case, row, link and direction order.
+Values for link directions, indexed by case, row, link and direction.
+
+`ingress` has the values of the attachments of source pools, indexed by case,
+row and position in the `ingress` of the analysis.
 
 **Attributes:**
 
@@ -60,10 +65,10 @@ Directed values in case, row, link and direction order.
 
 ### ngraph.FlowAnalysis
 
-Read flow arrays by case, then by row.
+Results as arrays that are indexed by case and then by row.
 
-Multiply the integer counts in `delivered` by `q` to get rates.
-Check `failed` and `failures` before using a case's counts.
+Amounts count units of `q`, so `delivered` times `q` is a rate. The counts of a
+case that `failed` marks are not valid, and `failures` gives the reason.
 
 **Attributes:**
 
@@ -84,12 +89,15 @@ Check `failed` and `failures` before using a case's counts.
 
 ### ngraph.Forwarding
 
-A retained installation, bound to its source graph and injections.
+The forwarding that a placement installed in one case.
+
+It stays bound to the network of that case and to the traffic it was computed
+for. Request it with `Outputs(forwarding=True)`.
 
 **Attributes:**
 
 - `case` (Case)
-- `programs` (tuple[Program, ...]) — The public program of each row on the source case.
+- `programs` (tuple[Program, ...]) — The forwarding of each row in the case that it was computed for.
 - `rows` (tuple[Leaf, ...]) — The placement leaves in result order.
 
 ### ngraph.ForwardingFailure
@@ -110,12 +118,36 @@ NodeRef = int | PoolHead
 
 ### ngraph.Outputs
 
-Request additional results from `frontend.run`.
+Extra readings to request from `frontend.run`.
 
-For placement, `cost_distribution` counts delivered units by path cost
-and `delay_distribution` by one-way delay. For independent capacity
-pairs, `cost_distribution` can give marginal costs. Use `reference_cost`
-for each computed placement leaf's least healthy path cost.
+A row is a leaf of a placement or a pair of a `max_flow` question. A
+question refuses some of the readings that it cannot give and marks others
+as `Unavailable`.
+
+- `edge_flows`: the traffic of each row on every link direction.
+- `loads`: the traffic on every link direction, by domain or mesh.
+- `residual`: the capacity that is left on every link direction.
+- `edge_reservations`: the bandwidth that tunnels reserve on every direction.
+- `drops_by_edge`: the units that each row loses on every direction.
+- `calls`: what the last step of the calculation changed, as `CallValues`.
+- `min_cut`: a minimum cut, for a flow that may be split freely.
+- `saturated_boundary_edges`: the full directions that lead out of the part
+
+  of the network that a row's sources can still reach.
+
+- `by_source`: admission, delivery and losses by source, as `SourceFlow`.
+- `by_tunnel`: delivery and losses by tunnel, as `TunnelFlow`.
+- `plan`: how tunnels were set up, as `TunnelPlan`.
+- `cost`: the total path cost of the traffic.
+- `cost_distribution`: delivered units by path cost, or for a `max_flow`
+
+  pair the marginal cost of a growing flow.
+
+- `delay_distribution`: delivered units by one-way delay.
+- `forwarding`: the installed forwarding, as `Forwarding`. Python only.
+- `reference_cost`: the cost of the cheapest path of each placement leaf in
+
+  the healthy network. Python only.
 
 **Attributes:**
 
@@ -138,9 +170,9 @@ for each computed placement leaf's least healthy path cost.
 
 ### ngraph.OutputValues
 
-Native readings retained for the calculation. Absent readings are `None`.
+The readings of an analysis, with `None` for those that it does not have.
 
-The solver can retain extra fields for accounting, bounds or publication.
+It can have more than was requested, because the calculation itself needs some.
 
 **Attributes:**
 
@@ -163,7 +195,7 @@ The solver can retain extra fields for accounting, bounds or publication.
 
 ### ngraph.Program
 
-Public description of the program installed for one row.
+The forwarding that was installed for one row.
 
 **Attributes:**
 
@@ -187,7 +219,7 @@ Admission, delivery and losses at one source.
 
 ### ngraph.Tunnel
 
-One installed path entry, with no hops if setup failed.
+One tunnel of an installed forwarding. `hops` is `None` if setup failed.
 
 **Attributes:**
 
@@ -205,7 +237,7 @@ One installed path entry, with no hops if setup failed.
 
 ### ngraph.TunnelFlow
 
-Carried amounts and losses of one installed path entry.
+What one tunnel was assigned, delivered and lost.
 
 **Attributes:**
 
@@ -218,7 +250,7 @@ Carried amounts and losses of one installed path entry.
 
 ### ngraph.TunnelPlan
 
-Setup of one row's tunnels, with costs over physical links only.
+How the tunnels of one row were set up. Costs count physical links only.
 
 **Attributes:**
 
@@ -238,7 +270,7 @@ Setup of one row's tunnels, with costs over physical links only.
 
 ### ngraph.Unavailable
 
-Why a requested reading does not have a value.
+Stands in place of a requested reading that has no value, with the reason.
 
 **Attributes:**
 
@@ -246,12 +278,14 @@ Why a requested reading does not have a value.
 
 ### ngraph.Case
 
-Exclude physical elements, reduce capacities or change routing preferences.
+What one case removes from the network or changes in it.
 
-A link key changes both directions. A DirectedLink key changes just that
-direction. A direction cannot be named twice in one mapping.
-Hop-by-hop shortest paths add prefix metrics only at the destination.
-A node in last_resort marks its prefix; directions are marked separately.
+`nodes`, `links` and `edges` are removed. In `capacities` and `metrics`, the
+index of a link changes both directions and a `DirectedLink` only its own, and
+one direction may not be named twice in a mapping. `prefix_metrics` adds a cost
+to the address of a node, which hop-by-hop shortest paths count only for
+traffic to that node. `last_resort` marks elements to use only if there is no
+other route. A node there marks its address and not its links.
 
 **Attributes:**
 
@@ -265,7 +299,7 @@ A node in last_resort marks its prefix; directions are marked separately.
 
 ### ngraph.CentralizedTE
 
-Centralized routing, with LSPs only when used in a mesh.
+Paths that a controller computes. Only in a mesh do they become LSPs.
 
 **Attributes:**
 
@@ -276,7 +310,9 @@ Centralized routing, with LSPs only when used in a mesh.
 
 ### ngraph.DistributedTE
 
-Constraint-based routing for an exact-count mesh.
+Tunnels that each head routes itself, within limits on cost and bandwidth.
+
+It applies to a mesh with an exact number of tunnels.
 
 **Attributes:**
 
@@ -288,7 +324,9 @@ Constraint-based routing for an exact-count mesh.
 
 ### ngraph.Mesh
 
-A named counted TE forwarding declaration. Only centralized TE reads supports.
+A named mesh with a number of tunnels from each head to each tail.
+
+Only centralized routing uses `supports`.
 
 **Attributes:**
 
@@ -303,7 +341,9 @@ A named counted TE forwarding declaration. Only centralized TE reads supports.
 
 ### ngraph.ControllerGroup
 
-A member edge or a subtree and its share within its parent.
+A share of a router's traffic, given to one link direction or to subgroups.
+
+`share` counts relative to the other groups of the same parent.
 
 **Attributes:**
 
@@ -313,7 +353,7 @@ A member edge or a subtree and its share within its parent.
 
 ### ngraph.DirectedLink
 
-A physical link and the node from which the traffic is sent.
+One direction of a physical link, given by the node that sends.
 
 **Attributes:**
 
@@ -322,7 +362,7 @@ A physical link and the node from which the traffic is sent.
 
 ### ngraph.DiscardedShare
 
-A branch that received units but did not resolve to a flow.
+Units of a demand that went to a branch without a flow, with the reason.
 
 **Attributes:**
 
@@ -336,11 +376,11 @@ A branch that received units but did not resolve to a flow.
 EdgeRef = DirectedLink | SyntheticIngress
 ```
 
-An edge's physical direction or a pool attachment.
+A direction of a physical link, or the attachment of a source pool.
 
 ### ngraph.Elements
 
-Physical nodes, whole links and individual sending directions.
+A set of nodes, links in both directions (`links`) and single directions (`edges`).
 
 **Attributes:**
 
@@ -350,7 +390,7 @@ Physical nodes, whole links and individual sending directions.
 
 ### ngraph.ExpansionAccounting
 
-Whole units declared, resolved and discarded for one demand.
+How many units of one demand became flows and how many were discarded.
 
 **Attributes:**
 
@@ -362,9 +402,10 @@ Whole units declared, resolved and discarded for one demand.
 
 ### ngraph.Flow
 
-Ordered physical endpoints of a demand leaf or query row.
+The source and destination nodes of one flow.
 
-The nonempty sets are disjoint, or both name the same single node.
+Neither end is empty. They have no node in common, unless both are the same
+single node.
 
 **Attributes:**
 
@@ -373,7 +414,7 @@ The nonempty sets are disjoint, or both name the same single node.
 
 ### ngraph.ForwardingGroup
 
-The root groups of one router.
+The top-level groups among which one router divides its traffic.
 
 **Attributes:**
 
@@ -383,7 +424,9 @@ The root groups of one router.
 
 ### ngraph.ForwardingModel
 
-Routing and admission for traffic not laid out as a mesh.
+The routing and the admission mode of traffic that is not in a mesh.
+
+`routes`, `supports` and `weights` hold the definitions that `routing` names.
 
 **Attributes:**
 
@@ -398,7 +441,7 @@ Routing and admission for traffic not laid out as a mesh.
 
 ### ngraph.InputError
 
-An input refusal with the argument path, reason and original value.
+An invalid input, with its `path`, the `reason` and the `value` that was given.
 
 ### ngraph.InputPath
 
@@ -406,15 +449,15 @@ An input refusal with the argument path, reason and original value.
 InputPath = tuple[str | int, ...]
 ```
 
-An argument followed by field names, mapping keys and sequence positions.
+The place of a value: an argument, then field names, keys and positions.
 
 ### ngraph.InputTypeError
 
-An input refusal caused by a value of the wrong Python type.
+An input whose value has the wrong Python type.
 
 ### ngraph.Leaf
 
-One resolved flow, with its exact share and the whole units at scale one.
+One flow of a demand, with its exact rate and its whole units at scale 1.
 
 **Attributes:**
 
@@ -428,7 +471,7 @@ One resolved flow, with its exact share and the whole units at scale one.
 
 ### ngraph.MaxScaleAnalysis
 
-A search on one case, reporting the greatest fitting factor on the declared grid.
+The scale search of one case and the largest factor that it found to fit.
 
 **Attributes:**
 
@@ -442,7 +485,7 @@ A search on one case, reporting the greatest fitting factor on the declared grid
 
 ### ngraph.MaxScaleProbe
 
-One exact trial scale and its totals, range refusal or placement failure.
+One factor that a scale search tried, and what came of it.
 
 **Attributes:**
 
@@ -459,11 +502,11 @@ One exact trial scale and its totals, range refusal or placement failure.
 Number = int | Fraction | float
 ```
 
-An amount, ratio or factor. A float denotes the exact binary64 value it holds.
+An amount, ratio or factor. A float counts at its exact binary value.
 
 ### ngraph.PinnedDAG
 
-One named support shares a split context across all sources.
+Forwarding over one named support, where routers split all sources together.
 
 **Attributes:**
 
@@ -474,7 +517,7 @@ One named support shares a split context across all sources.
 
 ### ngraph.PinnedRoutes
 
-Each named route has its own split context.
+Forwarding over named routes, each of which splits its own traffic.
 
 **Attributes:**
 
@@ -485,10 +528,11 @@ Each named route has its own split context.
 
 ### ngraph.PlacementAnalysis
 
-Placement with independently indexed rows, priorities and load scopes.
+The result of a placement. Its rows are the leaves of the demands.
 
-Each priority uses the service and reservable bandwidth left by earlier
-installations.
+Priorities are placed in order, and each one uses the capacity and the
+reservable bandwidth that the earlier ones left. `scopes` are the domains and
+meshes for which loads are summed, and `scope_of` gives the scope of each row.
 
 **Attributes:**
 
@@ -518,7 +562,9 @@ installations.
 
 ### ngraph.PoolHead
 
-The head of a pool, shared by claims on the same placement mesh pair.
+The virtual head of a pool of sources.
+
+Demands on the same pair of a mesh share one.
 
 **Attributes:**
 
@@ -526,7 +572,7 @@ The head of a pool, shared by claims on the same placement mesh pair.
 
 ### ngraph.RangeRefusal
 
-The amount or graph capacity sum that exceeded the units domain.
+The amount or sum of capacities that was too large to count in units of `q`.
 
 **Attributes:**
 
@@ -539,7 +585,9 @@ The amount or graph capacity sum that exceeded the units domain.
 
 ### ngraph.RouteSpec
 
-One physical node path, link path or named support.
+A route given by its nodes, by its links or by the name of a support.
+
+A support is a named set of allowed link directions.
 
 **Attributes:**
 
@@ -551,11 +599,11 @@ One physical node path, link path or named support.
 
 ### ngraph.ShortestPaths
 
-Route on shortest paths with equal, weighted or optimized allocation.
+Forwarding over shortest paths, with an equal split by default.
 
-Equal splitting is the default. Weighted splitting uses link capacities
-or a named set of edge weights. A router that the set does not list
-splits equally. A router that it lists needs a weight for every next hop,
+A weighted split uses the link capacities or the weight table that
+`edge_weights` names. A router that the table does not list splits
+equally, and a router that it lists needs a weight for every next hop,
 0 included.
 
 **Attributes:**
@@ -569,7 +617,7 @@ splits equally. A router that it lists needs a weight for every next hop,
 
 ### ngraph.SyntheticIngress
 
-An ingress pool's attachment to a physical source node.
+The connection from the virtual head of a source pool to one of its nodes.
 
 **Attributes:**
 
@@ -579,10 +627,14 @@ An ingress pool's attachment to a physical source node.
 
 ### ngraph.Termination
 
-Outcome of one row in a flow analysis.
+How the calculation of one row ended.
 
-Read the code as `Termination(int(analysis.termination[case, row]))`.
-`NOT_RUN` marks a row that was never evaluated.
+Read it with `Termination(int(analysis.termination[case, row]))`. `COMPLETE`
+means that the whole offer was sent or admitted, which with `admission: none`
+does not mean that it arrived. `NO_ROUTE` means that there is no usable path,
+`NO_ACTIVE_WEIGHT` that all weights on the usable route are 0, and `EXHAUSTED`
+that the network admitted less than the offer. A row that was not calculated has
+`NOT_RUN`.
 
 **Members:**
 
@@ -594,14 +646,18 @@ Read the code as `Termination(int(analysis.termination[case, row]))`.
 
 ### ngraph.UnitRangeError
 
-The rounded amount or capacity sum reached the units bound at q.
+An amount or a sum of capacities is too large to count in units of `q`.
 
-A roster graph whose augmented capacity sum is too large at the chosen
-quantum is refused at ``("demands", name)``.
+If the capacities of the network are too large together with the attachments
+of a question's source pools, the path is ``("demands", name)``.
 
 ### ngraph.WCMPController
 
-Program weighted shortest paths for a roster.
+A controller that programs weights for shortest paths (weighted ECMP).
+
+`scope` selects whose weights it sets: those of the source routers for each
+next hop, those of the source routers by their `forwarding_groups`, or those of
+all routers. `igp_domain` and `bgp_edge` are the routers of its domain.
 
 **Attributes:**
 
@@ -622,12 +678,13 @@ The version of the loaded NetGraph package, a string.
 
 `place_tunnels(request: netlab_model.Request, topology: collections.abc.Sequence[netlab_model.TopologyEdge], offers: collections.abc.Sequence[netlab_model.TunnelOffer]) -> tuple[netlab_model.Tunnel, ...]`
 
-Place the tunnels of every offer together, as a placement question does.
+Compute the tunnels of a controller for all offers together.
 
-``topology`` holds the directions the controller knows, with their metrics
-and capacities. As in an IGP, a link counts only if both directions are known.
-An offer of zero gets tunnels too. An offer whose tail cannot be reached gets
-none. Tunnels of one offer on the same path become one with their total weight.
+The result is that of a placement question on ``topology``, which holds the
+directions that the controller knows, with their metrics and capacities. As in
+an IGP, a link counts only if both of its directions are known. An offer of zero
+gets tunnels too, and an offer whose tail cannot be reached gets none. Tunnels
+of one offer that take the same path are returned as one with their total weight.
 
 ### ngraph.frontend.run
 
@@ -635,15 +692,21 @@ none. Tunnels of one offer on the same path become one with their total weight.
 
 Compute a request from `netlab_model.ask` for `netlab_model.attach`.
 
-Set `workers` to a positive thread count or leave it at `None` to use
-the CPU count. Select extra readings with `outputs`. Use `evidence=True`
-to retain the data needed by `netlab_model.project_answers`. A raw
-forwarding installation cannot be published.
+`workers` is the number of threads that compute cases in parallel, and
+`None` uses the CPU count. `outputs` selects extra readings. With
+`evidence=True` the result keeps the data that
+`netlab_model.project_answers` needs to write an answers document, which
+cannot contain installed forwarding.
 
 **Raises**
 
-- `ngraph.InputError` for invalid arguments or publication options.
-- `netlab_model.Refused` for errors located in the model.
+- `ngraph.InputError` if an argument is invalid, or if a requested reading
+
+  cannot be published.
+
+- `netlab_model.Refused` if the model or the question cannot be computed.
+
+  Its `refusals` name the places in the model.
 
 ---
 
@@ -681,4 +744,4 @@ has not yet run.
 
 ## Errors
 
-Typed constructors identify invalid fields in their exceptions. The model reader in NetLab-Model reports invalid model documents. See [frontend.run](#ngraphfrontendrun) for errors when computing a question.
+NetLab-Model reports errors in a model document when it reads the document. [frontend.run](#ngraphfrontendrun) lists the errors that computing a question can raise, and a type of this page raises [InputError](#ngraphinputerror) for an invalid field.

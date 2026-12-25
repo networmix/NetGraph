@@ -813,15 +813,18 @@ def run(
 ) -> _Result[_ResultStudy]:
     """Compute a request from `netlab_model.ask` for `netlab_model.attach`.
 
-    Set `workers` to a positive thread count or leave it at `None` to use
-    the CPU count. Select extra readings with `outputs`. Use `evidence=True`
-    to retain the data needed by `netlab_model.project_answers`. A raw
-    forwarding installation cannot be published.
+    `workers` is the number of threads that compute cases in parallel, and
+    `None` uses the CPU count. `outputs` selects extra readings. With
+    `evidence=True` the result keeps the data that
+    `netlab_model.project_answers` needs to write an answers document, which
+    cannot contain installed forwarding.
 
     **Raises**
 
-    - `ngraph.InputError` for invalid arguments or publication options.
-    - `netlab_model.Refused` for errors located in the model.
+    - `ngraph.InputError` if an argument is invalid, or if a requested reading
+      cannot be published.
+    - `netlab_model.Refused` if the model or the question cannot be computed.
+      Its `refusals` name the places in the model.
     """
     _check_request(request)
     if not isinstance(outputs, Outputs):
