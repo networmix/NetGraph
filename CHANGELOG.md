@@ -13,17 +13,17 @@ Placement questions can cover uncertain demand. Deliveries of LSP meshes after a
 - **LSP meshes**: **BREAKING** `centralized_te` with a fixed number of tunnels can put other links into each tunnel, so delivery after a failure can change, and sometimes delivery without one. Run the questions that you compare again. See [the example](https://github.com/networmix/NetGraph-Core/blob/v0.16.0/docs/semantics.md#t2-the-controllers-equal-tunnels).
 - **Limits by class**: **BREAKING** `max_loss` and `max_delay` take a list of `{demands, limit}`. Write `max_loss: [{demands: gold, limit: 0}]` for `max_loss: {gold: 0}`.
 - **Answers file**: **BREAKING** `ngraph run` writes `netlab-answers/7`, and NetLab-Model 0.5.0 opens no other version. Run the questions of older files again. If your program reads the file, see which fields changed in the [changes of NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md).
-- **Native result of `max_flow`**: **BREAKING** `Result.native` is `None` for `max_flow`, and `ngraph.CapacityAnalysis` is gone. Read the studies that `netlab_model.attach` gives, such as `study.value("flow", 0)`. For calls and cost, use `frontend.run(request, outputs=Outputs(calls=True, cost=True), evidence=True)`.
-- **Installed forwarding**: **BREAKING** `ngraph run --forwarding` is gone, because an answers file cannot hold an installation. Use `Outputs(forwarding=True)` in Python without `evidence=True`. A `max_flow` question installs none and refuses it.
-- **Scale search in Python**: **BREAKING** `MaxScaleAnalysis.probes`, which was `None` for every question, is gone. Read `history` and `best`.
+- **Native result of `max_flow`**: **BREAKING** `Result.native` is `None` for `max_flow`, and `ngraph.CapacityAnalysis` is removed. Read the studies that `netlab_model.attach` gives, such as `study.value("flow", 0)`. For calls and cost, use `frontend.run(request, outputs=Outputs(calls=True, cost=True), evidence=True)`.
+- **Installed forwarding**: **BREAKING** `ngraph run --forwarding` is removed, because an answers file cannot hold installed forwarding. Use `Outputs(forwarding=True)` in Python without `evidence=True`. A `max_flow` question installs no forwarding and refuses the option.
+- **Scale search in Python**: **BREAKING** `MaxScaleAnalysis.probes`, which was `None` for every question, is removed. Read `history` and `best`.
 - **Refusals**: **BREAKING** the rule `release-1` is now `not-implemented`.
-- **Large LSP meshes**: `plan`, `forwarding` and `cost_distribution` answer when the demands of one mesh ask for more than 2^63 - 1 units together between two nodes. They were refused.
+- **Large LSP meshes**: `plan`, `forwarding` and `cost_distribution` are no longer refused when the demands of one mesh ask for more than 2^63 - 1 units together between two nodes.
 - **Groups that fail through a member**: answers of questions with `expand_groups: true` can change. See the [changes of NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md).
 
 ### Added
 
 - **Uncertain demand**: a placement question places each draw of the demand as a case of its own, together with its failures. See [Draw uncertain demand](docs/reference/questions.md#draw-uncertain-demand).
-- **Paths laid for a forecast**: `ForwardingModel` and `Mesh` with centralized TE take `traffic_matrix` and `headroom`. With `forecast` a placement computes the paths once for each failure state, for the mean demand times `headroom`, and each case sends its own offers over them. A scale search still computes them for each scale. See [Paths laid for a forecast](docs/reference/api.md#paths-laid-for-a-forecast).
+- **Paths laid for a forecast**: NetGraph supports `traffic_matrix` and `headroom` of domains and meshes with `centralized_te`. With `traffic_matrix: forecast`, a placement computes the paths once for each failure state, for the mean demand times `headroom`, and each case sends its own offers over them. A scale search still computes them for each scale that it tries. See [Paths laid for a forecast](docs/reference/api.md#paths-laid-for-a-forecast).
 - **Loads of a scale search**: `ngraph run --loads` and `Outputs(loads=True)` keep the loads of each case at the scale that its search found. Read them with `study.loads(case, rows)`, or under `scopes` in the answers file.
 
 ### Fixed
