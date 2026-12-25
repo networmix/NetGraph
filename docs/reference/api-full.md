@@ -102,7 +102,7 @@ for. Request it with `Outputs(forwarding=True)`.
 
 ### ngraph.ForwardingFailure
 
-The kind and diagnostic of a case with no answer.
+Why a case has no answer.
 
 **Attributes:**
 
