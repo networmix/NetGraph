@@ -132,21 +132,16 @@ as `Unavailable`.
 - `calls`: what the last step of the calculation changed, as `CallValues`.
 - `min_cut`: a minimum cut, for a flow that may be split freely.
 - `saturated_boundary_edges`: the full directions that lead out of the part
-
   of the network that a row's sources can still reach.
-
 - `by_source`: admission, delivery and losses by source, as `SourceFlow`.
 - `by_tunnel`: delivery and losses by tunnel, as `TunnelFlow`.
 - `plan`: how tunnels were set up, as `TunnelPlan`.
 - `cost`: the total path cost of the traffic.
 - `cost_distribution`: delivered units by path cost, or for a `max_flow`
-
   pair the marginal cost of a growing flow.
-
 - `delay_distribution`: delivered units by one-way delay.
 - `forwarding`: the installed forwarding, as `Forwarding`. Python only.
 - `reference_cost`: the cost of the cheapest path of each placement leaf in
-
   the healthy network. Python only.
 
 **Attributes:**
@@ -633,8 +628,8 @@ Read it with `Termination(int(analysis.termination[case, row]))`. `COMPLETE`
 means that the whole offer was sent or admitted, which with `admission: none`
 does not mean that it arrived. `NO_ROUTE` means that there is no usable path,
 `NO_ACTIVE_WEIGHT` that all weights on the usable route are 0, and `EXHAUSTED`
-that the network admitted less than the offer. A row that was not calculated has
-`NOT_RUN`.
+that the network admitted less than the offer or that the offer was unlimited,
+as in a `max_flow` question. A row that was not calculated has `NOT_RUN`.
 
 **Members:**
 
@@ -701,11 +696,8 @@ cannot contain installed forwarding.
 **Raises**
 
 - `ngraph.InputError` if an argument is invalid, or if a requested reading
-
   cannot be published.
-
 - `netlab_model.Refused` if the model or the question cannot be computed.
-
   Its `refusals` name the places in the model.
 
 ---

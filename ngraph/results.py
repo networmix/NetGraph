@@ -471,8 +471,8 @@ class Termination(IntEnum):
     means that the whole offer was sent or admitted, which with `admission: none`
     does not mean that it arrived. `NO_ROUTE` means that there is no usable path,
     `NO_ACTIVE_WEIGHT` that all weights on the usable route are 0, and `EXHAUSTED`
-    that the network admitted less than the offer. A row that was not calculated has
-    `NOT_RUN`.
+    that the network admitted less than the offer or that the offer was unlimited,
+    as in a `max_flow` question. A row that was not calculated has `NOT_RUN`.
     """
 
     NOT_RUN = -1
