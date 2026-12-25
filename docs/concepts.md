@@ -69,13 +69,14 @@ a finer `resolution`.
 
 Every amount must stay below 2⁶² units, and so must the sum of the capacities
 of all link directions. In a mesh with `source_allocation: optimized`, the
-sources of a demand form a pool. NetGraph adds a link from the pool to each
-source and counts these links in the sum too, so a pool can require a coarser
-quantum than the network alone. If the chosen quantum is too fine, `auto`
-doubles it until everything fits, and refuses the question if even 2³² is too
-small. A quantum that you fixed is never changed, so the question is refused
-at once. In the two extreme cases, `auto` starts from 2³² if the input has no
-positive bandwidth, and from 2⁻³² if a bound is smaller than that.
+sources of a flow form a pool if it still has several of them after the demand
+has been split, as with `mode: combine`. NetGraph adds a link from the pool to
+each source and counts these links in the sum too, so a pool can require a
+coarser quantum than the network alone. If the chosen quantum is too fine,
+`auto` doubles it until everything fits, and refuses the question if even 2³²
+is too small. A quantum that you fixed is never changed, so the question is
+refused at once. In the two extreme cases, `auto` starts from 2³² if the input
+has no positive bandwidth, and from 2⁻³² if a bound is smaller than that.
 
 ## Exact amounts and costs
 

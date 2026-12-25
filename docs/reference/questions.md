@@ -302,9 +302,10 @@ If you swap the capacities of the two paths, the odd unit still goes through
 A domain with `forwarding: {routing: open_r, admission: none}` is computed as
 an Open/R network after it has converged. Each router splits its traffic
 equally among its next hops on shortest paths and counts parallel links as
-separate next hops. Whole paths can therefore get unequal shares: if S reaches
-D through A or B at the same cost, each of them gets half of the traffic, also
-when A has two parallel links to D and B has one.
+separate next hops. Whole paths can therefore get unequal shares. If S sends
+12 units to D and reaches it through A or B at the same cost, A and B get 6
+units each, also when A has two parallel links to D and B has one. The links
+from A to D then carry 3 units each and the link from B carries 6.
 
 Open/R uses the larger of the metrics at the two ends of a link, so a link
 with cost 1 in one direction and 9 in the other costs 9 both ways, where
