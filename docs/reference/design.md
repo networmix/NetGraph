@@ -1,15 +1,17 @@
 # Architecture
 
-A model question passes through three packages.
+Three packages take part in answering a question.
 
-1. **NetLab-Model** reads the document. `ask` resolves addresses, demand
-   endpoints, failure cases and dependencies into a request.
-2. **NetGraph** translates that request into indexed nodes and directed
-   links. It chooses the [bandwidth unit](../concepts.md), prepares the
-   network and schedules the cases.
-3. **NetGraph-Core** computes routes and flows. NetGraph maps the results
-   back to model addresses, and NetLab-Model attaches them to the question.
+1. **NetLab-Model** reads the document. Its `ask` resolves the addresses, the
+   endpoints of demands, the failure cases and the required answers of other
+   questions into a request.
+2. **NetGraph** turns the request into nodes and directed links with numbers.
+   It chooses the [bandwidth unit](../concepts.md), prepares the network and
+   distributes the cases over the worker threads.
+3. **NetGraph-Core** computes routes and flows. NetGraph then converts them
+   back to the rows of the model, and NetLab-Model's `attach` combines them
+   with the question.
 
-The [Python examples](questions.md) show each call. The [CLI](cli.md)
-also runs prerequisites and uses NetLab-Model to produce the
-[answers file](answers.md).
+The [Python examples](questions.md) show each of these calls. The [command
+line](cli.md) makes them for you, runs required questions first and writes the
+[answers file](answers.md) through NetLab-Model.

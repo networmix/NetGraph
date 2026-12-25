@@ -1,9 +1,10 @@
 # Two parallel links
 
-A sends 12 Gb/s to B. One link can carry 2 Gb/s and the other 10 Gb/s.
-What happens if the routers split traffic equally between them?
+A sends 12 Gb/s to B over two links, one with a capacity of 2 Gb/s and one
+with 10 Gb/s. The links could carry all of it, but routers that split traffic
+equally deliver much less. This tutorial asks for both numbers.
 
-Save the network, routing policy and two questions as `model.yaml`:
+Save the network, its routing policy and two questions as `model.yaml`:
 
 ```yaml
 units: {resolution: 1}
@@ -21,22 +22,27 @@ questions:
   unrestricted: {type: max_flow, source: A, destination: B}
 ```
 
-Run both questions and save the answers.
+Run both questions and save the answers:
 
 ```bash
 ngraph run model.yaml --results model.answers.json
 ```
+
+The answers in `model.answers.json` contain these flows:
 
 | Question | On `a-small` | On `b-large` | Delivered |
 | --- | ---: | ---: | ---: |
 | `ecmp` (placement) | 2 | 2 | 4 Gb/s |
 | `unrestricted` (maximum flow) | 2 | 10 | 12 Gb/s |
 
-Both links have the same default metric. Equal-cost multipath routing (ECMP)
-splits whole units evenly. The first four units fit. The fifth would go to
-`a-small`, which is full, so controlled admission stops at four.
-Maximum flow fills both links, sending 2 units on `a-small` and 10 on `b-large`.
+The maximum flow may be split in any proportion, so it fills both links. The
+placement follows the routing policy. Both links have the default metric, and
+equal-cost multipath routing (ECMP) splits the traffic evenly between them in
+whole units, which `resolution: 1` makes worth 1 Gb/s each. The first four
+units fit. The fifth would go to `a-small`, which is full by then, and because
+admission is controlled by default, NetGraph admits no more than four.
 
-Here `resolution: 1` makes each [unit](../concepts.md) worth 1 Gb/s.
-[Read the two answers](../reference/answers.md) to check the totals, or
-[select one question](../reference/cli.md#run) and inspect its flows.
+You can now [read the flow on each
+link](../reference/answers.md#read-the-tutorial-results) from the answers
+file, [run a single question](../reference/cli.md#run), or see how NetGraph
+[chooses its units](../concepts.md) without a fixed resolution.

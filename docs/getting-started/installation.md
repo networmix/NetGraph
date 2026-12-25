@@ -1,18 +1,20 @@
 # Installation
 
-Use Python 3.11 or later in a virtual environment. Choose the installation
-that matches the documentation you are reading.
+NetGraph needs Python 3.11 or later. Install it in a virtual environment, in
+the version that this documentation describes:
 
 | Version | Command |
 | --- | --- |
-| A clone of the repository, from its root | `python -m pip install .` |
 | Latest published release | `python -m pip install ngraph` |
+| A clone of the repository, from its root | `python -m pip install .` |
 
-Pip also installs NetLab-Model to read the model and NetGraph-Core to compute flows.
-In the same environment, check that the command accepts model questions.
+Pip also installs NetLab-Model, which reads the model, and NetGraph-Core,
+which computes the flows. To check the installation, run this command in the
+same environment:
 
 ```bash
 ngraph run --help
 ```
 
-Look for `--question NAME` to select a question in the [tutorial](tutorial.md).
+If the help lists `--question NAME`, the command answers the questions of a
+model and you can go on to the [tutorial](tutorial.md).

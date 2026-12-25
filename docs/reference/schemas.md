@@ -1,7 +1,7 @@
 # Schemas
 
-NetLab-Model validates the model, its libraries and the answers. Use its
-reader for the data you have.
+NetGraph defines no file format of its own. NetLab-Model validates models,
+libraries and answers when it reads them:
 
 | Input | Python call |
 | --- | --- |
@@ -9,6 +9,6 @@ reader for the data you have.
 | Model built from Python mappings | `build_model(definition)` |
 | Saved answers file | `read_answers(path)` |
 
-[Resolve a question](questions.md#ask-run-and-attach) with `ask` to check its
-inputs in the context of a model. You can [validate an answers file](answers.md)
-without the original model.
+A valid model can still contain a question that cannot be answered.
+[`ask`](questions.md#ask-run-and-attach) checks a question against its model.
+An [answers file](answers.md) can be read without the model it came from.
