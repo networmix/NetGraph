@@ -2,43 +2,45 @@
 
 ## Why a static count
 
-NetGraph chooses the bandwidth unit `q` once per question. Remainders
-from many equal splits can land on the same bottleneck. A local bound
-at each split misses this effect. Counting all possible splits gives a
-common budget for the question's failure cases, even when routes change.
+NetGraph chooses the bandwidth unit `q` once per question. The remainders
+of many equal splits can land on the same bottleneck, which a bound on
+each split alone does not show. NetGraph therefore counts all the splits
+that the network could make. The result covers every failure case of the
+question, even when routes change.
 
-In the `fanin50` example, 50 sources divide traffic among three spines. Each spine
-can carry 1. A local bound selects `q = 2^-10` and admits 3,024 units
-(2.953125) against a fluid capacity of 3. The [static count](#the-selector)
-gives `q = 2^-17` and 393,172 units (about 2.99966).
+In the `fanin50` example, 50 sources divide traffic among three spines that
+can carry 1 each. A bound on each split selects `q = 2^-10` and admits 3,024
+units (2.953125), while traffic that divides without rounding would reach 3.
+The [static count](#the-selector) gives `q = 2^-17` and 393,172 units (about
+2.99966).
 
-The count depends on the network and the demands. A count for only
-the healthy routes could miss splits after a failure. A smaller unit
-alone does not guarantee a closer result at a
-[tunnel setup threshold](PROOFS.md#counterexamples).
+The count depends on the network and the demands but not on the routes,
+because a count for the healthy routes could miss splits that appear after a
+failure. At a [tunnel setup threshold](PROOFS.md#counterexamples), a smaller
+unit does not guarantee a closer result.
 
 ## The selector
 
 Let `L` count physical nodes plus twice the number of physical links,
-including disabled elements. Exclude synthetic pool connections. For
-each group placed together, count the following.
+including disabled elements but not the connections of source pools. For
+each group of demands placed together, count the following.
 
 - `k` counts resolved leaves with controlled admission, equal shortest-path
   splits and equal source shares. For recorded tables, count the replay
   leaves instead.
-- `t` counts declared tunnels across all selected heads. Use the limit for
-  `up_to`. Count a source pool as one head. Count selected sources before
-  filtering out unreachable ones.
+- `t` counts declared tunnels across all selected heads, including heads
+  that cannot reach the destination. With `up_to`, use the limit. A source
+  pool counts as one head.
 
 Take the largest of `L/4 + 2` and each group's
 `max(k, 1) × (L/4 + 2) + t`. Call this count `Γ`. The
 [split proof](PROOFS.md#why-count-directed-links) explains the `L/4`
 term. The extra two units cover capacity rounding and whole-unit admission.
 
-Let `p` be the precision target, `v_min` the smallest positive prepared
-bandwidth input and `c_min` the smallest positive directional capacity.
-Use demand rates before dividing them into leaves. Include capacities,
-offers, tunnel designs and minimum unreserved bandwidth in the input minimum.
+Let `p` be the precision target, `c_min` the smallest positive directional
+capacity and `v_min` the smallest positive bandwidth input. The inputs are
+capacities, offers, tunnel designs and minimum unreserved bandwidth, with
+demand rates taken before they are divided into leaves.
 
 1. Bound `q` by `p × v_min` for input conversion and by `p × c_min / Γ`
    for splits. Omit a bound whose minimum is absent.

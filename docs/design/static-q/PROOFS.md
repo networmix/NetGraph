@@ -119,9 +119,9 @@ can send `1 ≤ K ≤ t` tunnels along one permitted positive-capacity path
 with at least `floor((t/p − δ)/K) ≥ 1` unit per tunnel. Maximizing their common
 size cannot do worse.
 
-This argument requires a live path and a capacity-limited layout.
-A design limit, a setup threshold or a larger tunnel count can change
-the result.
+This argument requires a live path and tunnels whose size is limited by
+capacity. A design limit, a setup threshold or a larger tunnel count can
+change the result.
 
 ## Counterexamples
 
