@@ -170,9 +170,7 @@ def inspect(
                 f"  {address}  {source}  {destination}  {capacity} {rate}  metric {metric}"
             )
     rows.extend(("Equipment", *_equipment(model)))
-    rows.append(
-        "  Hardware checks are not performed. See Hardware checks in NetLab-Model's Deferred roadmap."
-    )
+    rows.append("  Hardware checks are not performed.")
     stats = _statistics(
         set(map(int, network.leaves)),
         (

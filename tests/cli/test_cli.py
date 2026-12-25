@@ -372,8 +372,7 @@ def test_inspect_shows_resolved_equipment_and_hierarchy(capsys):
     )
     assert "wan  site1/r  site2/r  100 Gb/s  metric 1" in output
     assert "Total  capex 93600  power 1008 W  max 1310 W" in output
-    assert "Hardware checks are not performed" in output
-    assert "Hardware checks in NetLab-Model's Deferred roadmap" in output
+    assert "\n  Hardware checks are not performed.\n" in output
     model = read_model(path)
     cost = model_cost(model)
     assert (cost.capex, cost.power, cost.power_max) == (
