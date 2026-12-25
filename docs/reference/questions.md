@@ -1,26 +1,19 @@
 # Model questions
 
-Run the Python blocks in order in one session. The first example defines
-a model that the next examples reuse. The [last example](#ties-follow-the-models-order)
-uses a separate YAML file. For an existing model, see
-[reading a file in Python](api.md#netlab-model-questions).
-
-## Converged Open/R
-
-With a Model version that accepts `routing: open_r`, write
-`forwarding: {routing: open_r, admission: none}` in a single domain.
-Model supplies the larger of the two ends' metrics after applying soft
-drains on each end. NetGraph splits equally over all shortest paths,
-including parallel links. A drained receiver costs more on its last link
-without an extra charge at the address. For a cost of 1 in one direction
-and 9 in the other, both directions cost 9. `shortest_paths` keeps 1 and
-9. For convergence over time or BGP over Open/R, use NetLab-Sim.
+This page shows model questions in Python, from a first placement to the
+replay of a recorded forwarding table. Run its Python blocks in order in one
+session, because later examples reuse the model of the first. Only the [last
+example](#ties-follow-the-models-order) reads a YAML file. The [Python
+API](api.md) page explains the readings in detail.
 
 ## Ask, run and attach
 
-A offers 8 Gb/s to B over two links. The cheaper link can carry only 2 Gb/s.
-Centralized traffic engineering can send the rest over the wider link.
-To see the split, ask for a histogram of delivered units by path cost.
+A offers 8 Gb/s to B over two links, and the cheaper one can carry only 2
+Gb/s. Centralized traffic engineering can send the rest over the wider link.
+Three calls answer a question: `ask` resolves it against the model,
+`frontend.run` computes it, and `attach` returns the results under the
+addresses of the model. This example also asks for a histogram of the
+delivered units by path cost, which shows the split.
 
 ```python
 from netlab_model import ask, attach, build_model
@@ -63,10 +56,12 @@ print([(bin_.cost, bin_.delivered_units) for bin_ in row.value.bins])
 [(1, 2), (3, 6)]
 ```
 
-Each tuple is `(cost, delivered_units)`. In case 0 the network is healthy.
-Two units take the path of cost 1 and six take the path of cost 3.
-Here a unit is 1 Gb/s. The cheaper path takes 2 ms and the other takes
-8 ms, so only two units meet the 5 ms delay limit.
+Case 0 is the healthy network. Each pair in the output is a path cost and the
+number of units delivered at that cost, where a unit is 1 Gb/s: two units take
+the path of cost 1 and six the path of cost 3.
+
+The question also sets `max_delay: 5`. The cheaper path takes 2 ms and the
+other 8 ms, so only two of the eight units arrive within 5 ms:
 
 ```python
 (counts,) = study.delay_within(0)
@@ -79,14 +74,13 @@ print(counts.within, counts.delivered, counts.offered)
 2 8 8
 ```
 
-The [delay bound](api.md#path-delay) gives these counts without storing
-a full delay histogram.
+A [delay limit](api.md#path-delay) gives these counts without a histogram of
+all delays.
 
 ## Keep traffic off selected elements
 
-Exclude `cheap` from the maximum-flow question. This leaves 10 Gb/s
-on `wide` in the healthy case, which is case 0. When `wide` fails, the
-study reads zero.
+With `exclude: cheap`, a maximum-flow question may use only `wide`, also in
+the healthy case 0. When the failure takes `wide` down, nothing is left:
 
 ```python
 restricted = build_model({
@@ -106,14 +100,15 @@ assert study.value("flow", 0) == [10]
 assert study.value("flow", 1) == [0]
 ```
 
-To restrict only one demand in a placement, put
-[`exclude` on that demand](api.md#per-demand-exclusions).
+In a placement you can restrict a single demand with [`exclude` on that
+demand](api.md#per-demand-exclusions).
 
 ## Use a scale answer in placement
 
-Return to the original model. The `scale` question tests multiples of
-0.25 up to 1.5. At 1.5, the offer is 8 × 1.5 = 12 Gb/s, exactly the
-combined capacity. Supply the attached answer by name to `scaled`.
+The question `scale` of the first model tests multiples of 0.25 up to 1.5. At
+1.5 the offer is 8 × 1.5 = 12 Gb/s, which is exactly the capacity of both
+links together. The placement `scaled` takes its factor from this answer, so
+pass the attached answer to `ask` under the name of its question:
 
 ```python
 from fractions import Fraction
@@ -127,16 +122,17 @@ answer = attach(model, scaled, frontend.run(scaled))
 assert answer.studies[0].value("delivered", 0) == [12]
 ```
 
-The dependent placement inherits both the factor and the bandwidth unit.
-See [maximum scale](api.md#maximum-scale) for multiple cases and searches
-without a finite answer.
+The dependent placement uses the bandwidth unit of the scale answer as well as
+its factor. [Maximum scale](api.md#maximum-scale) covers questions with
+several cases and searches without a finite answer.
 
 ## Draw uncertain demand
 
-A demand can state a mean and a spread in place of one number. Each draw
-is then a case of its own. With `traffic_matrix: forecast` the controller lays
-its paths for the mean, here times a `headroom` of 1.5, and the drawn demand
-arrives on them.
+A demand can state a mean and a spread, in which case the question draws
+values from that distribution and each draw is a case of its own. With
+`traffic_matrix: forecast` the controller computes its paths for the mean
+demand times `headroom`, here 1.5, and the drawn demand is then sent over
+these paths.
 
 ```python
 from netlab_model import build_model
@@ -183,18 +179,20 @@ for case in range(101):
 assert answer.verdict == "violated"
 ```
 
-Case 0 has the mean demand and is not a draw. A draw above 120 fills the direct
-link, and admission control stops the growth on both paths because their
-shares are fixed. With `traffic_matrix: measured` the controller lays new paths
-for each draw, and this network then carries up to 200. See
-[paths laid for a forecast](api.md#paths-laid-for-a-forecast).
+Case 0 has the mean demand and does not count as a draw. A draw above 120
+fills the direct link. The path through `c` still has room, but the shares of
+the two paths are fixed, so admission control stops the demand on both. With
+`traffic_matrix: measured` the controller would compute new paths for each
+draw, and this network would carry up to 200. The rules are under [paths laid
+for a forecast](api.md#paths-laid-for-a-forecast).
 
 ## Replay a recorded table
 
-This table routes traffic only over `cheap`. Its digest identifies the
-model view it belongs to. `ask` checks the digest and resolves the capture
-and target for each case in `request.replays`. Pass the request unchanged
-to `frontend.run`.
+A model can contain a forwarding table recorded elsewhere, and a placement can
+send its demands through that table instead of computing routes. This table
+routes traffic over `cheap` only. The digest in it identifies the network it
+was recorded on. `ask` checks the digest and prepares the replay of each case
+in `request.replays`, and `frontend.run` takes the request like any other:
 
 ```python
 from netlab_model import view_digest
@@ -222,16 +220,16 @@ replay = attach(replay_model, request, result)
 assert replay.studies[0].value("delivered", 0) == [2]
 ```
 
-The table delivers only 2 Gb/s. Replay keeps the recorded next hop even
-though `wide` has spare capacity. See [replay readings](api.md#replay) for
-the results available from a table.
+Only 2 Gb/s arrive although `wide` has spare capacity, because a replay keeps
+the recorded next hop. A table supports fewer [readings](api.md#replay) than a
+computed placement.
 
 ## Publish from Python
 
-The first run used `evidence=True` to retain the data needed to write
-`computed_answer`. Pass the attached answer and package versions to
-`project_answers`. NetLab-Model adds its own version and validates the
-document.
+To write answers to a file, compute them with `evidence=True`, as the first
+run on this page did. Pass the attached answers and the versions of the
+packages to `project_answers`, which adds the version of NetLab-Model and
+validates the document:
 
 ```python
 import json
@@ -247,17 +245,17 @@ document = project_answers(model, [computed_answer], versions={
 Path("computed.answers.json").write_text(json.dumps(document) + "\n", encoding="utf-8")
 ```
 
-Use the [answers file reference](answers.md) to read a saved document and
-interpret its fields.
+The [answers file](answers.md) page explains how to read the document.
 
 ## Ties follow the model's order
 
-When an equal split leaves extra units, the first next hops in model
-address order get them. Names compare as text and counted indices as
-numbers, so `hop[2]` comes before `hop[10]`. Parallel links to the same
-next hop follow the link order shown by [detailed inspection](cli.md#inspect).
+When an equal split leaves a remainder, the extra units go to the first next
+hops in the order of their model addresses. Names compare as text and counted
+indices as numbers, so `hop[2]` comes before `hop[10]`. Parallel links to the
+same next hop follow the order of links in the [detailed
+inspection](cli.md#inspect).
 
-Save this model as `ties.yaml`:
+To see the effect, save this model as `ties.yaml`:
 
 ```yaml
 units: {resolution: 1}
@@ -276,9 +274,9 @@ questions:
   place: {type: placement, demands: five}
 ```
 
-An equal split of five would send three units through `hop[2]` and two
-through `hop[10]`. The first path can carry only two, so admission stops
-at four.
+An equal split of five units sends three through `hop[2]` and two through
+`hop[10]`. The path through `hop[2]` can carry only two, so admission stops at
+four:
 
 ```python
 from netlab_model import ask, attach, read_model
@@ -296,5 +294,19 @@ print(answer.studies[0].value("delivered", 0))
 [4]
 ```
 
-Swap the capacities on the two paths. The odd unit still goes through
-`hop[2]`, which can now carry it, so all five units arrive.
+If you swap the capacities of the two paths, the odd unit still goes through
+`hop[2]`, which can now carry it, and all five units arrive.
+
+## Converged Open/R
+
+A domain with `forwarding: {routing: open_r, admission: none}` is computed as
+an Open/R network after it has converged. Traffic splits equally over all
+shortest paths, parallel links included. Open/R uses the larger of the metrics
+at the two ends of a link, so a link with cost 1 in one direction and 9 in the
+other costs 9 both ways, where `shortest_paths` would keep 1 and 9. Soft
+drains are applied at each end before the larger metric is taken. Draining a
+destination therefore makes the last link to it more expensive, with no
+further cost for its address.
+
+The question must have a single routing domain. For convergence over time, or
+for BGP over Open/R, use NetLab-Sim.
