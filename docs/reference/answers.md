@@ -1,14 +1,14 @@
 # Answers file
 
-`ngraph run` writes a JSON document in NetLab-Model's answers format. Its
-`read_answers` validates the file without loading the input model. The
-`schema` is `netlab-answers/7`. NetLab-Model refuses a file of another
-version: run the questions again to get a current one.
+`ngraph run` writes its answers as a JSON document in NetLab-Model's format
+`netlab-answers/7`. `read_answers` validates such a file and does not need the
+model it came from. It refuses files of other versions. To replace an older
+file, run the questions again.
 
 ## Read the tutorial results
 
-Run the [tutorial model](../getting-started/tutorial.md) with directional
-flows so you can check how the two links share traffic.
+This example reads the flows of the [tutorial](../getting-started/tutorial.md)
+on each link. Run its model with `--edge-flows`:
 
 ```bash
 ngraph run model.yaml --edge-flows
@@ -37,95 +37,107 @@ for row in (placed, pair):
 2 10 12
 ```
 
-Each line shows the counts sent from A on the small and large links, then
-the total delivered. Here `q` is 1 Gb/s. For other models, multiply the
-counts by the answer's `q` to get rates in `rate_unit`.
+Each line has the units that A sends on the small link and on the large one,
+and the total delivered, first for `ecmp` and then for `unrestricted`. A unit
+is the answer's `q`, here 1 Gb/s. For other models, multiply the counts by `q`
+to get rates in `rate_unit`.
 
 ## Find a case
 
-`provenance` records the model view digest and package versions. The
-`answers` array lists questions in execution order, including prerequisites.
-Each answer names its `question`, `type` and `solver`. Under `result.studies`,
-choose a study by name and plan `state`, then a case by `index`.
-A case lists failures (`down` and `drop`), circuit losses and their causes.
-Different failures can leave the same network and share a case. `cause_weights`
-then gives the share of each combination of causes in the case's `chance` or
-`occurrences`. Its `causes` are indices into the case's list of causes.
-Check for a failure diagnostic before reading measurements.
+The document starts with `provenance`, which has the digest of the network and
+the versions of the packages. The array `answers` lists the questions in the
+order in which they ran, including questions that ran only because another
+needed them. Each answer gives its `question`, `type` and `solver`.
+
+The measurements are under `result.studies`. A study has a name and, for a
+question about a maintenance plan, a `state`, and its cases are numbered by
+`index`. A case lists what fails (`down` and `drop`), lost circuits and the
+causes. If different failures leave the same network, they share one case.
+`cause_weights` then gives the share of each combination of causes in the
+`chance` or the `occurrences` of the case, and its `causes` are positions in
+the case's list of causes. A case that could not be computed has a failure
+diagnostic in place of measurements, so check for it first.
 
 | Question or mode | Where to look in a measured case |
 | --- | --- |
-| Computed `placement` | `demands` for totals per demand, `rows` for individual flows, `scopes` for losses and requested loads by domain or mesh. |
-| `max_flow` | `pairs` for independent endpoint pairs. |
-| `max_scale` | `scale` and `history`, plus `rows`, `totals` and requested loads in `scopes` for the winning placement, if any. |
-| Recorded table | `table`, `digest_check`, `pairs`, `most_loaded_wires` and `edge_flows`. |
+| Computed `placement` | `demands` for totals per demand, `rows` for individual flows, `scopes` for losses and requested loads by domain or mesh |
+| `max_flow` | `pairs`, one for each pair of endpoints |
+| `max_scale` | `scale` and `history`. If a factor fits, `rows`, `totals` and the requested loads in `scopes` describe the placement at the largest one |
+| Recorded table | `table`, `digest_check`, `pairs`, `most_loaded_wires` and `edge_flows` |
 
-A placement with bounds includes `verdict` and `violations` on the answer.
-A held verdict has an empty list. Each violation identifies the state,
-study, case, bound, value and limit, plus the affected demand group or
-direction where applicable. Placements without bounds omit both fields.
+The answer to a placement with limits also has `verdict` and `violations`.
+Each violation gives the state, study, case, limit and measured value, and the
+group of demands or the direction of a link that it concerns. The list is
+empty if the verdict is `held`. Without limits, both fields are absent.
 
 ## Units report
 
-Exact whole amounts are JSON integers. Fractions are reduced strings such
-as `"3/2"`. Use `Fraction` from Python's `fractions` module to read either.
-Fields ending in `_units` and the directional counts in `edge_flows` and
-`residual` count quanta. The `loads` maps already give rates. A direction
-identifies the link and sending node, with the receiving node when a link
-address represents several wires. For placement, the case's `residual`
-shows capacity left after all rows have run. Each independent maximum-flow
-pair has its own residual.
+Whole amounts are JSON integers and fractions are reduced strings such as
+`"3/2"`. Python's `fractions.Fraction` reads both. Fields that end in `_units`
+count units of `q`, and so do the counts in `edge_flows` and `residual`. The
+`loads` maps already contain rates. In a map of directions, the keys are the
+link and the node that sends, and also the node that receives if one link
+address stands for several wires.
 
-For example, with `resolution: auto` in the tutorial, `q` is 1/2048 Gb/s.
-With `--edge-flows --loads` on `ecmp`, each link carries 4096 units
-from A in `edge_flows`. The same traffic appears as 2 Gb/s per link
-in the `loads` map of the `net` domain under `scopes`.
+The tutorial with `resolution: auto` shows the difference. There `q` is 1/2048
+Gb/s. If you run `ecmp` with `--edge-flows --loads`, `edge_flows` has 4096
+units from A on each link, and `loads` of the domain `net` under `scopes` has
+the same traffic as 2 Gb/s.
 
-For computed answers, `units_report.limited_by` explains the
-[choice of quantum](../concepts.md#precision-and-the-choice-of-q).
-Compare `q` with the `q_upper_bound` in each available bound
-(`input_bound` and `split_bound`). When range forces a
-coarser quantum, `range_limit` describes the failed finer choice.
-`target_met` checks the precision bounds on inputs and splits. It does
-not measure delivery error. In the tutorial it is false because the model
-fixes `q` at 1, even though both capacities are exact multiples of 1.
-Recorded-table replay reports `unavailable: engine_preparation` here.
+`residual` is the capacity that remains. A placement case has one, after all
+of its traffic. In a `max_flow` case each pair has its own, because the pairs
+are independent.
+
+`units_report` explains how a computed answer got its
+[quantum](../concepts.md#precision-and-the-choice-of-q). `limited_by` names
+what determined it, and `input_bound` and `split_bound` each have a
+`q_upper_bound` to compare with `q`. If the numeric range forced a coarser
+quantum, `range_limit` describes the finer one that did not fit. `target_met`
+says whether `q` is within both bounds. It does not measure the error of the
+delivered traffic: in the tutorial it is false because the model sets `q` to
+1, although both capacities are whole at that quantum. The answer of a
+recorded table has `unavailable: engine_preparation` here.
 
 ## Optional readings
 
-An empty cut is `[]`. A requested but inapplicable cut has an
-`unavailable` reason. By default the writer omits optional readings such as cost histograms.
+Readings that you did not request, such as cost histograms, are absent. A
+reading that you requested but that does not apply has an `unavailable`
+reason. An empty cut, on the other hand, is a result and is written as `[]`.
 
-- For placement and the winning scale probe, `cost_distribution` groups
-  delivered units by path cost. The `delivered_by_path_cost` bins are in
-  cost order and sum to the row's delivery. A capacity pair can return a
-  `marginal_curve` instead.
-- With `max_delay`, the result gives `time_unit`, `delay_percentile` and
-  `delay_bounds`. Each measured case lists `delay_within` in bound order.
-  The `key` of a bound is its place in the written list.
-  Its `within`, `delivered` and `offered` values count quanta. A case excluded
-  from the verdict can carry a refusal reason in place of these counts.
-- With [`--delay-distribution`](cli.md#delay-histograms), each measured
-  placement row also gives `delivered_by_path_delay` bins with exact delays
-  and `delivered_units`. A delay bound alone does not request bins.
+- `cost_distribution` groups the delivered units of a placement, or of the
+  placement at the largest scale, by path cost. The bins of
+  `delivered_by_path_cost` are in the order of cost and add up to the delivery
+  of the row. A pair of `max_flow` can have a `marginal_curve` instead.
+- A question with `max_delay` gives `time_unit`, `delay_percentile` and
+  `delay_bounds`. Each measured case then has `delay_within` in the order of
+  the limits, where `key` is the position of a limit in the list that the
+  question states. The fields `within`, `delivered` and `offered` count units.
+  A case that does not count for the verdict can have the reason of a refusal
+  instead.
+- [`--delay-distribution`](cli.md#delay-histograms) adds to each measured
+  placement row the bins `delivered_by_path_delay`, with exact delays and
+  `delivered_units`. A delay limit alone does not produce them.
 
 ## Check a scale result
 
-`result.scale` combines the [case maxima](api.md#maximum-scale).
-For each case, `history` lists the factors tried. `best_probe` indexes the
-winning entry, or is `null` when there is no winner. Probe and placement totals exclude
-traffic excused because its own endpoint failed. The winning placement
-keeps the individual rows.
+`result.scale` combines the largest factors of the [cases that
+count](api.md#maximum-scale). The `history` of each case lists the factors
+that the search tried, and `best_probe` is the position of the largest one
+that fits, or `null` if none does. The totals of a trial and of the final
+placement leave out traffic that is excused because its own endpoint failed.
+The rows of the final placement still include it.
+
+`stop_reason` says why the search did not go further:
 
 | `stop_reason` | Meaning |
 | --- | --- |
 | `up_to` | The largest allowed factor fits. |
-| `resolution` | The next grid point fails to fit. |
-| `offer_range` | The next offer exceeds the engine's numeric range. |
-| `unbounded` | Every grid multiple fits. This case does not limit the answer. |
+| `resolution` | The next factor on the grid does not fit. |
+| `offer_range` | The offer at the next factor exceeds the numeric range of the engine, which rules out all larger factors too. |
+| `unbounded` | Every factor on the grid fits, so this case does not limit the answer. |
 
-With no fit, the next grid point is the first positive multiple. To
-establish a finite maximum, the search accounts for larger grid points up
-to the capacity bound or `up_to`. It can skip points with the same rounded
-offers as a higher rejected probe. An offer beyond the numeric range rules
-out all larger factors.
+If no factor fits, the next one is the first positive multiple of the step. A
+smaller factor can fail where a larger one fits, so before it reports a
+maximum the search also accounts for the larger factors, up to `up_to` or the
+bound set by the capacities. It may skip a factor whose offers round to the
+same units as those of a larger factor that was already rejected.
