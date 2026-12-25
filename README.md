@@ -1,11 +1,28 @@
 # NetGraph
 
-Can DC1 still send 80 Gb/s to DC2 after losing one of its two paths? Yes,
-once routing has converged. The maximum flow drops from 200 to 100 Gb/s,
-leaving 20 Gb/s of spare capacity on the surviving path.
+NetGraph calculates how much traffic a network can carry and how much of it
+the routing actually delivers, both in the healthy network and after
+failures. It reads a network described in the format of
+[NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/README.md)
+and answers the questions written in that file, from the command line or from
+Python.
 
-NetGraph uses a NetLab-Model file to calculate how much a network can carry
-and how much a routing policy delivers in each modeled state.
+It answers three types of question. `max_flow` finds the most traffic that
+fits between two endpoints if it may be split freely. `placement` sends given
+demands along the paths that the routing policy chooses and reports what is
+delivered and what is lost. `max_scale` finds the largest factor by which the
+demands can be multiplied and still fit.
+
+## Install
+
+NetGraph needs Python 3.11 or later. In a virtual environment, run
+
+    python -m pip install ngraph
+
+## Run the two-path model
+
+Data centre DC1 sends 80 Gb/s to DC2 through two points of presence (PoPs).
+All four links have a capacity of 100 Gb/s and the same routing metric.
 
          PoP1
         /    \
@@ -13,15 +30,9 @@ and how much a routing policy delivers in each modeled state.
         \    /
          PoP2
 
-Each path crosses a different point of presence (PoP). All four links have
-100 Gb/s of capacity and the same routing metric.
-
-## Run the two-path model
-
-In an empty directory with a Python 3.11 or later virtual environment active,
-run `python -m pip install ngraph`.
-
-Save this model as `quickstart.yaml`.
+Suppose DC1 loses its link to PoP1. To find out whether the traffic still
+arrives and how much capacity is left, describe the network, the demand, the
+failure and the two questions in a file called `quickstart.yaml`:
 
 ```yaml
 units: {resolution: 1}
@@ -43,47 +54,61 @@ questions:
   delivery: {type: placement, demands: sync, failures: [cut-pop1]}
 ```
 
-Inspect the model, then run both questions with per-link traffic in the answers.
+`ngraph inspect` prints a summary of the model, and `ngraph run` answers its
+questions. With `--edge-flows` the answers include the traffic on each link.
 
 ```bash
 ngraph inspect quickstart.yaml
 ngraph run quickstart.yaml --edge-flows
 ```
 
-Open `quickstart.answers.json`. Both questions report the healthy network
-as case 0 and the cut as case 1. Each unit is 1 Gb/s in this model.
+The answers are in `quickstart.answers.json`. For each question, case 0 is
+the healthy network and case 1 is the network after the failure. The file
+counts traffic in units, and `resolution: 1` makes one unit equal to 1 Gb/s.
 
 | Case | Maximum flow | Sync traffic delivered | Via PoP1 | Via PoP2 |
 | --- | ---: | ---: | ---: | ---: |
-| 0 · Both paths up | 200 | 80 | 40 | 40 |
-| 1 · DC1–PoP1 link down | 100 | 80 | 0 | 80 |
+| 0: both paths up | 200 | 80 | 40 | 40 |
+| 1: link DC1–PoP1 down | 100 | 80 | 0 | 80 |
 
-For `capacity`, read `pairs[].result.delivered_units` in each case.
-For `delivery`, read `demands[].delivered_units` and the DC1 directions
-in `rows[].edge_flows.links`. See the [answers file guide](https://github.com/networmix/NetGraph/blob/v0.30.0/docs/reference/answers.md).
+The maximum flow drops from 200 to 100 Gb/s because only the path through
+PoP2 remains. The demand still fits: equal-cost multipath routing (ECMP)
+splits its 80 Gb/s evenly over the two paths while both are up, and once
+routing has converged after the failure, all of it takes the remaining path
+and leaves 20 Gb/s free.
 
-Maximum flow finds the most traffic the links can carry between the endpoints
-by splitting it in whatever proportions fit. Placement follows the routing
-policy for the offered traffic. Here equal-cost multipath routing (ECMP)
-splits the 80 Gb/s evenly before the cut and uses the surviving path after
-convergence.
+In the file, the maximum flow of a case is under
+`pairs[].result.delivered_units`. The delivered demand is under
+`demands[].delivered_units`, and its traffic in each direction of a link is
+under `rows[].edge_flows.links`. The
+[answers file guide](https://github.com/networmix/NetGraph/blob/v0.30.0/docs/reference/answers.md)
+describes the other fields.
 
-The [two-link tutorial](https://github.com/networmix/NetGraph/blob/v0.30.0/docs/getting-started/tutorial.md)
-shows why equal splitting can leave capacity unused when links have different
-capacities.
+Placement delivers less than the maximum flow when the routing policy cannot
+use all the capacity. The
+[tutorial](https://github.com/networmix/NetGraph/blob/v0.30.0/docs/getting-started/tutorial.md)
+shows this on two parallel links of different capacity, where an equal split
+fills the small link and leaves most of the large one empty.
 
-## Check what the paths share
+A failure can also be physical. If the model describes the ducts under the
+links, one failure of a duct takes down every link that runs through it, and
+NetGraph calculates what the rest of the network delivers. The NetLab-Model
+README shows how to describe such a duct.
 
-If both fibres share a duct for the first 3 km out of DC1, one excavation
-can cut both paths. Delivery falls to 0 Gb/s even if every link is upgraded
-to 200 Gb/s. With the PoP2 fibre in a separate duct, the same excavation
-leaves a path that can carry the full 80 Gb/s after convergence.
-Use [NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/README.md)
-to describe the physical routes and their shared failure.
+## Documentation
 
-## Go further
+- [Command line](https://github.com/networmix/NetGraph/blob/v0.30.0/docs/reference/cli.md):
+  selecting questions and reporting link loads, path costs or delays.
+- [Model questions in Python](https://github.com/networmix/NetGraph/blob/v0.30.0/docs/reference/questions.md):
+  examples that include demand growth, uncertain demand and the replay of a
+  recorded forwarding table.
+- [How NetGraph computes](https://github.com/networmix/NetGraph/blob/v0.30.0/docs/concepts.md):
+  units, rounding and precision.
+- [Installation](https://github.com/networmix/NetGraph/blob/v0.30.0/docs/getting-started/installation.md)
+  from a clone, and [development](https://github.com/networmix/NetGraph/blob/v0.30.0/dev/dev.md)
+  setup and checks.
 
-- [Select questions and report link loads or delay](https://github.com/networmix/NetGraph/blob/v0.30.0/docs/reference/cli.md) from the command line.
-- [Run questions in Python](https://github.com/networmix/NetGraph/blob/v0.30.0/docs/reference/questions.md) to test demand growth or replay a recorded forwarding table.
-- Use [NetLab](https://github.com/networmix/NetLab/blob/v0.12.0/README.md) to run sets of models or add [NetLab-Sim](https://github.com/networmix/NetLab-Sim/blob/v0.4.0/README.md) to study traffic loss during convergence.
-- See [installation options](https://github.com/networmix/NetGraph/blob/v0.30.0/docs/getting-started/installation.md) for a checkout and [development](https://github.com/networmix/NetGraph/blob/v0.30.0/dev/dev.md) for setup and checks.
+[NetLab](https://github.com/networmix/NetLab/blob/v0.12.0/README.md) uses
+NetGraph to run sets of models and compare their results. NetGraph itself has
+no notion of time. To study the traffic lost while routing converges, use
+[NetLab-Sim](https://github.com/networmix/NetLab-Sim/blob/v0.4.0/README.md).
