@@ -260,9 +260,12 @@ The limit alone may still be computable in that case.
 `resolution`, a step for the factor that has nothing to do with the bandwidth
 unit, and finds the largest factor at which they still fit. An optional
 `up_to`, a whole multiple of the step, limits the search. So does the numeric
-range of the engine. A smaller factor can fail where a larger one fits, and
-the [history of the search](answers.md#check-a-scale-result) shows which
-factors were tried and why it stopped.
+range of the engine. With fixed routes and forwarding splits, the search
+can bisect the grid because the full-offer load on each direction cannot
+decrease as the factor grows. With load-dependent route selection, a smaller
+factor can fail where a larger one fits. The
+[search history](answers.md#check-a-scale-result) shows the factors actually
+tried, including the step immediately above the largest one that fits.
 
 `answer.scalar` is the smallest result of the cases that count: case 0 of each
 study and every case with a positive probability or a positive number of

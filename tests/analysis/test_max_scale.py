@@ -1,11 +1,12 @@
 """Grid bounds and proofs, including feasibility that is not downward closed."""
 
 from fractions import Fraction as F
+from random import Random
 
 import pytest
 
 import ngraph as ng
-from ngraph.analysis.max_scale import MaxScaleQuery
+from ngraph.analysis.max_scale import MaxScaleQuery, _excused_leaves, _totals
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network
@@ -63,6 +64,120 @@ def test_search_does_not_assume_feasibility_is_downward_closed():
         (3, "infeasible"),
         (2, "feasible"),
     ]
+
+
+def test_available_capacity_tie_can_make_a_larger_offer_fit():
+    net = Network(("s", "t"), (0, 0), (1, 1), ((24, 0), (15, 0)), (1, 1))
+    pinned = ng.ForwardingModel(
+        ng.PinnedRoutes(("first",)), routes={"first": ng.RouteSpec(head=0, links=(0,))}
+    )
+    available = ng.ForwardingModel(
+        ng.ShortestPaths(tie_break="higher_available_capacity", parallel_edges=False)
+    )
+    demands = (
+        Demand("first", 2, AB, pinned, priority=0),
+        Demand("middle", 3, AB, available, priority=1),
+        Demand("last", 2, AB, pinned, priority=2),
+    )
+    graph = prepare(net, demands={"d": demands}, units=ONE)
+    assert PlacementQuery("d", 4).run(graph).delivered.tolist() == [[8, 12, 4]]
+    (answer,) = run_scale(QUERY, graph, resolution=1)
+    assert answer.scale == 5
+    assert answer.best.delivered.tolist() == [[10, 15, 10]]
+    assert next(p for p in answer.history if p.scale == 6).outcome == "infeasible"
+
+
+@pytest.mark.parametrize(
+    "mode",
+    ["equal", "weights", "snapshot", "routes", "lossy", "excused", "optimized", "mesh"],
+)
+def test_search_matches_every_small_grid_step(mode):
+    rng = Random(231)
+    ends = ((0, 2), (1, 2), (2, 3), (2, 3), (2, 4), (3, 5), (4, 5))
+    refs = tuple(ng.DirectedLink(i, a) for i, (a, _) in enumerate(ends))
+    for seed in range(7):
+        caps = (60, 60, *(rng.randrange(2, 9) for _ in range(3)), 60, 60)
+        net = Network(
+            tuple("abxuvt"),
+            tuple(a for a, _ in ends),
+            tuple(b for _, b in ends),
+            tuple((cap, 0) for cap in caps),
+            (1,) * len(ends),
+        )
+        policy = SP
+        if mode == "weights":
+            policy = ng.ForwardingModel(
+                ng.ShortestPaths("weighted", edge_weights="w"),
+                weights={"w": tuple(zip(refs[2:5], (0, 3, 7), strict=True))},
+            )
+        elif mode == "lossy":
+            policy = ng.ForwardingModel(ng.ShortestPaths("weighted"), admission="none")
+        elif mode == "snapshot":
+            policy = ng.ForwardingModel(
+                ng.PinnedDAG(
+                    "selection",
+                    allocation="weighted",
+                    residual=tuple((min(cap - 1, 3), 0) for cap in caps),
+                ),
+                supports={"selection": refs},
+            )
+        elif mode == "routes":
+            policy = ng.ForwardingModel(
+                ng.PinnedRoutes(("up", "down")),
+                routes={
+                    "up": ng.RouteSpec(links=(0, 2, 5), weight=4),
+                    "down": ng.RouteSpec(links=(0, 4, 6), weight=1),
+                },
+            )
+        elif mode == "optimized":
+            policy = ng.ForwardingModel(ng.ShortestPaths("optimized"))
+        start = (0, 1) if mode != "routes" else (0,)
+        other_policy = (
+            ng.Mesh("mesh", 1, ng.CentralizedTE("optimized"))
+            if mode == "mesh"
+            else policy
+        )
+        rows = (
+            Demand("first", rng.randrange(1, 4), ng.Flow(start, (5,)), policy),
+            Demand(
+                "second",
+                F(rng.randrange(1, 8), 3),
+                ng.Flow((1,) if mode == "excused" else start, (5,)),
+                other_policy,
+                priority=seed % 2,
+            ),
+        )
+        graph = prepare(net, demands={"d": rows}, units=ONE)
+        case = (
+            ng.Case(nodes=(1,))
+            if mode == "excused"
+            else ng.Case(capacities={refs[2]: caps[2] - 1})
+        )
+        (answer,) = run_scale(QUERY, graph, cases=(case,), resolution=1, up_to=30)
+        mask = _excused_leaves(graph.rosters["d"].leaves, frozenset(case.nodes))
+        exhaustive = {
+            step: _totals(PlacementQuery("d", step).run(graph, cases=(case,)), 0, mask)
+            for step in range(1, 31)
+        }
+        scale = max(
+            (step for step, totals in exhaustive.items() if totals.feasible), default=0
+        )
+        assert answer.scale == (scale or None)
+        assert scale < 30 and answer.stop_reason == "resolution"
+        by_scale = {probe.scale: probe for probe in answer.history}
+        assert by_scale[scale + 1].totals == exhaustive[scale + 1]
+        assert all(probe.totals == exhaustive[probe.scale] for probe in answer.history)
+        if answer.best is not None:
+            assert _totals(answer.best, 0, mask) == exhaustive[scale]
+        if mode in ("optimized", "mesh"):
+            ceiling = answer.history[0].scale
+            assert answer.bound == (None if ceiling == 30 else ceiling)
+            assert all(
+                not exhaustive[step].feasible for step in range(int(ceiling), 31)
+            )
+        else:
+            assert answer.bound == scale + 1
+            assert len(answer.history) < 12
 
 
 def test_split_capacity_bound_includes_whole_unit_remainders():

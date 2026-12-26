@@ -36,6 +36,7 @@ from ngraph.analysis.placement import (
     _placement_cases,
 )
 from ngraph.analysis.workers import checked_workers, resolve_workers, schedule_cases
+from ngraph.model.demand import PinnedDAG, PinnedRoutes, ShortestPaths
 from ngraph.results import (
     ExpansionLeaf,
     MaxScaleAnalysis,
@@ -105,6 +106,7 @@ def _run_searches(
     step = Fraction(resolution)
     last = None if up_to is None else int(Fraction(up_to) / step)
     healthy_cuts = _capacity_cuts(topology, roster)
+    fixed_routes = all(_fixed_routing(row.forwarding.routing) for row in roster.leaves)
 
     def solve(job):
         position, (case, delivery, down) = job
@@ -125,6 +127,17 @@ def _run_searches(
             else healthy_cuts
         )
         physical = _capacity_limit(roster, prepared.q, step, limits, shared_cuts, live)
+        # A controlled claim to or from failed endpoints consumes no
+        # service. An excused lossy claim could still carry traffic on a
+        # prefix of its route, so its resource use is not judged the same way.
+        monotone = (
+            delivery is None
+            and fixed_routes
+            and all(
+                not masked or row.forwarding.admission == "controlled"
+                for row, masked in zip(roster.leaves, excused, strict=True)
+            )
+        )
         try:
             return _search(
                 prepared,
@@ -136,6 +149,7 @@ def _run_searches(
                 outputs,
                 excused,
                 delivery=delivery,
+                monotone=monotone,
                 search_rosters=search_rosters,
             )
         except _PlacementCostRefusal as error:
@@ -150,6 +164,18 @@ def _run_searches(
     )
     with _case_workers(workers, len(jobs)) as executor:
         return schedule_cases(paired, solve, workers, executor=executor)
+
+
+def _fixed_routing(routing) -> bool:
+    # Equal splits and fixed-weight D'Hondt splits give each exit a
+    # prefix of the same sequence of turns as the offer grows. For a
+    # fixed DAG this makes full-offer loads nondecreasing on every arc.
+    # Capacity and declared residual snapshots are fixed within a case.
+    return isinstance(routing, (PinnedDAG, PinnedRoutes)) or (
+        isinstance(routing, ShortestPaths)
+        and routing.allocation != "optimized"
+        and routing.tie_break in ("fewer_hops", "higher_capacity")
+    )
 
 
 def _capacity_cuts(
@@ -307,6 +333,7 @@ def _search(
     excused: tuple[bool, ...],
     *,
     delivery: Case | None,
+    monotone: bool,
     search_rosters: _SearchRosters,
 ) -> MaxScaleAnalysis:
     # Loads come with each trial, so that they need no other placement.
@@ -452,6 +479,8 @@ def _search(
         if parent.physical_volume > 0
     )
     chosen_index = upper
+    rejected = 0
+    bisected = False
     while chosen_index:
         if chosen_index not in by_index and len(history) >= _MAX_PROBES:
             return unfinished("maximum scale was not established on the declared grid")
@@ -459,6 +488,29 @@ def _search(
         if outcome == "failed":
             return unfinished(by_index[chosen_index])
         if outcome == "feasible":
+            break
+        rejected += 1
+        if monotone and rejected == 3:
+            # Keep the cheap descending probes when the physical cut is
+            # close. Beyond them, an infeasible full offer rules out every
+            # larger scale on the same routes.
+            low, high = 0, chosen_index
+            while high - low > 1:
+                if len(history) >= _MAX_PROBES:
+                    return unfinished(
+                        "maximum scale was not established on the declared grid"
+                    )
+                middle = (low + high) // 2
+                outcome = probe(middle)
+                if outcome == "failed":
+                    return unfinished(by_index[middle])
+                if outcome == "feasible":
+                    low = middle
+                else:
+                    assert outcome == "infeasible"
+                    high = middle
+            chosen_index = low
+            bisected = True
             break
         # No routing input changes while all rounded parent offers agree.
         # Move to the first earlier index at which one of those offers drops.
@@ -476,6 +528,10 @@ def _search(
             return unfinished(by_index[chosen_index + 1])
         assert outcome in ("infeasible", "range")
         reason = "offer_range" if outcome == "range" else "resolution"
+        if bisected:
+            # Publish the tighter solver bound. Model still requires the
+            # adjacent probe with actual placement totals at that bound.
+            bound = (chosen_index + 1) * step
     best_probe = None if chosen is None else chosen.index
     if outputs != probed and best is not None:
         best, _ = place(best.scale, outputs)

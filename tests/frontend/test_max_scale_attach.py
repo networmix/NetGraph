@@ -79,6 +79,37 @@ def model_and_native():
     return model, ng_prepare(net, demands={"ad": demands})
 
 
+def test_fixed_route_bisection_attaches_with_the_actual_adjacent_probe():
+    model = build_model(
+        {
+            "network": {
+                "nodes": {name: {} for name in NODES},
+                "links": {
+                    "ab": {"ends": ["a", "b"], "capacity": 100},
+                    "bc": {"ends": ["b", "c"], "capacity": 2},
+                    "cd": {"ends": ["c", "d"], "capacity": 100},
+                },
+            },
+            "domains": {
+                "net": {"nodes": "**", "forwarding": {"routing": "shortest_paths"}}
+            },
+            "demands": {"ad": {"source": "a", "destination": "d", "rate": 1}},
+            "questions": {
+                "scale": {"type": "max_scale", "resolution": 1, "demands": "ad"}
+            },
+        }
+    )
+    request = ask(model, "scale")
+    result = frontend.run(request)
+    assert attach(model, request, result).scalar == 2
+    (native,) = result.native
+    assert native.bound == 3 and len(native.history) < 12
+    probe = next(p for p in native.history if p.scale == native.bound)
+    assert probe.outcome == "infeasible"
+    assert probe.totals.reference_request_units * result.q == 3
+    assert probe.totals.delivered_units * result.q == 2
+
+
 @pytest.mark.parametrize(
     "name, expected", [("worst", Fraction(3, 2)), ("unreachable", None)]
 )

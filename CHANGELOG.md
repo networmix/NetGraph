@@ -29,6 +29,7 @@ Placement questions can cover uncertain demand. Deliveries of LSP meshes after a
 ### Fixed
 
 - **`max_scale` after failures**: failed directions and capacity reductions tighten the search bound in the affected case. The search still checks the first factor above the largest one that fits.
+- **`max_scale` on fixed routes**: bisect the grid when equal or fixed-weight forwarding makes a failed step rule out every larger factor. The recorded bound can tighten to the measured first failed step.
 - **`residual` of `max_flow`** was wrong in two cases. If a drain raised a metric, it could show capacity on a failed link and none on a working one. If routers of the network carry no transit traffic for a pair, it showed their free capacity. Run questions again if you read `residual`.
 - **`saturated_boundary_edges` of `max_flow`** failed with a `ValueError` if a drain or a failure removed the source and another failure dropped traffic. It is now empty for such a source.
 - **Link capacity in `ngraph inspect`**: the hierarchy counted only the direction from the first end of a link. It now takes the mean of both directions, as the statistics do.
