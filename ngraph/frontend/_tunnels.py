@@ -92,10 +92,16 @@ def place_tunnels(
             f"the placement of the controller's tunnels did not finish: {placed.reason}",
             tuple(topology),
         )
+    # The placement rows and programs share priority order. The offers keep
+    # the caller's order, so look up each program by the demand made for it.
+    programs = {
+        row.demand: program
+        for row, program in zip(placed.rows, placed.programs, strict=True)
+    }
     tunnels = []
-    for offer, program in zip(offers, placed.programs, strict=True):
+    for offer, demand in zip(offers, demands, strict=True):
         weights: dict[tuple[int, ...], int] = {}
-        for tunnel in program.tunnels:
+        for tunnel in programs[demand.id].tunnels:
             if tunnel.hops:
                 path = tuple(
                     int(cols.link_rows[hop.link])

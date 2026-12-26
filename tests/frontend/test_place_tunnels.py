@@ -112,6 +112,14 @@ def test_a_later_priority_takes_the_capacity_the_first_leaves(request_):
     ]
 
 
+def test_offers_keep_their_owners_when_the_priorities_are_reversed(request_):
+    assert place(request_, {"bulk": 10, "gold": 40}) == [
+        ("bulk", ["A-C", "C-D"], 1),
+        ("gold", ["A-B", "B-D"], 1),
+        ("gold", ["A-C", "C-D"], 1),
+    ]
+
+
 def test_an_offer_of_zero_gets_tunnels_and_equal_paths_become_one(request_):
     assert place(request_, {"gold": 0, "bulk": 0}) == [
         ("gold", ["A-B", "B-D"], 2),

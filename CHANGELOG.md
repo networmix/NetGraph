@@ -28,6 +28,7 @@ Placement questions can cover uncertain demand. Deliveries of LSP meshes after a
 
 ### Fixed
 
+- **Tunnel controller**: `place_tunnels` keeps each computed path with the mesh and endpoints that asked for it, even when offers arrive out of priority order. Rerun `loss_over_time` questions if your controller passed offers to NetGraph out of priority order. NetLab's built-in controller receives offers in priority order from NetLab-Sim.
 - **`max_scale` after failures**: failed directions and capacity reductions tighten the search bound in the affected case. The search still checks the first factor above the largest one that fits.
 - **`max_scale` on fixed routes**: when a failure rules out larger factors, look for a fit near the first failures before bisecting. A fit close to the capacity bound needs few placements even on fine grids. The recorded bound can tighten to the measured first failed step.
 - **`residual` of `max_flow`** was wrong in two cases. If a drain raised a metric, it could show capacity on a failed link and none on a working one. If routers of the network carry no transit traffic for a pair, it showed their free capacity. Run questions again if you read `residual`.
