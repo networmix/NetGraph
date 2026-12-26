@@ -142,6 +142,10 @@ smaller factor can fail where a larger one fits, so before it reports a
 maximum the search also accounts for the larger factors. The surviving
 capacity at the demand endpoints sets a bound even when forwarding changes
 with the offered traffic. With fixed routes and forwarding splits, the first
-failed step can itself tighten that bound. The search always tests the next
-factor and covers any remaining steps up to the bound or `up_to` by testing
-them or matching their rounded offers to an already rejected trial.
+failed step can itself tighten that bound.
+
+The reported `bound`, when present, proves that every larger step on the
+grid fails to fit. A search that stops at `resolution` or `offer_range`
+tests the step after the reported maximum. It covers any remaining steps up
+to `bound` or `up_to` by testing them or matching their rounded offers to an
+already rejected trial.
