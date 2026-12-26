@@ -308,7 +308,8 @@ def test_down_ends_are_excused_in_scale_but_drains_and_drops_are_not():
     assert down.best.reference.tolist() == [66, 33, 11]
     for case in (dropped, cut, frontend.run(ask(model, "drained")).native[1]):
         assert case.scale is None
-        first = next(probe for probe in case.history if probe.scale == Fraction(1, 100))
+        (first,) = case.history
+        assert case.bound == first.scale == Fraction(1, 100)
         assert first.totals.reference_request_units == 3
         assert not first.totals.feasible
     assert attach(model, request, result).scalar is None

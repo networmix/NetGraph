@@ -17,7 +17,12 @@ from ngraph._errors import (
     _PlacementCostRefusal,
     _PlacementDelayRefusal,
 )
-from ngraph.analysis.cases import Case, check_case_sequence
+from ngraph.analysis.cases import (
+    Case,
+    _ResolvedCase,
+    check_case_sequence,
+    resolve_cases,
+)
 from ngraph.analysis.demands import _SearchRosters, query_roster, roster_reference
 from ngraph.analysis.flow_results import Outputs, PlacementAnalysis
 from ngraph.analysis.next_hops import check_next_hops, roster_flows
@@ -44,6 +49,7 @@ from ngraph.utils.values import Number, as_fraction
 
 if TYPE_CHECKING:
     from ngraph.analysis.preparation import Prepared
+    from ngraph.analysis.topology import _Topology
 
 
 @dataclass(frozen=True)
@@ -98,7 +104,7 @@ def _run_searches(
     search_rosters = _SearchRosters(prepared, roster)
     step = Fraction(resolution)
     last = None if up_to is None else int(Fraction(up_to) / step)
-    limits, shared_cuts = _capacity_cuts(prepared, roster)
+    healthy_cuts = _capacity_cuts(topology, roster)
 
     def solve(job):
         position, (case, delivery, down) = job
@@ -108,6 +114,16 @@ def _run_searches(
             for row, masked in zip(roster._demands, excused, strict=True)
             if not masked
         }
+        cut_case = (
+            case
+            if delivery is None
+            else resolve_cases(topology, (delivery,), replay=True)[0]
+        )
+        limits, shared_cuts = (
+            _capacity_cuts(topology, roster, cut_case)
+            if cut_case.nodes or cut_case.edges or cut_case.changes
+            else healthy_cuts
+        )
         physical = _capacity_limit(roster, prepared.q, step, limits, shared_cuts, live)
         try:
             return _search(
@@ -136,21 +152,31 @@ def _run_searches(
         return schedule_cases(paired, solve, workers, executor=executor)
 
 
-def _capacity_cuts(prepared: Prepared, roster: Roster):
-    """Healthy physical cuts for each leaf and each shared end."""
-    topology = prepared._physical
+def _capacity_cuts(
+    topology: _Topology, roster: Roster, case: _ResolvedCase | None = None
+):
+    """Physical cuts for each leaf and shared end on the delivery network."""
     graph = topology.graph
+    sources, targets = graph.edge_sources(), graph.edge_destinations()
+    edge_capacities = graph.edge_capacity_units()
+    excluded_nodes = set(case.nodes) if case is not None else set()
+    excluded_edges = set(case.edges) if case is not None else set()
+    changes = dict(case.changes) if case is not None else {}
     outgoing = defaultdict(list)
     incoming = defaultdict(list)
-    for source, target, capacity in zip(
-        graph.edge_sources(),
-        graph.edge_destinations(),
-        graph.edge_capacity_units(),
-        strict=True,
-    ):
-        src, dst = topology.node_names[int(source)], topology.node_names[int(target)]
-        outgoing[src].append((dst, int(capacity)))
-        incoming[dst].append((src, int(capacity)))
+    # Pool attachments do not carry traffic across physical cuts.
+    for edge in topology.link_edges.ravel().tolist():
+        source, target = int(sources[edge]), int(targets[edge])
+        if (
+            edge in excluded_edges
+            or source in excluded_nodes
+            or target in excluded_nodes
+        ):
+            continue
+        capacity = changes.get(edge, int(edge_capacities[edge]))
+        src, dst = topology.node_names[source], topology.node_names[target]
+        outgoing[src].append((dst, capacity))
+        incoming[dst].append((src, capacity))
 
     groups = defaultdict(list)
     limits = {}

@@ -139,6 +139,8 @@ The rows of the final placement still include it.
 
 If no factor fits, the next one is the first positive multiple of the step. A
 smaller factor can fail where a larger one fits, so before it reports a
-maximum the search also accounts for the larger factors, up to `up_to` or the
-bound set by the capacities. It may skip a factor whose offers round to the
-same units as those of a larger factor that was already rejected.
+maximum the search also accounts for the larger factors. The surviving
+capacity at the demand endpoints sets a bound even when forwarding changes
+with the offered traffic. The search tests the next factor and accounts for
+the other factors up to the capacity bound or `up_to` by testing them or
+showing that their offers round to the same units as an already rejected trial.

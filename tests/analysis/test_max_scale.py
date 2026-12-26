@@ -77,16 +77,28 @@ def test_split_capacity_bound_includes_whole_unit_remainders():
 
 
 def test_empty_case_axis_and_repeated_case_order():
-    graph = _line(7, 3)
+    graph = _line(600, 300)
     down = ng.Case(links=(0,))
     cases = (down, ng.Case(), down)
     answers = run_scale(QUERY, graph, cases=cases, resolution=F(1, 2), workers=2)
     assert tuple(value.scale for value in answers) == (None, 2, None)
     for value in (answers[0], answers[2]):
         assert value.stop_reason == "resolution"
-        first = next(probe for probe in value.history if probe.scale == F(1, 2))
+        (first,) = value.history
+        assert value.bound == first.scale == F(1, 2)
         assert first.outcome == "infeasible"
     assert run_scale(QUERY, graph, cases=()) == ()
+
+
+def test_case_capacity_reduction_tightens_the_directed_cut():
+    graph = _line(600, 1)
+    case = ng.Case(capacities={ng.DirectedLink(0, 0): 2})
+    (answer,) = run_scale(QUERY, graph, cases=(case,), resolution=1)
+    assert answer.scale == 2 and answer.bound == 3
+    rejected, accepted = answer.history
+    assert (rejected.scale, rejected.outcome) == (3, "infeasible")
+    assert rejected.totals.reference_request_units == 3
+    assert accepted.totals.delivered_units == rejected.totals.delivered_units == 2
 
 
 def test_discarded_parent_range_still_proves_the_adjacent_grid_boundary():

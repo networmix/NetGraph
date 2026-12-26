@@ -267,11 +267,16 @@ factors were tried and why it stopped.
 `answer.scalar` is the smallest result of the cases that count: case 0 of each
 study and every case with a positive probability or a positive number of
 draws. A case in which every factor fits does not limit the answer. If no
-factor fits in one of the cases that count, `answer.scalar` is `None`.
+factor fits in one of the cases that count, `attach` returns an answer with
+`answer.scalar` set to `None`. Read the case's `scale` and `stop_reason` in the
+[search results](answers.md#check-a-scale-result) and check its `causes` for the
+failed elements. If the first step exceeds the surviving capacity, a finer
+step may find a smaller factor. A cut that disconnects a live source from its
+destination needs a surviving route to carry any positive demand.
 
-`attach` raises an exception if there is no answer. If every case that counts
-is unlimited, it is `netlab_model.Refused`, which asks for `up_to`. If the
-forwarding calculation fails during a search that counts, or if the search of
+`attach` raises `netlab_model.Refused` and asks for `up_to` if every case that
+counts is unlimited. If the forwarding calculation fails during a search
+that counts, or if the search of
 one such case needs more than 1,024 trials, it is `netlab_model.BoundRefused`.
 In the latter case, reduce `up_to` or choose a larger step.
 
