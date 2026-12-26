@@ -2,10 +2,12 @@
 
 from fractions import Fraction as F
 from random import Random
+from unittest.mock import patch
 
 import pytest
 
 import ngraph as ng
+from ngraph.analysis import max_scale
 from ngraph.analysis.max_scale import MaxScaleQuery, _excused_leaves, _totals
 from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
@@ -37,6 +39,29 @@ def test_adjacent_grid_probe_proves_off_grid_limit():
     assert above.outcome == "infeasible"
     assert above.totals.reference_request_units == 8
     assert above.totals.delivered_units == 7
+
+
+@pytest.mark.parametrize(
+    ("bottleneck", "placement_limit"), [(999_998, 4), (999_995, 8), (2, 35)]
+)
+def test_fixed_routes_limit_placements_near_and_far_from_cut(
+    bottleneck, placement_limit
+):
+    units = 1_000_000
+    net = Network(
+        tuple("abct"), (0, 1, 2), (1, 2, 3), (units, bottleneck, units), (1, 1, 1)
+    )
+    demand = Demand("demand", units, ng.Flow((0,), (3,)), SP)
+    graph = prepare(net, demands={"d": (demand,)}, units=ONE)
+    with patch.object(max_scale, "_place", wraps=max_scale._place) as place:
+        (answer,) = run_scale(QUERY, graph, resolution=F(1, units))
+    assert answer.scale == F(bottleneck, units)
+    assert answer.bound == F(bottleneck + 1, units)
+    above = next(p for p in answer.history if p.scale == answer.bound)
+    assert above.outcome == "infeasible"
+    assert above.totals.reference_request_units == bottleneck + 1
+    assert above.totals.delivered_units == bottleneck
+    assert place.call_count <= placement_limit
 
 
 def test_fixed_routes_bisect_offers_even_on_a_very_fine_grid():

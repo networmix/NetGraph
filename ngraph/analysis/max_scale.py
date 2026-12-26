@@ -483,9 +483,11 @@ def _search(
         # Find the previous index at which any rounded parent offer changes.
         return max(((ceil(rate * index) - 1) // rate for rate in rates), default=0)
 
+    def last_same_offer(index: int) -> int:
+        return min(ceil(rate * index) // rate for rate in rates)
+
     chosen_index = upper
     rejected = 0
-    bisected = False
     while chosen_index:
         if chosen_index not in by_index and len(history) >= _MAX_PROBES:
             return unfinished("maximum scale was not established on the declared grid")
@@ -496,32 +498,56 @@ def _search(
             break
         rejected += 1
         if monotone and rejected == 3:
-            # Keep the cheap descending probes when the physical cut is
-            # close. Beyond them, an infeasible full offer rules out every
-            # larger scale on the same routes.
+            # Start just below the refusal, then grow the stride quickly
+            # so bracketing stays cheap when the cut is far from the fit.
             low, high = 0, chosen_index
+            candidate = previous_offer(high)
+            stride = high - candidate
+            while candidate:
+                if len(history) >= _MAX_PROBES:
+                    return unfinished(
+                        "maximum scale was not established on the declared grid"
+                    )
+                outcome = probe(candidate)
+                if outcome == "failed":
+                    return unfinished(by_index[candidate])
+                if outcome == "feasible":
+                    low = candidate
+                    break
+                assert outcome == "infeasible"
+                high = candidate
+                stride *= 4
+                candidate = last_same_offer(
+                    max(0, min(high - stride, previous_offer(high)))
+                )
+
+            # Bisect between the last fit and the first index equivalent to
+            # the last refusal. Try the end of each rounded offer so the
+            # best index has actual placement totals even on very fine grids.
+            high = previous_offer(high) + 1
+            middle = (low + high) // 2
+            if low == 0 and 0 < chosen_index // 2 < high:
+                # The stride went past zero. Keep the original midpoint if
+                # it can still fit.
+                middle = chosen_index // 2
             while high - low > 1:
                 if len(history) >= _MAX_PROBES:
                     return unfinished(
                         "maximum scale was not established on the declared grid"
                     )
-                middle = (low + high) // 2
+                middle = last_same_offer(middle)
                 outcome = probe(middle)
                 if outcome == "failed":
                     return unfinished(by_index[middle])
                 if outcome == "feasible":
-                    low = min(ceil(rate * middle) // rate for rate in rates)
+                    low = middle
                 else:
                     assert outcome == "infeasible"
                     high = previous_offer(middle) + 1
-            if low:
-                # The end of an equal-offer interval may not have been tried.
-                outcome = probe(low)
-                if outcome == "failed":
-                    return unfinished(by_index[low])
-                assert outcome == "feasible"
+                middle = (low + high) // 2
             chosen_index = low
-            bisected = True
+            # Model still requires an actual adjacent probe at this bound.
+            bound = (chosen_index + 1) * step
             break
         # No routing input changes while all rounded parent offers agree.
         # Move to the first earlier index at which one of those offers drops.
@@ -536,10 +562,6 @@ def _search(
             return unfinished(by_index[chosen_index + 1])
         assert outcome in ("infeasible", "range")
         reason = "offer_range" if outcome == "range" else "resolution"
-        if bisected:
-            # Publish the tighter solver bound. Model still requires the
-            # adjacent probe with actual placement totals at that bound.
-            bound = (chosen_index + 1) * step
     best_probe = None if chosen is None else chosen.index
     if outputs != probed and best is not None:
         best, _ = place(best.scale, outputs)
