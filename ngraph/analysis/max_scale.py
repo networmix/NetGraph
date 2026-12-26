@@ -478,6 +478,11 @@ def _search(
         for parent in search_rosters.roster._expansion_template
         if parent.physical_volume > 0
     )
+
+    def previous_offer(index: int) -> int:
+        # Find the previous index at which any rounded parent offer changes.
+        return max(((ceil(rate * index) - 1) // rate for rate in rates), default=0)
+
     chosen_index = upper
     rejected = 0
     bisected = False
@@ -505,19 +510,22 @@ def _search(
                 if outcome == "failed":
                     return unfinished(by_index[middle])
                 if outcome == "feasible":
-                    low = middle
+                    low = min(ceil(rate * middle) // rate for rate in rates)
                 else:
                     assert outcome == "infeasible"
-                    high = middle
+                    high = previous_offer(middle) + 1
+            if low:
+                # The end of an equal-offer interval may not have been tried.
+                outcome = probe(low)
+                if outcome == "failed":
+                    return unfinished(by_index[low])
+                assert outcome == "feasible"
             chosen_index = low
             bisected = True
             break
         # No routing input changes while all rounded parent offers agree.
         # Move to the first earlier index at which one of those offers drops.
-        chosen_index = max(
-            ((ceil(rate * chosen_index) - 1) // rate for rate in rates),
-            default=0,
-        )
+        chosen_index = previous_offer(chosen_index)
 
     chosen = by_index.get(chosen_index)
     if last is not None and chosen_index == last:

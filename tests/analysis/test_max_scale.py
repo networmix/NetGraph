@@ -39,6 +39,20 @@ def test_adjacent_grid_probe_proves_off_grid_limit():
     assert above.totals.delivered_units == 7
 
 
+def test_fixed_routes_bisect_offers_even_on_a_very_fine_grid():
+    net = Network(tuple("abct"), (0, 1, 2), (1, 2, 3), (100, 2, 100), (1, 1, 1))
+    demand = Demand("demand", 1, ng.Flow((0,), (3,)), SP)
+    graph = prepare(net, demands={"d": (demand,)}, units=ONE)
+    resolution = F(1, 2**1400)
+    (answer,) = run_scale(QUERY, graph, resolution=resolution)
+    assert answer.scale == 2 and answer.bound == 2 + resolution
+    assert len(answer.history) <= 12
+    assert (
+        next(p for p in answer.history if p.scale == answer.bound).outcome
+        == "infeasible"
+    )
+
+
 def test_search_does_not_assume_feasibility_is_downward_closed():
     edges = ((0, 1, 1), (1, 2, 1), (2, 3, 1), (0, 2, 3), (1, 3, 3))
     net = Network(
