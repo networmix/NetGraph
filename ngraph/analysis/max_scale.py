@@ -515,8 +515,10 @@ def _search(
                     low = candidate
                     break
                 assert outcome == "infeasible"
+                # Skipping an equal-offer interval can take a larger step
+                # than requested when parent offers change at different rates.
+                stride = 4 * max(stride, high - candidate)
                 high = candidate
-                stride *= 4
                 candidate = last_same_offer(
                     max(0, min(high - stride, previous_offer(high)))
                 )
@@ -526,10 +528,10 @@ def _search(
             # best index has actual placement totals even on very fine grids.
             high = previous_offer(high) + 1
             middle = (low + high) // 2
-            if low == 0 and 0 < chosen_index // 2 < high:
+            if low == 0 and 0 < upper // 2 < high:
                 # The stride went past zero. Keep the original midpoint if
                 # it can still fit.
-                middle = chosen_index // 2
+                middle = upper // 2
             while high - low > 1:
                 if len(history) >= _MAX_PROBES:
                     return unfinished(

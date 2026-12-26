@@ -78,6 +78,23 @@ def test_fixed_routes_bisect_offers_even_on_a_very_fine_grid():
     )
 
 
+def test_fixed_routes_grow_stride_across_interleaved_offer_boundaries():
+    net = Network(
+        tuple("abctxy"), (0, 1, 2, 4), (1, 2, 3, 5), (1000, 2, 1000, 1000), (1, 1, 1, 1)
+    )
+    resolution = F(1, 2**3000)
+    rows = (
+        Demand("first", 1, ng.Flow((0,), (3,)), SP),
+        Demand("second", 1 - resolution, ng.Flow((4,), (5,)), SP),
+    )
+    graph = prepare(net, demands={"d": rows}, units=ONE)
+    (answer,) = run_scale(QUERY, graph, resolution=resolution)
+    assert answer.scale == 2 and answer.bound == 2 + resolution
+    assert len(answer.history) <= 24
+    above = next(p for p in answer.history if p.scale == answer.bound)
+    assert above.totals.reference_shortfall_units == 1
+
+
 def test_search_does_not_assume_feasibility_is_downward_closed():
     edges = ((0, 1, 1), (1, 2, 1), (2, 3, 1), (0, 2, 3), (1, 3, 3))
     net = Network(
