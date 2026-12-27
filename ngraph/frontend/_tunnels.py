@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from fractions import Fraction
 
 import numpy as np
-from netlab_model import Request, TopologyEdge, Tunnel, TunnelOffer, tunnel_loads
+from netlab_model import Request, TopologyEdge, Tunnel, TunnelOffer, expected_loads
 from numpy.typing import NDArray
 
 from ngraph._errors import InputError
@@ -44,9 +44,9 @@ def place_tunnels(
 
     The result is that of a placement question on ``topology``, which holds the
     directions that the controller knows, with their metrics, capacities and loads.
-    A mesh gets the capacity that traffic of older priorities leaves. For the meshes
-    of an older priority that is their measured load if they keep the ``installed``
-    tunnels, and otherwise what the offers will put on the new ones.
+    A mesh gets the capacity that traffic of older priorities leaves. For an LSP of
+    an older mesh that stays as ``installed`` this is the measured load, and for one
+    that moves, what the offers will put on it.
 
     As in an IGP, a link counts only if both of its directions are known. An offer of
     zero gets tunnels too, and an offer whose tail cannot be reached gets none. LSPs
@@ -111,14 +111,13 @@ def place_tunnels(
             tuple(queries.values()),
             question="tunnels",
         )
-        kept: set[int] = set()
-        planned: dict[tuple[int, int], int | Fraction] = defaultdict(int)
+        older: dict[tuple[int, int], int | Fraction] = defaultdict(int)
+        """What the older meshes will put on a direction."""
         for priority, query in queries.items():
-            taken = planned.copy()
+            taken = older.copy()
             for edge in topology:
-                for older, outside, inside in edge.loads:
-                    if older < priority:
-                        rate = outside + (inside if older in kept else 0)
+                for loaded, mesh, rate in edge.loads:
+                    if loaded < priority and mesh is None:
                         taken[edge.link, edge.from_] += rate
             answer = _place(
                 prepared,
@@ -148,13 +147,10 @@ def place_tunnels(
             }
             for offer, demand in zip(groups[priority], demands[priority], strict=True):
                 placed[offer] = _tunnels(offer, programs[demand.id], cols.link_rows)
-            new = {row for offer in groups[priority] for row in placed[offer]}
-            if new == {row for row in installed if priorities[row.mesh] == priority}:
-                kept.add(priority)
-            else:
-                loads = tunnel_loads(request, groups[priority], new)
-                for edge, rate in loads.items():
-                    planned[edge] += rate
+            new = [row for offer in groups[priority] for row in placed[offer]]
+            loads = expected_loads(request, topology, groups[priority], installed, new)
+            for (_, *edge), rate in loads.items():
+                older[edge[0], edge[1]] += rate
     except InputError as error:
         raise _placement_failure_error(request, error) from error
     return tuple(tunnel for offer in offers for tunnel in placed[offer])

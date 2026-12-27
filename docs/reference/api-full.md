@@ -677,9 +677,9 @@ Compute the tunnels of a controller for all offers together.
 
 The result is that of a placement question on ``topology``, which holds the
 directions that the controller knows, with their metrics, capacities and loads.
-A mesh gets the capacity that traffic of older priorities leaves. For the meshes
-of an older priority that is their measured load if they keep the ``installed``
-tunnels, and otherwise what the offers will put on the new ones.
+A mesh gets the capacity that traffic of older priorities leaves. For an LSP of
+an older mesh that stays as ``installed`` this is the measured load, and for one
+that moves, what the offers will put on it.
 
 As in an IGP, a link counts only if both of its directions are known. An offer of
 zero gets tunnels too, and an offer whose tail cannot be reached gets none. LSPs

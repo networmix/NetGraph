@@ -377,3 +377,65 @@ def test_uncontrolled_distributed_mesh_loses_the_share_of_a_down_lsp(tmp_path):
         {"large": 0, "small": 0, "local": 3},
     ]
     assert loads == [[0, 9, 12], [0, 0, 3]]
+
+
+@pytest.mark.parametrize("admission", ["none", "controlled"])
+@pytest.mark.parametrize(
+    ("local_repair", "switchover", "cut", "units"),
+    [
+        # Nobody reacts, so what LSP 0 carried is lost.
+        (False, False, "ax", [[1, 0], [1, 2]]),
+        (True, False, "xz", [[1, 0], [1, 2]]),
+        # The head puts all units on LSP 1, where each demand loses one.
+        (True, False, "ax", [[0, 1], [0, 3]]),
+        (True, True, "xz", [[0, 1], [0, 3]]),
+    ],
+)
+def test_a_replay_numbers_the_units_of_all_demands_in_one_sequence(
+    tmp_path, admission, local_repair, switchover, cut, units
+):
+    """Demand `a` has unit 0 and demand `b` units 1 to 3, and unit x takes LSP x mod n."""
+    model, request = _read(
+        tmp_path,
+        f"""\
+units: {{rate: Gb/s, resolution: 1}}
+network:
+  nodes: {{A: {{}}, X: {{}}, Y: {{}}, Z: {{}}}}
+  links:
+    ax: {{ends: [A, X], capacity: 2}}
+    ay: {{ends: [A, Y], capacity: 2}}
+    xz: {{ends: [X, Z], capacity: 2}}
+    yz: {{ends: [Y, Z], capacity: 2}}
+rules:
+  - nodes: '**'
+    set: {{local_repair: {str(local_repair).lower()}, switchover: {str(switchover).lower()}}}
+domains:
+  net:
+    nodes: '**'
+    meshes:
+      gold: {{demands: '**', routing: centralized_te, count: 2, admission: {admission}}}
+demands:
+  a: {{source: A, destination: Z, rate: 1}}
+  b: {{source: A, destination: Z, rate: 3}}
+failures:
+  cut: {{links: {cut}}}
+questions:
+  base: {{type: placement, demands: '**'}}
+  cut:
+    type: placement
+    demands: '**'
+    failures: cut
+    forwarding: {{from: base}}
+    max_loss_ratio: [{{demands: a, limit: 0}}]
+""",
+        "cut",
+    )
+    result = run(request, outputs=Outputs(by_tunnel=True))
+    answer = n.attach(model, request, result)
+    (study,) = answer.studies
+    assert [study.value("delivered", case) for case in (0, 1)] == [[1, 3], [0, 2]]
+    assert [
+        [tunnel.assigned for tunnel in row.value]
+        for row in study.output("by_tunnel", 1)
+    ] == units
+    assert answer.verdict == "violated"

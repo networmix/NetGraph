@@ -69,8 +69,8 @@ capacities and loads come from this topology and not from the model.
 The result has one `Tunnel` for each path, with the numbers of the LSPs that
 take it. It is the same as that of a placement on that topology: meshes are
 placed in priority order, on the capacity that traffic of older priorities
-leaves. That traffic is what the topology says is carried now. Only for older
-meshes whose tunnels move is it the offers on their new paths.
+leaves. That traffic is what the topology says is carried now. Only an LSP of an
+older mesh that moves counts with its offers along its new path.
 
 ## Capacity
 

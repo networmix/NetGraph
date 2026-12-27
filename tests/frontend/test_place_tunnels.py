@@ -144,9 +144,9 @@ def test_an_offer_of_zero_gets_tunnels_and_equal_paths_become_one(request_):
     ("loads", "bulk"),
     [
         # Bulk is younger than priority 0 and shares its own priority with others.
-        ({"A-B": [(0, 95, 0)]}, ["A-C", "C-D"]),
-        ({"B-D": [(0, 20, 0)]}, ["A-C", "C-D"]),
-        ({"A-B": [(1, 95, 0), (2, 95, 0)]}, ["A-B", "B-D"]),
+        ({"A-B": [(0, None, 95)]}, ["A-C", "C-D"]),
+        ({"B-D": [(0, None, 20)]}, ["A-C", "C-D"]),
+        ({"A-B": [(1, None, 95), (2, None, 95)]}, ["A-B", "B-D"]),
     ],
 )
 def test_older_traffic_outside_the_tunnels_takes_its_capacity_first(
@@ -172,7 +172,7 @@ def test_tunnels_that_stay_take_what_was_measured(request_, lsps, bulk):
         ("gold", ["A-B", "B-D"], lsps[0]),
         ("gold", ["A-C", "C-D"], lsps[1]),
     ]
-    loads = {"A-B": [(0, 0, 10)], "B-D": [(0, 0, 10)]}
+    loads = {"A-B": [(0, "wan/gold", 10)], "B-D": [(0, "wan/gold", 10)]}
     assert place(
         request_, {"gold": 40, "bulk": 10}, loads=loads, installed=installed
     ) == [
@@ -185,7 +185,7 @@ def test_tunnels_that_stay_take_what_was_measured(request_, lsps, bulk):
 def test_loads_above_what_older_tunnels_leave_close_a_link(request_):
     # Gold of 80 leaves 20 on A-C, and 90 of priority 0 were there before it moved.
     assert place(
-        request_, {"gold": 80, "bulk": 5}, loads={"A-C": [(0, 90, 0)]}, gone=["B-D"]
+        request_, {"gold": 80, "bulk": 5}, loads={"A-C": [(0, None, 90)]}, gone=["B-D"]
     )[-1] == ("bulk", ["A-B", "B-C", "C-D"], (0,))
 
 
