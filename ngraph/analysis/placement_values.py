@@ -44,7 +44,7 @@ from ngraph.utils.values import as_fraction
 if TYPE_CHECKING:
     from netlab_model import ForwardingFailure
 
-    from ngraph.analysis.meshes import MeshDelivery
+    from ngraph.analysis.meshes import MeshDelivery, WholeDelivery
     from ngraph.analysis.placement import Forwarding
     from ngraph.analysis.topology import _Topology
     from ngraph.results import ResolvedDemand
@@ -56,7 +56,9 @@ class _Draw:
     admitted: int
     termination: int
     native: ngc.PlacementResult | None
-    delivery: ngc.ForwardingDelivery | ngc.PlacementResult | MeshDelivery
+    delivery: (
+        ngc.ForwardingDelivery | ngc.PlacementResult | MeshDelivery | WholeDelivery
+    )
     unassigned: int
     demand: ResolvedDemand
     program: ngc.ForwardingProgram | None = None

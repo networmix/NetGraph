@@ -1020,6 +1020,14 @@ def _compute_case(
             delay_sources = delay and any(
                 isinstance(entries[i][0].routing, ngc.ShortestPaths) for i in group
             )
+            # Some output reads the rows by source or by tunnel.
+            described = (
+                outputs.by_source
+                or outputs.by_tunnel
+                or outputs.forwarding
+                or outputs.cost_distribution
+                or delay
+            )
             opts = ngc.OutputOptions(
                 edge_flows=lossy
                 or (outputs.cost and bool(paths))
@@ -1168,7 +1176,8 @@ def _compute_case(
                         ),
                         mesh_program=(
                             _program(topology, row.program)
-                            if isinstance(rows[i].forwarding, Mesh)
+                            if (outputs.cost_distribution or delay)
+                            and isinstance(rows[i].forwarding, Mesh)
                             and row.program is not None
                             else None
                         ),
@@ -1200,6 +1209,7 @@ def _compute_case(
                     as_replay,
                     remove_policies,
                     keep_holds=group_index + 1 < len(work.groups),
+                    described=described,
                     marks=marks,
                     marked_nodes=job.mark_nodes,
                     laid=laid_sets,
