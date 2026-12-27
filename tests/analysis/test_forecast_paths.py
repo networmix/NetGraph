@@ -1,5 +1,6 @@
 """Paths laid for a forecast, and the traffic that arrives on them."""
 
+import random
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from time import sleep
@@ -16,6 +17,7 @@ from ngraph.analysis.units import UnitsSettings
 from ngraph.analysis.workers import finished_cases
 from ngraph.model._typed_network import Network
 from ngraph.model.demand import Demand
+from ngraph.model.elements import Elements
 from tests.prepared import prepare
 
 OUTPUTS = ng.Outputs(loads=True, by_tunnel=True, cost=True, plan=True)
@@ -214,3 +216,101 @@ def test_the_fields_are_checked(options, message):
 def test_only_centralized_te_has_a_forecast():
     with pytest.raises(InputError, match="only CentralizedTE"):
         ng.ForwardingModel(ng.ShortestPaths(), traffic_matrix="forecast")
+
+
+def admitted(monkeypatch, rows, outputs):
+    """The numbers of claims that a run places with admission control, call by call."""
+    calls = []
+    real = placement.ngc.place_priority
+
+    def spy(graph, claims, **options):
+        calls.append(len(claims))
+        return real(graph, claims, **options)
+
+    monkeypatch.setattr(placement.ngc, "place_priority", spy)
+    place(triangle(), rows, [(30,) * len(rows)], outputs=outputs)
+    return calls
+
+
+def test_a_forecast_is_admitted_only_if_something_reads_what_it_leaves(monkeypatch):
+    lossy = {"admission": "none", "headroom": 2}
+    gold = demand("gold", 40, te(mesh="gold", **lossy))
+    silver = demand("silver", 50, te(mesh="silver", **lossy), 1)
+    plain = ng.ForwardingModel(ng.ShortestPaths(), admission="none")
+    bulk = demand("bulk", 50, plain, 2)
+    loads = ng.Outputs(loads=True)
+    assert admitted(monkeypatch, [gold, silver], loads) == []
+    # The traffic of `bulk` takes what the meshes leave. Its own admission is not read.
+    assert admitted(monkeypatch, [gold, silver, bulk], loads) == [1, 1]
+    first = demand("bulk", 50, plain, -1)
+    assert admitted(monkeypatch, [first, gold, silver], loads) == []
+    # A plan tells how much fits on the LSPs without loss.
+    assert admitted(monkeypatch, [gold, silver], ng.Outputs(plan=True)) == [1, 1]
+
+
+def test_paths_laid_without_admission_are_the_same():
+    """Asking for the plan has the forecast admitted."""
+    lost = 0
+    for seed in range(300):
+        draw = random.Random(seed)
+        nodes = draw.randint(3, 6)
+        links = [(i, (i + 1) % nodes) for i in range(nodes)]
+        links += [draw.sample(range(nodes), 2) for _ in range(nodes)]
+        network = Network(
+            tuple(f"n{i}" for i in range(nodes)),
+            *zip(*links, strict=True),
+            [draw.randint(0, 9) for _ in links],
+            [draw.randint(1, 3) for _ in links],
+        )
+        rows = []
+        for i in range(draw.randint(2, 8)):
+            priority = draw.randrange(3)
+            model = ng.Mesh(
+                f"m{priority}",
+                4,
+                ng.CentralizedTE("equal", prefer_headroom=priority == 1),
+                up_to=priority != 0,
+                admission="controlled" if priority == 2 else "none",
+                traffic_matrix="forecast",
+                headroom=1 + priority,
+            )
+            a, b = draw.sample(range(nodes), 2)
+            rate = draw.randint(0, 9)
+            rows.append(demand(f"d{i}", rate, model, priority, ((a,), (b,))))
+        offers = [[draw.randint(0, 12) for _ in rows] for _ in range(4)]
+        cases = (
+            Case(),
+            Case(links=(0,)),
+            Case(last_resort=Elements(links=(1,))),
+            Case(nodes=(0,)),
+        )
+        brief, full = (
+            place(network, rows, offers, cases, ng.Outputs(loads=True, plan=plan))
+            for plan in (False, True)
+        )
+        assert np.array_equal(brief.delivered, full.delivered), seed
+        assert np.array_equal(brief.outputs.loads, full.outputs.loads), seed
+        lost += np.count_nonzero(brief.delivered < brief.requested)
+    assert lost > 1000
+
+
+@pytest.mark.parametrize("admission", ["controlled", "none"])
+@pytest.mark.parametrize("first", [0, 1])
+def test_a_forecast_wider_than_one_demand_can_be(admission, first):
+    """With one unit over 2^62, the first of 8 LSPs is too large for the shorter link."""
+    network = Network(("a", "b"), (A, A), (B, B), (2**59, 3 * 2**58), (1, 2))
+    model = ng.Mesh(
+        "m",
+        8,
+        ng.CentralizedTE("equal"),
+        admission=admission,
+        traffic_matrix="forecast",
+    )
+    rows = [
+        demand(f"d{i}", rate, model) for i, rate in enumerate((first, 2**61, 2**61))
+    ]
+    for plan in (False, True):
+        result = place(
+            network, rows, [(1, 0, 0)], outputs=ng.Outputs(loads=True, plan=plan)
+        )
+        assert forward(result) == ([0, 1] if first else [1, 0])

@@ -26,6 +26,7 @@ from ngraph.analysis.delays import _DelayGroups
 from ngraph.analysis.demands import (
     _SearchRosters,
     controller_refusal,
+    mesh_pairs,
     query_roster,
     rebind_roster,
     roster_reference,
@@ -51,6 +52,7 @@ from ngraph.analysis.meshes import (
     bind_captured,
     controlled_plan,
     controlled_sets,
+    lay_paths,
     set_demands,
     unassigned_units,
 )
@@ -84,7 +86,7 @@ from ngraph.model.demand import (
     native_admission,
 )
 from ngraph.results import ExpansionAccounting, Leaf, ResolvedDemand, Roster
-from ngraph.utils.values import Number, as_fraction, physical_amount
+from ngraph.utils.values import LIMIT, Number, as_fraction, physical_amount
 
 if TYPE_CHECKING:
     from ngraph.analysis.flow_results import TunnelPlan
@@ -563,11 +565,21 @@ def _forecast(roster) -> bool:
 class _Laid:
     """The paths of one row, computed for the forecast in one failure state."""
 
-    program: ngc.ForwardingProgram
+    program: ngc.ForwardingProgram | None
+    """None for a mesh whose LSPs were laid without admitting its forecast."""
     plan: TunnelPlan | None
     ingress: tuple[int, ...]
     sets: Mapping[tuple, ngc.ForwardingProgram]
     """The LSPs of each mesh and pair of a head and a tail in the row's priority."""
+
+
+@dataclass(frozen=True)
+class _Laying:
+    """Collects the paths of the forecast while its priorities are placed."""
+
+    unread: int
+    """The first group from which on nothing reads what the admitted traffic leaves."""
+    rows: dict[int, _Laid] = field(default_factory=dict)
 
 
 class _CaseOffers:
@@ -713,42 +725,59 @@ class _CaseOffers:
                 )
             ),
         )
+        laying = _Laying(self._unread(work, variant, outputs))
         planned = _compute_case(
             work,
             bound,
             variant,
             job,
-            outputs=Outputs(forwarding=True, plan=outputs.plan),
-            laying=True,
+            outputs=Outputs(plan=outputs.plan),
+            laying=laying,
         )
         if planned.failure is not None:
             return planned
-        laid: list[_Laid | None] = [None] * len(self.forecast)
-        for group, installed in zip(
-            work.groups, planned.forwarding._installations, strict=True
+        for i in laying.rows:
+            row = self.roster.leaves[i]
+            if isinstance(row.forwarding, Mesh) and len(row.flow.destinations) > 1:
+                names = variant._public_names
+                raise InputError(
+                    ("demands", row.demand, *row.branch, "destinations"),
+                    f"mesh {row.forwarding.name} lays its LSPs for a forecast, and "
+                    "Core cannot keep how the forecast split one demand between "
+                    "several tails. Ask for the tails as separate demands",
+                    tuple(names[node] for node in row.flow.destinations),
+                )
+        return tuple(laying.rows.get(i) for i in range(len(self.forecast)))
+
+    def _unread(self, work, topology, outputs):
+        """The first group from which on the forecast needs paths and no admission.
+
+        A controller lays LSPs on what the plans of older ones leave, whatever these carry.
+        So the admission of the last priorities is not read if all their rows are meshes on
+        a forecast. It is needed before any other row, for plans, which tell what
+        fits on the LSPs, for a row of several heads, which divides among those that
+        reach the tail, and for a priority of 2^62 units or more: admission adds the
+        claims of a set in wider numbers than a design for `place_lsp_sets` can have.
+        """
+        groups = work.groups
+
+        def only_paths(i):
+            row = self.roster.leaves[i]
+            return (
+                self.forecast[i]
+                and isinstance(row.forwarding, Mesh)
+                and sum(map(len, mesh_pairs(row, topology))) == 1
+            )
+
+        first = len(groups)
+        while (
+            first
+            and not outputs.plan
+            and all(only_paths(i) for i in groups[first - 1])
+            and sum(work.reference[i] for i in groups[first - 1]) < LIMIT
         ):
-            if not isinstance(installed, _CapturedPriority):
-                continue
-            programs = installed.placement.lsp_programs
-            sets = {key: programs[rank] for rank, key in enumerate(installed._sets)}
-            for i, program, ingress in zip(
-                group, installed.programs, installed._ingresses, strict=True
-            ):
-                if not self.forecast[i]:
-                    continue
-                row = self.roster.leaves[i]
-                if isinstance(row.forwarding, Mesh) and len(row.flow.destinations) > 1:
-                    names = variant._public_names
-                    raise InputError(
-                        ("demands", row.demand, *row.branch, "destinations"),
-                        f"mesh {row.forwarding.name} lays its LSPs for a forecast, and "
-                        "Core cannot keep how the forecast split one demand between "
-                        "several tails. Ask for the tails as separate demands",
-                        tuple(names[node] for node in row.flow.destinations),
-                    )
-                assert program is not None
-                laid[i] = _Laid(program, planned.rows[i].mesh_plan, ingress, sets)
-        return tuple(laid)
+            first -= 1
+        return first
 
 
 def remove_policies(policies: Sequence[ngc.FlowPolicy]) -> None:
@@ -881,11 +910,12 @@ def _compute_case(
     outputs,
     delay_groups=None,
     laid: tuple[_Laid | None, ...] | None = None,
-    laying=False,
+    laying: _Laying | None = None,
 ):
     """Place one case, on the `laid` paths where a row has them.
 
-    `laying` computes the paths for a forecast, so its priorities are controlled.
+    `laying` gets the paths for a forecast, so its priorities are controlled. The
+    evaluation then has no rows.
     """
     graph = topology.graph
     mask = _intersect_exclusions(topology, job.nodes, job.edges)
@@ -917,8 +947,22 @@ def _compute_case(
     try:
         for group_index, group in enumerate(work.groups):
             priority = rows[group[0]].priority
+            if laying is not None and group_index >= laying.unread:
+                lsps, plannable = lay_paths(
+                    topology,
+                    tuple(rows[i] for i in group),
+                    tuple(demands[i] for i in group),
+                    tuple(work.reference[i] for i in group),
+                    mask,
+                    available,
+                    plannable,
+                    marks,
+                    job.mark_nodes,
+                )
+                laying.rows.update((i, _Laid(None, None, (), lsps)) for i in group)
+                continue
             lossy = rows[group[0]].forwarding.admission == "none" and not (
-                laying
+                laying is not None
                 and any(rows[i].forwarding.traffic_matrix == "forecast" for i in group)
             )
             policies = [entries[i] for i in group]
@@ -984,6 +1028,7 @@ def _compute_case(
                     paths[j] = row
                     if isinstance(rows[i].forwarding, Mesh):
                         continue
+                    assert row.program is not None
                     policies[j] = (
                         ngc.FlowPolicyConfig(
                             routing=ngc.Pinned(row.program),
@@ -1041,6 +1086,7 @@ def _compute_case(
                 or delay_sources
                 or cost_sources,
                 program=lossy
+                or laying is not None
                 or outputs.forwarding
                 or outputs.plan
                 or cost_programs
@@ -1185,6 +1231,16 @@ def _compute_case(
                         terminal_cost=i in terminal,
                         laid=j in paths,
                     )
+                if laying is not None:
+                    programs = result.lsp_programs
+                    lsps = {key: programs[rank] for rank, key in enumerate(specs)}
+                    laying.rows.update(
+                        (i, _Laid(row.program, evaluation[i].mesh_plan, ingress, lsps))
+                        for i, row, ingress in zip(
+                            group, native_rows, ingresses, strict=True
+                        )
+                        if rows[i].forwarding.traffic_matrix == "forecast"
+                    )
                 continue
 
             def as_replay(j, native, ask, group=group, paths=paths):
@@ -1324,6 +1380,8 @@ def _compute_case(
     except _LossIteration as exc:
         failure = exc.at(topology, priority)
         return _Evaluation(topology, mask, available, (), failure=failure)
+    if laying is not None:
+        return _Evaluation(topology, mask, available, ())
     draws = tuple(evaluation[i] for i in range(len(rows)))
     capture = (
         Forwarding._create(
