@@ -689,11 +689,14 @@ def controlled_sets(
     ranks = {key: i for i, key in enumerate(specs)}
     sets = {}
     marked = set(marked_nodes)
+    restrictions = tuple(demand._restrictions for demand in demands)
+    set_masks = _set_masks(topology, mask, specs, restrictions)
     for key, spec in specs.items():
+        eligible = set_masks[key]
         routing = spec.config.routing
         if key in laid:
             sets[ranks[key]] = ngc.LspSet(
-                spec.head, spec.tail, ngc.Pinned(laid[key]), eligibility=mask
+                spec.head, spec.tail, ngc.Pinned(laid[key]), eligibility=eligible
             )
             continue
         if spec.tail in marked:
@@ -705,8 +708,9 @@ def controlled_sets(
                 tail = ngc.Eligibility.intersect(marks, tail)
             routing = te_config(spec.config, tail).routing
         assert isinstance(routing, (ngc.DistributedTE, ngc.CentralizedTE))
-        # Core intersects this eligibility with those of the attached claims.
-        sets[ranks[key]] = ngc.LspSet(spec.head, spec.tail, routing, eligibility=mask)
+        sets[ranks[key]] = ngc.LspSet(
+            spec.head, spec.tail, routing, eligibility=eligible
+        )
     ingress_by_head = defaultdict(list)
     if topology._ingresses:
         for i, ref in enumerate(topology.edge_refs):
@@ -719,8 +723,6 @@ def controlled_sets(
     ]
     designs = {}
     if any(len(group) > 1 for groups in choices.values() for group in groups):
-        restrictions = tuple(demand._restrictions for demand in demands)
-        set_masks = _set_masks(topology, mask, specs, restrictions)
         everything = np.ones(graph.num_edges(), dtype=np.int64)
         # Admission divides a row among those of its heads that reach a tail.
         reached = {
@@ -765,6 +767,39 @@ def controlled_sets(
         )
         bindings[j] = allowed, ingress
     return sets, bindings, specs, designs, parts
+
+
+def lay_paths(
+    topology, rows, demands, asks, mask, available, plannable, marks, marked_nodes
+):
+    """Lay the LSPs of controllers as `place_priority` does for claims of `asks`.
+
+    Every row must use one LSP set. Return the LSPs of each set and what their plans leave.
+    Not known is what the traffic leaves, for which the claims must be admitted.
+    """
+    sets, _, specs, _, _ = controlled_sets(
+        topology,
+        rows,
+        demands,
+        asks,
+        mask,
+        (available, available, plannable),
+        marks,
+        marked_nodes,
+    )
+    placed = native_forwarding(
+        ngc.place_lsp_sets,
+        topology.graph,
+        sets,
+        {
+            rank: min(sum(asks[i] for i in spec.rows), LIMIT - 1)
+            for rank, spec in enumerate(specs.values())
+        },
+        service=available,
+        plannable=plannable,
+    )
+    programs = (row.program for row in placed.sets.values())
+    return dict(zip(specs, programs, strict=True)), placed.plannable.copy()
 
 
 def _set_masks(topology, mask, sets, restrictions):
