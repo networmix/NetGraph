@@ -51,6 +51,7 @@ from ngraph.analysis.meshes import (
     bind_captured,
     controlled_plan,
     controlled_sets,
+    set_demands,
     unassigned_units,
 )
 from ngraph.analysis.meshes import (
@@ -1050,7 +1051,7 @@ def _compute_case(
                         policies, bound_demands, strict=True
                     )
                 )
-                sets, bindings, specs, designs, asked = (
+                sets, bindings, specs, designs, parts = (
                     controlled_sets(
                         topology,
                         bound_rows,
@@ -1063,7 +1064,7 @@ def _compute_case(
                         laid_sets,
                     )
                     if any(isinstance(row.forwarding, Mesh) for row in bound_rows)
-                    else ({}, {}, {}, {}, {})
+                    else ({}, {}, {}, {}, [])
                 )
                 claims, ingresses = {}, []
                 for j, ((config, _, _), demand, allowed, ask) in enumerate(
@@ -1119,6 +1120,11 @@ def _compute_case(
                 native_rows = tuple(result.rows.values())
                 plannable = result.plannable
                 available, unreserved = result.service, result.reservable
+                asked = (
+                    set_demands(parts, tuple(specs.values()), result.lsp_plans)
+                    if outputs.plan
+                    else {}
+                )
                 if outputs.forwarding:
                     installed.append(
                         _CapturedPriority(

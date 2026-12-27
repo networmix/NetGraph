@@ -75,6 +75,26 @@ def test_a_demand_with_a_choice_of_tails_is_planned_once(admission):
 
 
 @pytest.mark.parametrize("admission", ["controlled", "none"])
+def test_a_tail_that_cannot_be_reached_takes_no_part_of_a_choice(admission):
+    # A-X and B-T are apart, so all of `any` is for X. Nothing else serves `one`.
+    net = Network(("A", "B", "X", "T"), (0, 1), (2, 3), (10, 8), (1, 1))
+    demands = [
+        Demand("any", 8, ng.Flow((0,), (2, 3)), _mesh("gold", 1, admission=admission)),
+        Demand("one", 5, ng.Flow((0,), (3,)), _mesh("pin", 1, admission=admission)),
+    ]
+    _, result = _run(net, demands)
+    assert result.delivered.tolist() == [[8, 0]]
+    assert [
+        {pair.destination: (pair.design_demand, pair.bandwidth) for pair in plan.pairs}
+        for plan in result.outputs.plan[0]
+    ] == [{2: (8, 8), 3: (0, 0)}, {3: (5, 0)}]
+    # No tail can be reached: the demand is short of its rate once.
+    apart = Network(("A", "B", "X", "T"), (1, 1), (2, 3), (10, 8), (1, 1))
+    _, result = _run(apart, demands[:1])
+    assert sum(p.design_demand for p in result.outputs.plan[0, 0].pairs) == 8
+
+
+@pytest.mark.parametrize("admission", ["controlled", "none"])
 def test_demands_share_the_lsps_of_a_forecast(admission):
     # Two LSPs laid for 8 take one link each. The units of the three demands, 2, 1 and 1,
     # go to them in turn, so the second unit of `a` and that of `c` take the longer way.

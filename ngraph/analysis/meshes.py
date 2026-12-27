@@ -682,7 +682,7 @@ def controlled_sets(
     `laid` has the LSPs of the sets that are laid already. `designs` holds what a
     controller plans for if some row has several tails: it then plans every row once.
     Admission may still use the LSPs to the other tails, which are laid for no demand.
-    `asked` is what the rows ask of each set, without a choice among tails.
+    `parts` has what each other row asks, and for each of its heads the sets to choose among.
     """
     graph = topology.graph
     specs, choices = _sets(topology, rows, demands, marks)
@@ -712,11 +712,11 @@ def controlled_sets(
         for i, ref in enumerate(topology.edge_refs):
             if isinstance(ref, SyntheticIngress):
                 ingress_by_head[int(graph.edge_sources()[i])].append(i)
-    asked = dict.fromkeys(ranks.values(), 0)
-    for i, groups in choices.items():
-        for group, units in zip(groups, split_units(asks[i], len(groups)), strict=True):
-            for key in group:
-                asked[ranks[key]] += units
+    parts = [
+        (asks[i], [[ranks[key] for key in group] for group in groups])
+        for i, groups in choices.items()
+        if not any(key in laid for group in groups for key in group)
+    ]
     designs = {}
     if any(len(group) > 1 for groups in choices.values() for group in groups):
         restrictions = tuple(demand._restrictions for demand in demands)
@@ -764,7 +764,7 @@ def controlled_sets(
             )
         )
         bindings[j] = allowed, ingress
-    return sets, bindings, specs, designs, asked
+    return sets, bindings, specs, designs, parts
 
 
 def _set_masks(topology, mask, sets, restrictions):
@@ -951,14 +951,38 @@ def _merge_plans(plans):
     )
 
 
+def set_demands(parts, specs, plans):
+    """What the rows ask of each LSP set. A row with a choice asks its amount once.
+
+    It goes to the heads that reach a tail. A controller has divided it among the tails.
+    Head ends try to reserve all of it to every tail: what they hold counts, and the rest
+    is asked of the first tail.
+    """
+    room = {rank: sum(h.bandwidth for h in p.by_head) for rank, p in plans.items()}
+    asked = dict.fromkeys(plans, 0)
+    requests = []
+    for ask, groups in parts:
+        live = [g for g in groups if any(plans[rank].by_head for rank in g)] or groups
+        requests += zip(live, split_units(ask, len(live)), strict=True)
+    for group, rest in sorted(requests, key=lambda request: len(request[0])):
+        for rank in group if len(group) > 1 else ():
+            units = min(rest, max(0, room[rank] - asked[rank]))
+            asked[rank] += units
+            rest -= units
+        first = next((rank for rank in group if plans[rank].by_head), group[0])
+        asked[first] += rest
+    for rank, plan in plans.items():
+        if plan.by_head and not specs[rank].reserving:
+            asked[rank] = int(plan.design_demand)
+    return asked
+
+
 def controlled_plan(topology, row, specs, asked, captured, bindings, mesh):
     """The plan of the LSP sets that one claim of a controlled priority uses."""
 
     def set_plan(rank):
         native = captured.lsp_plans[rank]
-        # Core plans for the heads that reach the tail.
-        demand = int(native.design_demand) if native.by_head else asked[rank]
-        return _plan(topology, native, specs[rank], demand, None)
+        return _plan(topology, native, specs[rank], asked[rank], None)
 
     ranks = {rank for ranks in bindings.values() for rank in ranks}
     plan = _merge_plans([set_plan(rank) for rank in sorted(ranks)])
