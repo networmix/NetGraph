@@ -1,7 +1,7 @@
 """Recognize bounded native forwarding failures."""
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, ParamSpec, TypeVar
+from typing import TYPE_CHECKING, Literal, ParamSpec, TypeVar
 
 from netgraph_core import ForwardingConvergenceError
 from netlab_model import ForwardingFailure
@@ -15,9 +15,15 @@ if TYPE_CHECKING:
 class _LossIteration(Exception):
     """The native forwarding operation did not settle on some edges."""
 
-    def __init__(self, message: str, edges: tuple[int, ...]):
+    def __init__(
+        self,
+        message: str,
+        edges: tuple[int, ...],
+        reason: Literal["period-2", "round-limit"],
+    ):
         super().__init__(message)
         self.edges = edges
+        self.reason = reason
         self.failure = ForwardingFailure("loss_iteration", message)
 
     def at(self, topology: "_Topology", priority: int) -> ForwardingFailure:
@@ -32,7 +38,7 @@ class _LossIteration(Exception):
         )
         rounds = (
             "the rounds of the loss rule alternate between states"
-            if "period-2" in str(self)
+            if self.reason == "period-2"
             else f"{64 * len(self.edges)} rounds of the loss rule were not enough"
         )
         return ForwardingFailure(
@@ -53,4 +59,4 @@ def native_forwarding(
     try:
         return operation(*args, **kwargs)
     except ForwardingConvergenceError as exc:
-        raise _LossIteration(str(exc), exc.edges) from exc
+        raise _LossIteration(str(exc), exc.edges, exc.reason) from exc

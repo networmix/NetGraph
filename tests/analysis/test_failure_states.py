@@ -284,16 +284,20 @@ def test_only_the_native_convergence_error_is_a_case_outcome(monkeypatch):
                 f._run()
             assert failure.value is exc
 
-    for message in (ROUND_LIMIT, "Native forwarding did not converge"):
+    for message, reason, rounds in (
+        (PERIOD_2, "round-limit", 0),
+        (ROUND_LIMIT, "period-2", None),
+    ):
         error = core.ForwardingConvergenceError(message)
         error.edges = ()
+        error.reason = reason
 
         def exhausted(*args, error=error, **kwargs):
             raise error
 
         with monkeypatch.context() as patch:
             patch.setattr(core, "replay_forwarding", exhausted)
-            assert f._run().failures == {0: not_settled("", 0)}
+            assert f._run().failures == {0: not_settled("", rounds)}
     assert f._run().delivered.tolist() == [[80]]
 
 

@@ -317,6 +317,7 @@ def test_a_loss_iteration_outcome_belongs_to_its_case_and_state(monkeypatch):
         if len(calls) == 2:
             error = core.ForwardingConvergenceError(ROUND_LIMIT)
             error.edges = (0,)
+            error.reason = "round-limit"
             raise error
         return real(*args, **kwargs)
 
