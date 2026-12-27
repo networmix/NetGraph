@@ -5,7 +5,6 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import replace
 from fractions import Fraction
-from functools import partial
 from itertools import groupby
 from types import MappingProxyType
 
@@ -155,25 +154,33 @@ def _fullest(
         index, side = divmod(direction, 2)
         return int(network.link_rows[index]), int(senders[side][index])
 
-    loaded = (
-        Fullest(edge(wire), capacity - residual[wire], capacity)
+    def first(found: list[Fullest]) -> Fullest | None:
+        ranks = {item: load_rank(model, item) for item in found}
+        if not ranks:
+            return None
+        winner = min(ranks, key=ranks.__getitem__)
+        ties = sum(rank[0] == ranks[winner][0] for rank in ranks.values()) - 1
+        return replace(winner, ties=ties)
+
+    loaded = [
+        Fullest(edge(wire), capacity - residual[wire], capacity, 0)
         for wire, capacity in capacities.items()
         if capacity > residual[wire]
-    )
-    winner = min(loaded, key=partial(load_rank, model), default=None)
-    if winner is not None:
-        return winner
+    ]
+    if loaded:
+        return first(loaded)
 
     # Every open direction ties at zero, including those outside the walks.
     drained = request.states[state].exclude
     left = open_capacities(model, network, case, q, drained=drained)
-    idle = (
-        Fullest(edge(2 * index + side), 0, int(amount / q))
-        for index, pair in enumerate(left)
-        for side, amount in enumerate(pair)
-        if amount
+    return first(
+        [
+            Fullest(edge(2 * index + side), 0, int(amount / q), 0)
+            for index, pair in enumerate(left)
+            for side, amount in enumerate(pair)
+            if amount
+        ]
     )
-    return min(idle, key=partial(load_rank, model), default=None)
 
 
 def _counts(
@@ -424,17 +431,8 @@ def replay(
             )
             for side in range(2)
         ]
-        fullest = (
-            _fullest(
-                request,
-                capacities,
-                residual,
-                case=plan.case,
-                state=state,
-                q=q,
-            )
-            if request.max_utilization is not None
-            else None
+        fullest = _fullest(
+            request, capacities, residual, case=plan.case, state=state, q=q
         )
         admission = ("none",) * len(indices) if recorded else plan.admission
         return (
@@ -498,9 +496,7 @@ def replay(
             )
             if delay_distribution
             else None,
-            fullest=tuple(value[4] for value in computed)
-            if request.max_utilization is not None
-            else None,
+            fullest=tuple(value[4] for value in computed),
             replay=tuple(value[0] for value in computed),
             tables=tuple(item.table for item in cases),
             scope_from_a=scope_amount(0),

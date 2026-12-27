@@ -30,6 +30,7 @@ Placement questions can cover uncertain demand. A controller now lays the LSPs o
 
 ### Added
 
+- **Fullest direction of every case**: each case of a placement, also of a replayed table, has the direction with the greatest share of its capacity in use, without `max_utilization` or any extra output, and the number of others with the same share. Read it with `study.fullest(case)`.
 - **Uncertain demand**: a placement question places each draw of the demand as a case of its own, together with its failures. See [Draw uncertain demand](docs/reference/questions.md#draw-uncertain-demand).
 - **Paths laid for a forecast**: NetGraph supports `traffic_matrix` and `headroom` of domains and meshes with `centralized_te`. With `traffic_matrix: forecast`, a placement computes the paths once for each failure state, for the mean demand times `headroom`, and each case sends its own offers over them. A scale search still computes them for each scale that it tries. See [Paths laid for a forecast](docs/reference/api.md#paths-laid-for-a-forecast).
 - **Loads of a scale search**: `ngraph run --loads` and `Outputs(loads=True)` keep the loads of each case at the scale that its search found. Read them with `study.loads(case, rows)`, or under `scopes` in the answers file.

@@ -206,13 +206,15 @@ that was recorded with it. You can read loads and flows by direction. Residual
 capacities, flows by source, the forwarding program and costs belong to the
 original calculation and are not available.
 
-For a `max_utilization` limit, the replay of a table ranks all directions that
-have positive capacity in the case by carried load divided by capacity. Both
-are in units of `q`, and the capacity is rounded down after circuit losses.
-Ties follow the addresses of the link, the sending node and the receiving
-node, also when no direction carries traffic. `ResultStudy.fullest` has the
-first direction in this order without any extra output, or `None` if no
-direction has positive capacity.
+For each case of a `placement` question, `ResultStudy.fullest` has the direction
+with the greatest carried load divided by capacity, without any extra output and
+also in the replay of a table. Both are in units of `q`, and the capacity is
+rounded down after circuit losses. Directions without capacity in the case do not
+count. Ties follow the addresses of the link, the sending node and the receiving
+node, also when no direction carries traffic, and `ties` counts the other directions
+with the same share. A case that failed, or without any direction with capacity, has
+`None`. A `max_utilization` limit is checked against
+this direction.
 
 To keep the forwarding that a placement computed, use
 `Outputs(forwarding=True)` without `evidence=True`. In each `Forwarding`,

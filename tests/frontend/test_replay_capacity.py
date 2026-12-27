@@ -906,10 +906,10 @@ def _seal(document: dict[str, Any]) -> None:
         record["model"]["digest"] = digest
 
 
-def _witness(model, link, sender, load, capacity):
+def _witness(model, link, sender, load, capacity, ties=0):
     (wire,) = model.links.rows((link,))
     (node,) = model.nodes.rows((sender,))
-    return Fullest((int(wire), int(node)), load, capacity)
+    return Fullest((int(wire), int(node)), load, capacity, ties)
 
 
 @pytest.mark.parametrize(
@@ -940,7 +940,8 @@ def test_recorded_fullest_compares_both_directions(
     request = ask(model, "replay")
     for options in ({}, {"outputs": Outputs(loads=True)}):
         result = frontend.run(request, workers=1, **options)
-        expected = _witness(model, "st", sender, load, 8)
+        # Without a load both directions are equally empty.
+        expected = _witness(model, "st", sender, load, 8, 0 if load else 1)
         assert result.q == 1
         assert result.studies[0].fullest == (expected,)
         answer = attach(model, request, result)
@@ -967,8 +968,8 @@ def test_recorded_fullest_with_no_walks(capacity, bounded):
     request = ask(model, "replay")
     assert request.replays[0][0].target.walks == ()
     result = frontend.run(request, workers=1)
-    expected = _witness(model, "st", "s", 0, 8) if capacity else None
-    assert result.studies[0].fullest == ((expected,) if bounded else None)
+    expected = _witness(model, "st", "s", 0, 8, 1) if capacity else None
+    assert result.studies[0].fullest == (expected,)
     answer = attach(model, request, result)
     assert (answer.verdict, answer.violating) == ("held" if bounded else None, ())
 
@@ -989,8 +990,8 @@ def test_recorded_zero_witness_uses_typed_link_and_sender_order():
     request = ask(model, "replay")
     result = frontend.run(request, workers=1)
     assert result.studies[0].fullest == (
-        _witness(model, "hop[1]", "u[2]", 0, 7),
-        _witness(model, "hop[2]", "u[2]", 0, 7),
+        _witness(model, "hop[1]", "u[2]", 0, 7, 21),
+        _witness(model, "hop[2]", "u[2]", 0, 7, 19),
     )
     answer = attach(model, request, result)
     assert (answer.verdict, answer.violating) == ("held", ())
@@ -1015,19 +1016,21 @@ def test_recorded_zero_witness_orders_the_wires_of_one_member():
     )
     x2, y1 = model.nodes.rows(("x[2]", "y[1]"))
     assert result.studies[0].fullest == (
-        Fullest((int(first), int(x2)), 0, 7),
-        Fullest((int(second), int(y1)), 0, 19),
+        Fullest((int(first), int(x2)), 0, 7, 7),
+        Fullest((int(second), int(y1)), 0, 19, 3),
     )
     answer = attach(model, request, result)
     assert (answer.verdict, answer.violating) == ("held", ())
 
 
 @pytest.mark.parametrize(
-    ("first_extra", "link", "sender"),
-    [(1, "zz", "m"), (0, "aa", "s")],
+    ("first_extra", "link", "sender", "ties"),
+    [(1, "zz", "m", 0), (0, "aa", "s", 1)],
     ids=["distinct-exact-ratios", "equal-ratios"],
 )
-def test_recorded_fullest_compares_positive_ratios_exactly(first_extra, link, sender):
+def test_recorded_fullest_compares_positive_ratios_exactly(
+    first_extra, link, sender, ties
+):
     capacity = 2**55
     doc = _fixture(
         {"aa": ("s", "m", capacity + first_extra), "zz": ("m", "t", capacity)},
@@ -1040,7 +1043,7 @@ def test_recorded_fullest_compares_positive_ratios_exactly(first_extra, link, se
     result = frontend.run(request, workers=1)
     # Both hops carry three units. Equal exact ratios favor aa over zz.
     assert result.q == 1
-    expected = _witness(model, link, sender, 3, capacity)
+    expected = _witness(model, link, sender, 3, capacity, ties)
     assert result.studies[0].fullest == (expected,)
     answer = attach(model, request, result)
     assert answer.verdict == "violated"
@@ -1056,20 +1059,20 @@ def test_recorded_fullest_compares_positive_ratios_exactly(first_extra, link, se
 @pytest.mark.parametrize(
     ("failure", "target"),
     [
-        pytest.param({"physical": "cut"}, ("st", "s", 5), id="circuit"),
-        pytest.param({"links": "st", "from": "s"}, ("st", "t", 10), id="direction"),
+        pytest.param({"physical": "cut"}, ("st", "s", 5, 2), id="circuit"),
+        pytest.param({"links": "st", "from": "s"}, ("st", "t", 10, 1), id="direction"),
         pytest.param(
             {"links": "st", "from": "s", "effect": "drop"},
-            ("st", "t", 10),
+            ("st", "t", 10, 1),
             id="drop-direction",
         ),
-        pytest.param({"links": "st"}, ("z-spare", "y", 4), id="link"),
+        pytest.param({"links": "st"}, ("z-spare", "y", 4, 0), id="link"),
         pytest.param(
-            {"links": "st", "effect": "drop"}, ("z-spare", "y", 4), id="drop-link"
+            {"links": "st", "effect": "drop"}, ("z-spare", "y", 4, 0), id="drop-link"
         ),
-        pytest.param({"nodes": "s"}, ("z-spare", "y", 4), id="node"),
+        pytest.param({"nodes": "s"}, ("z-spare", "y", 4, 0), id="node"),
         pytest.param(
-            {"nodes": "s", "effect": "drop"}, ("z-spare", "y", 4), id="drop-node"
+            {"nodes": "s", "effect": "drop"}, ("z-spare", "y", 4, 0), id="drop-node"
         ),
         pytest.param({"links": "**", "any": "all"}, None, id="all-links"),
     ],
@@ -1098,10 +1101,10 @@ def test_recorded_zero_witness_uses_target_capacities(failure, target):
     result = frontend.run(request, workers=1)
     expected = None
     if target is not None:
-        link, sender, capacity = target
-        expected = _witness(model, link, sender, 0, capacity)
+        link, sender, capacity, ties = target
+        expected = _witness(model, link, sender, 0, capacity, ties)
     assert result.q == 2
-    assert result.studies[0].fullest == (_witness(model, "st", "s", 0, 7), expected)
+    assert result.studies[0].fullest == (_witness(model, "st", "s", 0, 7, 2), expected)
     answer = attach(model, request, result)
     assert (answer.verdict, answer.violating) == ("held", ())
 
@@ -1119,7 +1122,7 @@ def test_recorded_zero_witness_uses_the_target_hard_drain():
     request = ask(model, "replay")
     result = frontend.run(request, workers=1)
     healthy, maintained = result.studies
-    assert healthy.fullest == (_witness(model, "st", "s", 0, 8),)
+    assert healthy.fullest == (_witness(model, "st", "s", 0, 8, 1),)
     assert maintained.fullest == (_witness(model, "st", "t", 0, 8),)
     answer = attach(model, request, result)
     assert (answer.verdict, answer.violating) == ("held", ())

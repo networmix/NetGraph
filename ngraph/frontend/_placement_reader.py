@@ -3,7 +3,6 @@
 from collections import defaultdict
 from dataclasses import replace
 from fractions import Fraction
-from functools import partial
 
 import netgraph_core as ngc
 import numpy as np
@@ -213,33 +212,50 @@ def load_rank(model: Model, item: Fullest):
     )
 
 
-def _fullest(request, bound, capacities, loads):
-    nodes = _Edges(bound, request).nodes
-    names = bound.network.node_names
-    ends = bound.network.link_source, bound.network.link_target
-    return min(
-        (
-            Fullest(
-                (int(wire), nodes[names[ends[side][link]]]),
-                int(loads[link, side]),
-                int(capacities[link, side]),
-            )
+class _FullestReader:
+    """Find the direction that a case fills most, of all directions with capacity."""
+
+    def __init__(self, request, bound):
+        nodes, names = _Edges(bound, request).nodes, bound.network.node_names
+        ends = bound.network.link_source, bound.network.link_target
+        links, senders = request.model.links.addresses, request.model.nodes.addresses
+        self.edges = [
+            (int(wire), nodes[names[end[link]]])
             for link, wire in enumerate(request.network.link_rows)
-            for side in range(2)
-            if capacities[link, side]
-        ),
-        key=partial(load_rank, request.model),
-        default=None,
-    )
+            for end in ends
+        ]
+        # An equal share goes by address.
+        orders = [
+            (address_order(links[wire]), address_order(senders[sender]))
+            for wire, sender in self.edges
+        ]
+        places = {order: i for i, order in enumerate(sorted(set(orders)))}
+        self.order = np.array([places[order] for order in orders], dtype=np.int64)
+
+    def find(self, capacities, loads):
+        units, carried = capacities.reshape(-1), loads.reshape(-1)
+        able = units.nonzero()[0]
+        if not len(able):
+            return None
+        shares = carried[able] / units[able]
+        most = shares.max()
+        # Floats choose the few that can be the fullest, and exact shares decide.
+        near = able[shares >= most * (1 - 1e-9)]
+        if most:
+            exact = [Fraction(int(carried[i]), int(units[i])) for i in near]
+            greatest = max(exact)
+            near = near[[share == greatest for share in exact]]
+        found = near[self.order[near].argmin()]
+        load, capacity = int(carried[found]), int(units[found])
+        return Fullest(self.edges[found], load, capacity, len(near) - 1)
 
 
 def _placement_options(request, outputs):
     return replace(
         outputs,
         drops_by_edge=True,
-        loads=outputs.loads
-        or outputs.edge_flows
-        or request.max_utilization is not None,
+        # The fullest direction of each case needs them.
+        loads=True,
     )
 
 
@@ -640,6 +656,7 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
         leaf_values = np.zeros((5, len(cases), len(request.leaves)), dtype=np.int64)
         totals = np.zeros((5, len(cases), len(request.demands.rows)), dtype=np.int64)
         fullest, delay_within = [], []
+        reader = _FullestReader(request, bound)
         failures = {}
         readings = defaultdict(dict)
         case_evidence: list[CaseEvidence | None] | None = None
@@ -670,8 +687,7 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
                     else result.outputs.loads[local]
                 )
                 if failure is not None:
-                    if request.max_utilization is not None:
-                        fullest.append(None)
+                    fullest.append(None)
                     if request.delay_bounds:
                         delay_within.append(None)
                     continue
@@ -693,20 +709,13 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
                                 for value in row
                             )
                         )
-                caps = (
-                    _capacity_grid(bound, delivery.case)
-                    if rows or request.max_utilization is not None
-                    else None
-                )
-                if request.max_utilization is not None:
-                    assert caps is not None and case_loads is not None
-                    fullest.append(_fullest(request, bound, caps, case_loads))
+                caps = _capacity_grid(bound, delivery.case)
+                assert case_loads is not None
+                fullest.append(reader.find(caps, case_loads))
                 if loads is not None and scoped is not None:
-                    assert case_loads is not None
                     loads[i] = case_loads
                     scoped.add(i, result, local)
                 for j, (pos, masked) in enumerate(zip(positions, excused, strict=True)):
-                    assert caps is not None
                     reference = int(result._offered[local, j])
                     if masked:
                         values = 0, 0, 0, 0, reference
@@ -777,7 +786,7 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
                 case_outputs=readings,
                 kind=study.kind,
                 state=study.state,
-                fullest=tuple(fullest) if request.max_utilization is not None else None,
+                fullest=tuple(fullest),
                 delay_within=tuple(delay_within) if request.delay_bounds else None,
                 leaves=request.leaves,
                 leaf_amounts=dict(zip(_NAMES, leaf_values, strict=True)),
@@ -795,6 +804,9 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
             workers,
             check_weights=False,
         )
+    if not outputs.loads:
+        kept = replace(healthy.outputs, loads=None, scope_loads=None)
+        healthy = replace(healthy, outputs=kept)
     if outputs.reference_cost:
         healthy = replace(
             healthy, reference_cost=_reference_costs(bound.rosters[query.demands])

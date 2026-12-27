@@ -411,14 +411,20 @@ def test_circuit_cases_keep_one_preparation_and_publish_empty_roster_residual(
 
     monkeypatch.setattr(_bridge, "_prepare", track)
 
-    def no_grid(*args):
-        pytest.fail("the empty-roster residual should read the native snapshot")
+    grids = []
+    capacity_grid = _placement_reader._capacity_grid
 
-    monkeypatch.setattr(_placement_reader, "_capacity_grid", no_grid)
+    def track_grid(*args):
+        grids.append(args)
+        return capacity_grid(*args)
+
+    monkeypatch.setattr(_placement_reader, "_capacity_grid", track_grid)
     request = ask(model, "fit")
     assert len(request.studies[0].cases.circuits[1]) == 2
     result = run(request, outputs=Outputs(residual=True, loads=True))
     assert preparations == [result.native._prepared]
+    # The fullest direction of each case needs one. The residual reads the snapshot.
+    assert len(grids) == 2
     (study,) = attach(model, request, result).studies
     assert study.discard_reasons == ("self_pair",)
     for index, expected in enumerate((8, 4)):

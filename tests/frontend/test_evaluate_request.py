@@ -214,7 +214,7 @@ def test_orders_scopes_by_identity_and_keeps_fullest_without_loads():
     assert study.from_a is study.from_b is None
     wire = int(req.network.link_rows[0])
     sender = int(req.network.a[0])
-    assert study.fullest == (n.Fullest((wire, sender), 9, 10),)
+    assert study.fullest == (n.Fullest((wire, sender), 9, 10, 0),)
     (loaded,) = run(req, outputs=Outputs(loads=True), workers=1).studies
     by_scope = {
         scope: int(loaded.scope_from_a[0, i, 0])
