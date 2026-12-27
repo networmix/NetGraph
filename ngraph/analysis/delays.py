@@ -6,7 +6,7 @@ from collections import Counter
 from dataclasses import dataclass
 from fractions import Fraction
 from graphlib import CycleError, TopologicalSorter
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 import netgraph_core as ngc
 import numpy as np
@@ -16,8 +16,12 @@ from numpy.typing import NDArray
 from ngraph.model._typed_network import DirectedLink
 
 if TYPE_CHECKING:
+    from ngraph.analysis.meshes import MeshDelivery
     from ngraph.analysis.placement_values import _Draw
     from ngraph.analysis.topology import _Topology
+
+    # A question that reads delays has its LSPs described, never a `WholeDelivery`.
+    _Described = ngc.ForwardingDelivery | ngc.PlacementResult | MeshDelivery
 
 _ZERO = Fraction(0)
 _Bins = Counter[Fraction]
@@ -57,7 +61,7 @@ def _delay_of(topology: _Topology, column: NDArray[np.object_], ref) -> Fraction
 
 
 def _entry_bins(topology: _Topology, column, draw: _Draw) -> _Bins | None:
-    result = draw.delivery
+    result = cast("_Described", draw.delivery)
     if not result.delivered:
         return Counter()
     if sum(row.delivered for row in result.by_tunnel) != result.delivered:
@@ -230,7 +234,7 @@ def _project_delay(
 ) -> DeliveredByPathDelay | int | _DelayRefusal:
     """Read final delivery in one leaf. A bound returns only a count or refusal."""
     routing = draw.demand.config.routing
-    result = draw.delivery
+    result = cast("_Described", draw.delivery)
     if (bins := _entry_bins(topology, column, draw)) is not None:
         return _answer(bins, bound)
     if not isinstance(routing, ngc.ShortestPaths):
