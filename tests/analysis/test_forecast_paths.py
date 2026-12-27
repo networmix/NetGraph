@@ -292,3 +292,25 @@ def test_paths_laid_without_admission_are_the_same():
         assert np.array_equal(brief.outputs.loads, full.outputs.loads), seed
         lost += np.count_nonzero(brief.delivered < brief.requested)
     assert lost > 1000
+
+
+@pytest.mark.parametrize("admission", ["controlled", "none"])
+@pytest.mark.parametrize("first", [0, 1])
+def test_a_forecast_wider_than_one_demand_can_be(admission, first):
+    """With one unit over 2^62, the first of 8 LSPs is too large for the shorter link."""
+    network = Network(("a", "b"), (A, A), (B, B), (2**59, 3 * 2**58), (1, 2))
+    model = ng.Mesh(
+        "m",
+        8,
+        ng.CentralizedTE("equal"),
+        admission=admission,
+        traffic_matrix="forecast",
+    )
+    rows = [
+        demand(f"d{i}", rate, model) for i, rate in enumerate((first, 2**61, 2**61))
+    ]
+    for plan in (False, True):
+        result = place(
+            network, rows, [(1, 0, 0)], outputs=ng.Outputs(loads=True, plan=plan)
+        )
+        assert forward(result) == ([0, 1] if first else [1, 0])

@@ -774,7 +774,7 @@ def lay_paths(
 ):
     """Lay the LSPs of controllers as `place_priority` does for claims of `asks`.
 
-    Every row must use one LSP set. Return the LSPs of each set and what their plans leave.
+    Every row must use one LSP set, and `asks` add up to less than 2^62. Return the LSPs of each set and what their plans leave.
     Not known is what the traffic leaves, for which the claims must be admitted.
     """
     sets, _, specs, _, _ = controlled_sets(
@@ -792,7 +792,7 @@ def lay_paths(
         topology.graph,
         sets,
         {
-            rank: min(sum(asks[i] for i in spec.rows), LIMIT - 1)
+            rank: sum(asks[i] for i in spec.rows)
             for rank, spec in enumerate(specs.values())
         },
         service=available,

@@ -86,7 +86,7 @@ from ngraph.model.demand import (
     native_admission,
 )
 from ngraph.results import ExpansionAccounting, Leaf, ResolvedDemand, Roster
-from ngraph.utils.values import Number, as_fraction, physical_amount
+from ngraph.utils.values import LIMIT, Number, as_fraction, physical_amount
 
 if TYPE_CHECKING:
     from ngraph.analysis.flow_results import TunnelPlan
@@ -725,7 +725,7 @@ class _CaseOffers:
                 )
             ),
         )
-        laying = _Laying(self._unread(work.groups, variant, outputs))
+        laying = _Laying(self._unread(work, variant, outputs))
         planned = _compute_case(
             work,
             bound,
@@ -749,15 +749,17 @@ class _CaseOffers:
                 )
         return tuple(laying.rows.get(i) for i in range(len(self.forecast)))
 
-    def _unread(self, groups, topology, outputs):
+    def _unread(self, work, topology, outputs):
         """The first group from which on the forecast needs paths and no admission.
 
         A controller lays LSPs on what the plans of older ones leave, whatever these carry.
         So the admission of the last priorities is not read if all their rows are meshes on
         a forecast. It is needed before any other row, for plans, which tell what
-        fits on the LSPs, and for a row of several heads, which divides among those that
-        reach the tail.
+        fits on the LSPs, for a row of several heads, which divides among those that
+        reach the tail, and for a priority of 2^62 units or more: admission adds the
+        claims of a set in wider numbers than a design for `place_lsp_sets` can have.
         """
+        groups = work.groups
 
         def only_paths(i):
             row = self.roster.leaves[i]
@@ -769,7 +771,10 @@ class _CaseOffers:
 
         first = len(groups)
         while (
-            first and not outputs.plan and all(only_paths(i) for i in groups[first - 1])
+            first
+            and not outputs.plan
+            and all(only_paths(i) for i in groups[first - 1])
+            and sum(work.reference[i] for i in groups[first - 1]) < LIMIT
         ):
             first -= 1
         return first
