@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from heapq import heapify, heappop, heappush
+from types import MappingProxyType
+from typing import NamedTuple
 
 import netgraph_core as ngc
 import numpy as np
@@ -45,6 +48,13 @@ class _Set:
 
     def policy(self, ledger, mask):
         return ngc.FlowPolicy(ledger, (self.head,), (self.tail,), self.config, mask)
+
+
+class _Placed(NamedTuple):
+    """The LSPs of a set that was laid before, whose plan the caller has."""
+
+    program: ngc.ForwardingProgram
+    plan: None = None
 
 
 @dataclass(frozen=True)
@@ -602,14 +612,14 @@ def _claims(total, weights):
     return [total, *([0] * (len(weights) - 1))]
 
 
-def _sets(topology, rows, demands, marks, laid):
+def _sets(topology, rows, demands, marks):
     pools = {ingress.pair: ingress.key for ingress in topology._ingresses}
     declarations = {}
     members = defaultdict(list)
     choices = {}
     for i, (row, demand) in enumerate(zip(rows, demands, strict=True)):
         mesh = row.forwarding
-        if not isinstance(mesh, Mesh) or i in laid:
+        if not isinstance(mesh, Mesh):
             continue
         choices[i] = mesh_pairs(row, topology)
         declarations[mesh.name] = (mesh, demand)
@@ -665,22 +675,27 @@ def controlled_sets(
     capacities,
     marks,
     marked_nodes,
-    laid=frozenset(),
+    laid: Mapping[tuple, ngc.ForwardingProgram] = MappingProxyType({}),
 ):
     """Bind the physical sets and ingress alternatives of one native priority.
 
-    `laid` positions already have their LSPs and need no set. `designs` holds what a
+    `laid` has the LSPs of the sets that are laid already. `designs` holds what a
     controller plans for if some row has several tails: it then plans every row once.
     Admission may still use the LSPs to the other tails, which are laid for no demand.
     `asked` is what the rows ask of each set, without a choice among tails.
     """
     graph = topology.graph
-    specs, choices = _sets(topology, rows, demands, marks, laid)
+    specs, choices = _sets(topology, rows, demands, marks)
     ranks = {key: i for i, key in enumerate(specs)}
     sets = {}
     marked = set(marked_nodes)
     for key, spec in specs.items():
         routing = spec.config.routing
+        if key in laid:
+            sets[ranks[key]] = ngc.LspSet(
+                spec.head, spec.tail, ngc.Pinned(laid[key]), eligibility=mask
+            )
+            continue
         if spec.tail in marked:
             # Every path ending at this tail crosses its terminal mark once.
             tail = graph.eligibility(
@@ -720,6 +735,7 @@ def controlled_sets(
                 i: live
                 for i, groups in choices.items()
                 if (live := [g for g in groups if not reached.isdisjoint(g)])
+                and not any(key in laid for group in groups for key in group)
             },
             asks,
             set_masks,
@@ -730,7 +746,7 @@ def controlled_sets(
         designs = {
             ranks[key]: min(sum(units.values()), LIMIT - 1)
             for key, units in allocations.items()
-            if not specs[key].reserving
+            if not specs[key].reserving and key not in laid
         }
     bindings = {}
     for j, groups in choices.items():
@@ -748,7 +764,7 @@ def controlled_sets(
             )
         )
         bindings[j] = allowed, ingress
-    return sets, bindings, tuple(specs.values()), designs, asked
+    return sets, bindings, specs, designs, asked
 
 
 def _set_masks(topology, mask, sets, restrictions):
@@ -851,7 +867,7 @@ def _attributed(
         entry_groups = [[] for _ in amounts]
         entry_id = max(next_entry[i] for i in spec.rows)
         design = None
-        if want_plan:
+        if want_plan and native.plan is not None:
             design = _plan(topology, native.plan, spec, sum(amounts), native.program)
         total_reserved = [0] * len(amounts)
         paths = native.program.tunnels
@@ -962,23 +978,13 @@ def controlled_plan(topology, row, specs, asked, captured, bindings, mesh):
     )
 
 
-def planned_loads(graph, rows):
-    """What controllers planned on every link for LSPs, from (mesh, program) of their rows.
-
-    Rows that share LSPs each have the whole plan of them, which counts once.
-    """
+def planned_loads(graph, programs):
+    """What controllers planned on every link for the LSPs of these sets."""
     loads = np.zeros(graph.num_edges(), dtype=np.int64)
-    done = set()
-    for mesh, program in rows:
-        found = set()
+    for program in programs:
         for lsp in program.tunnels:
-            key = mesh, lsp.head, lsp.destination
-            if lsp.edges is None or key in done:
-                continue
-            found.add(key)
-            for edge in lsp.edges:
+            for edge in lsp.edges or ():
                 loads[edge] += lsp.planned_bandwidth
-        done |= found
     return loads
 
 
@@ -1188,17 +1194,17 @@ def place(
     keep_holds,
     marks=None,
     marked_nodes=(),
-    laid=frozenset(),
+    laid: Mapping[tuple, ngc.ForwardingProgram] = MappingProxyType({}),
     paths_only=False,
 ):
     """Install the uncontrolled offers of one priority.
 
-    `laid` positions already have their LSPs, so they are placed like ordinary rows.
+    `laid` has the LSPs of the sets that are laid already.
     `paths_only` is for a caller that needs no more than the LSPs. The rows are then
     all of meshes, and they count as delivered: sharing a full link may not settle.
     """
     graph = topology.graph
-    sets, choices = _sets(topology, rows, demands, marks, laid)
+    sets, choices = _sets(topology, rows, demands, marks)
     restrictions = tuple(demand._restrictions for demand in demands)
     set_masks = _set_masks(topology, mask, sets, restrictions)
     row_masks = tuple(
@@ -1224,10 +1230,15 @@ def place(
         ledger = ngc.FlowLedger(graph, available, reservation_baseline=unreserved)
         owners = []
         try:
+            new = {key: spec for key, spec in sets.items() if key not in laid}
+            before = np.maximum(plannable - planned_loads(graph, laid.values()), 0)
             planned, left = _lay(
-                topology, sets, allocations, set_masks, available, plannable
+                topology, new, allocations, set_masks, available, before
             )
-            setup = dict(planned)
+            setup = {
+                **planned,
+                **{key: _Placed(laid[key]) for key in sets if key in laid},
+            }
             for key, spec in sets.items():
                 amount = sum(allocations[key].values())
                 if spec.reserving and amount >= LIMIT:
@@ -1351,9 +1362,8 @@ def place(
             remove_policies(owners)
 
     replays, results, normal, plans, holds, reserved, left = install()
-    # `left` lacks the plans of the rows that a controller planned, now or for a forecast.
+    # `left` lacks the plans of the rows that a controller planned, now or before.
     planned = {i for spec in sets.values() if not spec.reserving for i in spec.rows}
-    planned |= {i for i in laid if isinstance(rows[i].forwarding, Mesh)}
     carried = np.zeros_like(available)
     for i, result in enumerate(results):
         for edge, units in result.edge_flows:

@@ -74,6 +74,25 @@ def test_a_demand_with_a_choice_of_tails_is_planned_once(admission):
     assert result.outputs.plan[0, 2].total_planned_bandwidth == 5
 
 
+@pytest.mark.parametrize("admission", ["controlled", "none"])
+def test_demands_share_the_lsps_of_a_forecast(admission):
+    # Two LSPs laid for 8 take one link each. The units of the three demands, 2, 1 and 1,
+    # go to them in turn, so the second unit of `a` and that of `c` take the longer way.
+    net = Network(("S", "T"), (0, 0), (1, 1), (5, 5), (1, 2))
+    mesh = _mesh("gold", 2, admission=admission, headroom=2)
+    demands = tuple(
+        Demand(name, rate, ng.Flow((0,), (1,)), mesh)
+        for name, rate in (("a", 2), ("b", 1), ("c", 1))
+    )
+    _, result = _run(net, demands)
+    assert result.delivered.tolist() == [[2, 1, 1]]
+    assert result.outputs.edge_flows.links[0, :, :, 0].tolist() == [
+        [1, 1],
+        [1, 0],
+        [0, 1],
+    ]
+
+
 def _random_question(rng):
     nodes = rng.randint(3, 5)
     net = [

@@ -155,12 +155,14 @@ they are computed once for each failure state, for the declared rates times
 `headroom`, and every case sends its own offers over them. The [example with
 uncertain demand](questions.md#draw-uncertain-demand) uses this.
 
-The forecast is placed with controlled admission in priority order, whatever
-the written `admission`, and the units placed on each path become its share of
-the traffic. If the forecast does not fit, the paths that were placed stay. A
-demand that got no path has no tunnel, and its traffic counts as capacity
-loss. LSPs for a forecast are laid before others of the same priority, which
-get the capacity that is left.
+The forecast is placed with controlled admission in priority order, whatever the
+written `admission`, and the units placed on each path become its share of the
+traffic. The LSPs of a mesh have equal shares, and [its demands share
+them](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-demands-share-the-lsps)
+as they do without a forecast. If the forecast does not fit, the paths that were
+placed stay. A demand that got no path has no tunnel, and its traffic counts as
+capacity loss. LSPs for a forecast are laid before others of the same priority,
+which get the capacity that is left.
 
 The written `admission` then applies to the actual offers. With `controlled`,
 the shares stay fixed and a demand stops growing when one of its paths is
