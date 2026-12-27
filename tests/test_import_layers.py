@@ -119,6 +119,7 @@ def test_only_shared_names_cross_the_model_frontend_boundary():
         "PlacementTotals",
         "address_order",
         "flow_excused",
+        "lsp_units",
     }
     frontend = PACKAGE / "frontend"
     test_sources = ROOT / "tests"

@@ -301,7 +301,7 @@ def test_atomic_replacement_failure_preserves_existing_file(model, monkeypatch, 
         assert Path(source).parent.resolve() == destination.parent.resolve()
         assert (
             target == destination
-            and json.loads(Path(source).read_text())["schema"] == "netlab-answers/7"
+            and json.loads(Path(source).read_text())["schema"] == "netlab-answers/8"
         )
         raise OSError("forced replacement error")
 

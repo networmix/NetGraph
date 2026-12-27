@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
@@ -129,6 +129,11 @@ class _Roster:
     rank: tuple[int, ...]
     scopes: tuple[ForwardingModel | Mesh, ...]
     scope_of: tuple[int, ...]
+    taken: Mapping[DirectedLink, int] | None = None
+    """Units that are gone on directions before the first priority.
+
+    Set when only the paths of meshes are asked for, without their delivery.
+    """
 
 
 @dataclass(frozen=True)
@@ -423,8 +428,11 @@ def _place(
     check_weights=True,
     offers: Sequence[Sequence[Number]] | None = None,
     case_offers: _CaseOffers | None = None,
+    taken: Mapping[DirectedLink, int] | None = None,
 ):
     """Place the query's roster on every case.
+
+    With `taken`, only lay the paths of the roster's meshes on what those units leave.
 
     `offers` gives each case its own offer of every demand, in declaration order.
     Pass one `case_offers` to all calls that place the same query, so that they
@@ -467,6 +475,8 @@ def _place(
         tuple(amounts[row.id] for row in roster._demands),
         accounting,
     )
+    if taken is not None:
+        work = replace(work, taken=taken)
     terminal_pools = _terminal_pools(roster)
     if offers is not None or _forecast(roster):
         if case_offers is None:
@@ -859,6 +869,11 @@ def _compute_case(
         ShortestRoutes,
     ] = {}
     available = unreserved = graph.edge_capacity_units()
+    if work.taken is not None:
+        available = available.copy()
+        for edge, units in work.taken.items():
+            i = topology._edge_id_by_ref[edge]
+            available[i] = max(available[i] - units, 0)
     rows = roster.leaves
     demands = roster._demands
     active_demands = list(demands)
@@ -1144,6 +1159,7 @@ def _compute_case(
                     marks=marks,
                     marked_nodes=job.mark_nodes,
                     laid=frozenset(paths),
+                    paths_only=work.taken is not None,
                 )
                 available = available - carried
                 if reserved is not None:

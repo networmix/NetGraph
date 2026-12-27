@@ -671,15 +671,19 @@ The version of the loaded NetGraph package, a string.
 
 ### ngraph.frontend.place_tunnels
 
-`place_tunnels(request: netlab_model.Request, topology: collections.abc.Sequence[netlab_model.TopologyEdge], offers: collections.abc.Sequence[netlab_model.TunnelOffer]) -> tuple[netlab_model.Tunnel, ...]`
+`place_tunnels(request: netlab_model.Request, topology: collections.abc.Sequence[netlab_model.TopologyEdge], offers: collections.abc.Sequence[netlab_model.TunnelOffer], installed: collections.abc.Sequence[netlab_model.Tunnel]) -> tuple[netlab_model.Tunnel, ...]`
 
 Compute the tunnels of a controller for all offers together.
 
 The result is that of a placement question on ``topology``, which holds the
-directions that the controller knows, with their metrics and capacities. As in
-an IGP, a link counts only if both of its directions are known. An offer of zero
-gets tunnels too, and an offer whose tail cannot be reached gets none. Tunnels
-of one offer that take the same path are returned as one with their total weight.
+directions that the controller knows, with their metrics, capacities and loads.
+A mesh gets the capacity that traffic of older priorities leaves. For the meshes
+of an older priority that is their measured load if they keep the ``installed``
+tunnels, and otherwise what the offers will put on the new ones.
+
+As in an IGP, a link counts only if both of its directions are known. An offer of
+zero gets tunnels too, and an offer whose tail cannot be reached gets none. LSPs
+of one offer that take the same path are returned as one tunnel with their numbers.
 
 ### ngraph.frontend.run
 

@@ -359,7 +359,7 @@ def test_tutorial_round_trips_in_a_fresh_process(tmp_path):
         timeout=10,
     )
     document = json.loads(checked.stdout)
-    assert document["schema"] == "netlab-answers/7"
+    assert document["schema"] == "netlab-answers/8"
     assert document["provenance"]["versions"]["ngraph"] == __version__
     equal, free = document["answers"]
     assert equal["q"] == free["q"] == 1

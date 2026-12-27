@@ -9,7 +9,7 @@ from heapq import heapify, heappop, heappush
 
 import netgraph_core as ngc
 import numpy as np
-from netlab_model import address_order
+from netlab_model import address_order, lsp_units
 
 from ngraph._errors import InputError, InputPath, UnitRangeError
 from ngraph.analysis._table_replay import shares
@@ -569,26 +569,23 @@ def _redirect(replays, graph, allowed, repairs, switches):
             withdrawn_here = [positions[k] for k in sorted(out)]
             positions = [j for k, j in enumerate(positions) if k not in stuck]
             live = [j for j in positions if j not in withdrawn_here]
-            remaining = [
-                sum(group[j].assigned for j in positions) for _, group in claims
-            ]
+            weights = [entry.tunnel.weight for entry in entries]
+            weighted = replays[claims[0][0]].weighted and len(set(weights)) > 1
+            first = 0
             for i, group in claims:
                 amounts[i].update((group[j].tunnel.entry_id, 0) for j in positions)
                 withdrawn[i].update(group[j].tunnel.entry_id for j in withdrawn_here)
-            if live:
-                weights = [claims[0][1][j].tunnel.weight for j in live]
-                total = sum(remaining)
+                if not live:
+                    continue
+                total = sum(group[j].assigned for j in positions)
                 split = (
-                    _claims(total, weights)
-                    if replays[claims[0][0]].weighted and any(weights)
-                    else split_units(total, len(live))
+                    shares(total, [group[j].tunnel.weight for j in live])
+                    if weighted
+                    else lsp_units(first, total, len(live))
                 )
+                first += total
                 for j, units in zip(live, split, strict=True):
-                    for k, ((i, group), portion) in enumerate(
-                        zip(claims, _claims(units, remaining), strict=True)
-                    ):
-                        amounts[i][group[j].tunnel.entry_id] = portion
-                        remaining[k] -= portion
+                    amounts[i][group[j].tunnel.entry_id] = units
     return amounts, withdrawn
 
 
@@ -775,15 +772,15 @@ def _attributed(
         total_reserved = [0] * len(amounts)
         total_planned = [0] * len(amounts)
         paths = native.program.tunnels
-        volume = sum(amounts)
-        wide = not spec.reserving and volume >= LIMIT
-        weights = tuple(path.weight if path.edges is not None else 0 for path in paths)
-        assigned = (
-            _claims(volume, weights)
-            if wide and any(weights)
-            else tuple(flow.assigned for flow in native.by_tunnel)
-        )
-        for path, tunnel, units in zip(paths, original.tunnels, assigned, strict=True):
+        # A reserving LSP without a path keeps its share, which waits at the head.
+        takes_part = [spec.reserving or path.edges is not None for path in paths]
+        shares_by_row, first = [], 0
+        for amount in amounts:
+            shares_by_row.append(iter(lsp_units(first, amount, sum(takes_part))))
+            first += amount
+        for path, tunnel, takes in zip(
+            paths, original.tunnels, takes_part, strict=True
+        ):
             edges = path.edges or ()
             route = ngc.Path(graph, tuple((edge,) for edge in edges)) if edges else None
             source = (
@@ -791,10 +788,7 @@ def _attributed(
                 if edges and path.head >= len(topology.node_names)
                 else path.head
             )
-            if spec.reserving:
-                parts = _claims(path.requested_bandwidth, remaining)
-            else:
-                parts = _claims(units, remaining)
+            parts = [next(row) if takes else 0 for row in shares_by_row]
             requested = _claims(path.requested_bandwidth, amounts)
             reserved = _claims(path.reserved_bandwidth, amounts)
             planned = _claims(path.planned_bandwidth, amounts)
@@ -948,10 +942,13 @@ def place(
     marks=None,
     marked_nodes=(),
     laid=frozenset(),
+    paths_only=False,
 ):
     """Install the uncontrolled offers of one priority.
 
     `laid` positions already have their LSPs, so they are placed like ordinary rows.
+    `paths_only` is for a caller that needs no more than the LSPs. The rows are then
+    all of meshes, and they count as delivered: sharing a full link may not settle.
     """
     graph = topology.graph
     sets, choices = _sets(topology, rows, demands, marks, laid)
@@ -1257,13 +1254,12 @@ def place(
                 else as_replay(i, normal[i], asks[i])
                 for i in range(len(rows))
             )
-            results = deliver(
-                topology,
-                replays,
-                mask,
-                available,
-                range(graph.num_nodes()),
-                (),
+            results = (
+                tuple(MeshDelivery(row.injected, 0, (), (), (), ()) for row in replays)
+                if paths_only
+                else deliver(
+                    topology, replays, mask, available, range(graph.num_nodes()), ()
+                )
             )
             return (
                 replays,

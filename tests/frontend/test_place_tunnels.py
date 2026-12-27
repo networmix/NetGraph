@@ -75,8 +75,10 @@ def request_():
     return nm.ask(nm.build_model(copy.deepcopy(DOCUMENT)), "loss")
 
 
-def place(request, rates, *, gone=(), one_way=(), metrics=None):
-    """Offers from A to D by mesh, less some links, as (mesh, path, weight)."""
+def place(
+    request, rates, *, gone=(), one_way=(), metrics=None, loads=None, installed=()
+):
+    """Offers from A to D by mesh, less some links, as (mesh, path, numbers of LSPs)."""
     model, cols = request.model, request.network
     names = dict(
         zip(cols.leaves.tolist(), model.nodes.address(cols.leaves), strict=True)
@@ -94,37 +96,97 @@ def place(request, rates, *, gone=(), one_way=(), metrics=None):
                 continue
             metric = (metrics or {}).get(name, int(cols.metric.from_a.value_at(i)))
             capacity = cols.capacity.from_a.value_at(i)
-            topology.append(nm.TopologyEdge(link, node, metric, capacity))
+            taken = () if side else tuple((loads or {}).get(name, ()))
+            topology.append(nm.TopologyEdge(link, node, metric, capacity, taken))
     offers = [
         nm.TunnelOffer(mesh, rows["A"], rows["D"], rate) for mesh, rate in rates.items()
     ]
-    tunnels = frontend.place_tunnels(request, topology, offers)
+    before = [
+        nm.Tunnel(
+            mesh,
+            rows["A"],
+            rows["D"],
+            tuple(link for name in path for link in links if links[link] == name),
+            lsps,
+        )
+        for mesh, path, lsps in installed
+    ]
+    tunnels = frontend.place_tunnels(request, topology, offers, before)
     assert all((names[t.head], names[t.tail]) == ("A", "D") for t in tunnels)
-    return [(t.mesh, [links[link] for link in t.links], t.weight) for t in tunnels]
+    return [(t.mesh, [links[link] for link in t.links], t.lsps) for t in tunnels]
 
 
 def test_a_later_priority_takes_the_capacity_the_first_leaves(request_):
     # The second tunnel of 20 and the bulk tunnel of 10 do not fit B-D of 25.
     assert place(request_, {"gold": 40, "bulk": 10}) == [
-        ("gold", ["A-B", "B-D"], 1),
-        ("gold", ["A-C", "C-D"], 1),
-        ("bulk", ["A-C", "C-D"], 1),
+        ("gold", ["A-B", "B-D"], (0,)),
+        ("gold", ["A-C", "C-D"], (1,)),
+        ("bulk", ["A-C", "C-D"], (0,)),
     ]
 
 
 def test_offers_keep_their_owners_when_the_priorities_are_reversed(request_):
     assert place(request_, {"bulk": 10, "gold": 40}) == [
-        ("bulk", ["A-C", "C-D"], 1),
-        ("gold", ["A-B", "B-D"], 1),
-        ("gold", ["A-C", "C-D"], 1),
+        ("bulk", ["A-C", "C-D"], (0,)),
+        ("gold", ["A-B", "B-D"], (0,)),
+        ("gold", ["A-C", "C-D"], (1,)),
     ]
 
 
 def test_an_offer_of_zero_gets_tunnels_and_equal_paths_become_one(request_):
     assert place(request_, {"gold": 0, "bulk": 0}) == [
-        ("gold", ["A-B", "B-D"], 2),
-        ("bulk", ["A-B", "B-D"], 1),
+        ("gold", ["A-B", "B-D"], (0, 1)),
+        ("bulk", ["A-B", "B-D"], (0,)),
     ]
+
+
+@pytest.mark.parametrize(
+    ("loads", "bulk"),
+    [
+        # Bulk is younger than priority 0 and shares its own priority with others.
+        ({"A-B": [(0, 95, 0)]}, ["A-C", "C-D"]),
+        ({"B-D": [(0, 20, 0)]}, ["A-C", "C-D"]),
+        ({"A-B": [(1, 95, 0), (2, 95, 0)]}, ["A-B", "B-D"]),
+    ],
+)
+def test_older_traffic_outside_the_tunnels_takes_its_capacity_first(
+    request_, loads, bulk
+):
+    assert place(request_, {"gold": 0, "bulk": 10}, loads=loads) == [
+        ("gold", ["A-B", "B-D"], (0, 1)),
+        ("bulk", bulk, (0,)),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("lsps", "bulk"),
+    [
+        # Gold keeps its tunnels, and the link has carried only 10 of their traffic.
+        (((0,), (1,)), ["A-B", "B-D"]),
+        # Gold moves, so the plan of 20 on B-D counts and leaves 5.
+        (((1,), (0,)), ["A-C", "C-D"]),
+    ],
+)
+def test_tunnels_that_stay_take_what_was_measured(request_, lsps, bulk):
+    installed = [
+        ("gold", ["A-B", "B-D"], lsps[0]),
+        ("gold", ["A-C", "C-D"], lsps[1]),
+    ]
+    loads = {"A-B": [(0, 0, 10)], "B-D": [(0, 0, 10)]}
+    assert place(
+        request_, {"gold": 40, "bulk": 10}, loads=loads, installed=installed
+    ) == [
+        ("gold", ["A-B", "B-D"], (0,)),
+        ("gold", ["A-C", "C-D"], (1,)),
+        ("bulk", bulk, (0,)),
+    ]
+
+
+def test_loads_above_what_older_tunnels_leave_close_a_link(request_):
+    # Gold of 80 leaves 20 on A-C, and 90 of priority 0 were there before it moved.
+    assert place(
+        request_, {"gold": 80, "bulk": 5}, loads={"A-C": [(0, 90, 0)]}, gone=["B-D"]
+    )[-1] == ("bulk", ["A-B", "B-C", "C-D"], (0,))
 
 
 @pytest.mark.parametrize(
@@ -137,7 +199,7 @@ def test_an_offer_of_zero_gets_tunnels_and_equal_paths_become_one(request_):
     ],
 )
 def test_the_given_topology_replaces_the_written_one(request_, change):
-    assert place(request_, {"gold": 10}, **change) == [("gold", ["A-C", "C-D"], 2)]
+    assert place(request_, {"gold": 10}, **change) == [("gold", ["A-C", "C-D"], (0, 1))]
 
 
 def test_an_unreachable_tail_gets_no_tunnel(request_):
@@ -151,12 +213,12 @@ def test_a_forecast_admits_the_tunnels_it_lays():
     loss = nm.ask(nm.build_model(doc), "loss")
     offers = {"gold": 24, "bulk": 10}
     assert place(loss, offers, gone=["C-D"]) == [
-        ("gold", ["A-B", "B-D"], 2),
-        ("bulk", ["A-B", "B-D"], 1),
+        ("gold", ["A-B", "B-D"], (0, 1)),
+        ("bulk", ["A-B", "B-D"], (0,)),
     ]
     for mesh in meshes.values():
         mesh["traffic_matrix"] = "forecast"
     loss = nm.ask(nm.build_model(doc), "loss")
     assert place(loss, {"gold": 25, "bulk": 10}, gone=["C-D"]) == [
-        ("gold", ["A-B", "B-D"], 2)
+        ("gold", ["A-B", "B-D"], (0, 1))
     ]

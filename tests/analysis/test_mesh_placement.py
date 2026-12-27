@@ -83,6 +83,17 @@ def test_indivisible_rows_use_the_shared_set_split_once():
     ]
 
 
+def test_rows_take_the_lsps_in_one_sequence():
+    # Unit 0 of the four is web's. Units 1, 2 and 3 are web2's, on LSPs 1, 0 and 1.
+    net = Network(("s", "t"), (0, 0), (1, 1), (4, 4), (1, 1))
+    mesh = ng.Mesh("gold", 2, ng.CentralizedTE("equal"), admission="none")
+    result = _place(net, _rows(mesh, ng.Flow((0,), (1,)), (1, 3)))
+    assert [tuple(t.assigned for t in row) for row in result.outputs.by_tunnel[0]] == [
+        (1, 0),
+        (1, 2),
+    ]
+
+
 def test_equal_source_overlap_uses_one_set_at_common_head():
     net = Network(
         ("S0", "S1", "S2", "T"), (0, 1, 2), (3, 3, 3), (10, 10, 10), (1, 1, 1)

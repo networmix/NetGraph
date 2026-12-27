@@ -62,13 +62,15 @@ the paths of a centralized controller for a simulator. NetLab-Sim asks for
 them when the controller first reads the network, and again when a later
 reading finds another topology or other offers. The arguments are a time
 question whose demands use meshes, the topology that the controller sees, with
-one `TopologyEdge` for each direction, and the traffic that each head offers,
-as `TunnelOffer` values. The metrics and capacities come from this topology
-and not from the model.
+one `TopologyEdge` for each direction, the traffic that each head offers, as
+`TunnelOffer` values, and the tunnels that are installed. The metrics,
+capacities and loads come from this topology and not from the model.
 
-The result has one `Tunnel` for each path, with its weight. It is the same as
-that of a placement on that topology: meshes are placed in priority order, and
-later ones use the capacity that the earlier ones leave.
+The result has one `Tunnel` for each path, with the numbers of the LSPs that
+take it. It is the same as that of a placement on that topology: meshes are
+placed in priority order, on the capacity that traffic of older priorities
+leaves. That traffic is what the topology says is carried now. Only for older
+meshes whose tunnels move is it the offers on their new paths.
 
 ## Capacity
 

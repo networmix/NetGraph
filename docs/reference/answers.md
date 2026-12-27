@@ -1,7 +1,7 @@
 # Answers file
 
 `ngraph run` writes its answers as a JSON document in NetLab-Model's format
-`netlab-answers/7`. `read_answers` validates such a file and does not need the
+`netlab-answers/8`. `read_answers` validates such a file and does not need the
 model it came from. It refuses files of other versions. To replace an older
 file, run the questions again.
 

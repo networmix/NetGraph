@@ -84,6 +84,34 @@ def test_a_head_repairs_its_own_link_and_switches_over_the_rest(
 
 
 @pytest.mark.parametrize("admission", ["controlled", "none"])
+def test_demands_share_the_lsps_that_are_left_in_one_sequence(admission):
+    net = Network(
+        ("A", "P", "Q", "R", "T"),
+        (0, 1, 0, 2, 0, 3),
+        (1, 4, 2, 4, 3, 4),
+        (4,) * 6,
+        (1,) * 6,
+        node_local_repair=(True,) + (False,) * 4,
+        node_switchover=(False,) * 5,
+    )
+    mesh = ng.Mesh(
+        "m", 3, ng.CentralizedTE("equal", prefer_headroom=True), admission=admission
+    )
+    flow = ng.Flow((0,), (4,))
+    demands = tuple(Demand(f"d{rate}", rate, flow, mesh) for rate in (1, 3))
+    prepared = prepare(net, demands={"d": demands}, units=UnitsSettings(1))
+    source = PlacementQuery("d").run(prepared, outputs=ng.Outputs(forwarding=True))
+    result = source.outputs.forwarding[0]._run(
+        cases=(ng.Case(links=OWN),), outputs=ng.Outputs(by_tunnel=True)
+    )
+    # Two LSPs are left. The three units of d3 are numbers 1, 2 and 3 of the four.
+    assert [sorted(t.assigned for t in row) for row in result.outputs.by_tunnel[0]] == [
+        [0, 0, 1],
+        [0, 1, 2],
+    ]
+
+
+@pytest.mark.parametrize("admission", ["controlled", "none"])
 @pytest.mark.parametrize(
     ("cut", "repair", "switch", "key"),
     [
