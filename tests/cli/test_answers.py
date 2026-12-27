@@ -19,7 +19,7 @@ from ngraph import (
 from ngraph.cli import main
 from tests.frontend.test_max_scale_attach import model_and_native
 from tests.frontend.test_path_cost_distribution import crossed, recorded_and_ecmp
-from tests.frontend.test_placement_requests import _crossing_tunnels
+from tests.frontend.test_placement_requests import NOT_SETTLED, _crossing_tunnels
 from tests.frontend.test_signed_frontend import _maintenance_bounds
 
 
@@ -458,11 +458,11 @@ def test_failed_scale_probe_refuses_the_eligible_case():
     assert study.case_outputs.failures == {
         0: n.ForwardingFailure(
             "loss_iteration",
-            "lossy forwarding iteration entered a period-2 cycle",
+            NOT_SETTLED,
             False,
         )
     }
-    with pytest.raises(n.BoundRefused, match="period-2 cycle"):
+    with pytest.raises(n.BoundRefused, match="did not settle at priority 0"):
         n.attach(model, request, result)
 
 

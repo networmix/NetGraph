@@ -880,8 +880,10 @@ def _compute_case(
     evaluation: dict[int, _Draw] = {}
     installed = []
     unassigned = [0] * len(rows)
+    priority = 0
     try:
         for group_index, group in enumerate(work.groups):
+            priority = rows[group[0]].priority
             lossy = rows[group[0]].forwarding.admission == "none" and not (
                 laying
                 and any(rows[i].forwarding.traffic_matrix == "forecast" for i in group)
@@ -1267,7 +1269,8 @@ def _compute_case(
             finally:
                 remove_policies(owners)
     except _LossIteration as exc:
-        return _Evaluation(topology, mask, available, (), failure=exc.failure)
+        failure = exc.at(topology, priority)
+        return _Evaluation(topology, mask, available, (), failure=failure)
     draws = tuple(evaluation[i] for i in range(len(rows)))
     capture = (
         Forwarding._create(
@@ -1476,8 +1479,10 @@ def _replay_case(installed, job, outputs):
     delivery_capacities = available.copy()
     network = work.prepared.network
     table: dict[int, _Draw] = {}
+    priority = 0
     try:
         for group, replays in zip(work.groups, installed._installations, strict=True):
+            priority = work.roster.leaves[group[0]].priority
             try:
                 results = _replay_reactions(
                     topology,
@@ -1528,7 +1533,8 @@ def _replay_case(installed, job, outputs):
                     snapshot=snapshot,
                 )
     except _LossIteration as exc:
-        return _Evaluation(topology, mask, available, (), failure=exc.failure)
+        failure = exc.at(topology, priority)
+        return _Evaluation(topology, mask, available, (), failure=failure)
     return _Evaluation(
         topology,
         mask,

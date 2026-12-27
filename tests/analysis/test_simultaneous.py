@@ -5,7 +5,6 @@ from itertools import permutations
 
 import netgraph_core as core
 import pytest
-from netlab_model import ForwardingFailure
 
 import ngraph as ng
 from ngraph.analysis.max_scale import MaxScaleQuery
@@ -13,7 +12,7 @@ from ngraph.analysis.placement import PlacementQuery
 from ngraph.analysis.units import UnitsSettings
 from ngraph.model._typed_network import Network
 from ngraph.model.demand import Demand, Split, Unplaced
-from tests.analysis.test_failure_states import PERIOD_2, ROUND_LIMIT, physical
+from tests.analysis.test_failure_states import ROUND_LIMIT, not_settled, physical
 from tests.controller.helpers import physical_case
 from tests.prepared import prepare, run_scale
 from tests.prepared import prepare as ng_prepare
@@ -97,10 +96,10 @@ def test_a_simultaneous_cycle_is_that_case_and_states_outcome():
     q = PlacementQuery("d")
     a = q.run(p, cases=(ng.Case(), cut), outputs=ng.Outputs(forwarding=True))
     assert a.delivered[0].tolist() == [0, 1, 0]
-    assert a.failures == {1: ForwardingFailure("loss_iteration", PERIOD_2)}
+    assert a.failures == {1: not_settled("0 from P, 2 from R")}
     assert a.outputs.forwarding[1] == ng.Unavailable("failed")
     replayed = a.outputs.forwarding[0]._run(cases=(cut,))
-    assert replayed.failures == {0: ForwardingFailure("loss_iteration", PERIOD_2)}
+    assert replayed.failures == {0: not_settled("0 from P, 2 from R")}
 
 
 def test_a_simultaneous_baseline_outcome_with_converged_only():
@@ -109,7 +108,7 @@ def test_a_simultaneous_baseline_outcome_with_converged_only():
     result = PlacementQuery("d").run(
         p, cases=(ng.Case(), cut), outputs=ng.Outputs(forwarding=True)
     )
-    assert result.failures == {0: ForwardingFailure("loss_iteration", PERIOD_2)}
+    assert result.failures == {0: not_settled("0 from P, 2 from R")}
     assert result.outputs.forwarding[0] == ng.Unavailable("failed")
     assert result.delivered[1].tolist() == [0, 0, 0]
     assert result.source_drops[1].tolist() == [1, 2, 1]
@@ -316,14 +315,16 @@ def test_a_loss_iteration_outcome_belongs_to_its_case_and_state(monkeypatch):
     def fail_second(*args, **kwargs):
         calls.append(True)
         if len(calls) == 2:
-            raise core.ForwardingConvergenceError(ROUND_LIMIT)
+            error = core.ForwardingConvergenceError(ROUND_LIMIT)
+            error.edges = (0,)
+            raise error
         return real(*args, **kwargs)
 
     cases = (ng.Case(), ng.Case(), ng.Case())
     with monkeypatch.context() as patch:
         patch.setattr(core, "replay_forwarding", fail_second)
         result = f._run(cases=cases, workers=1)
-    assert result.failures == {1: ForwardingFailure("loss_iteration", ROUND_LIMIT)}
+    assert result.failures == {1: not_settled("0 from P", 64)}
     assert result.failed.tolist() == [False, True, False]
     assert result.delivered[0].tolist() == result.delivered[2].tolist() == [0, 1, 0]
 

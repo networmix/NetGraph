@@ -393,7 +393,7 @@ def test_inspect_shows_resolved_equipment_and_hierarchy(capsys):
 def test_failed_case_refuses_a_bound_and_keeps_only_the_diagnostic(model, capsys):
     from netlab_model import write_model
 
-    from tests.frontend.test_placement_requests import _crossing_tunnels
+    from tests.frontend.test_placement_requests import NOT_SETTLED, _crossing_tunnels
 
     bounded = write_model(_crossing_tunnels(partial=True))
     model.write_text(bounded)
@@ -411,7 +411,7 @@ def test_failed_case_refuses_a_bound_and_keeps_only_the_diagnostic(model, capsys
         )
     refused = capsys.readouterr()
     assert error.value.code == 1 and refused.out == ""
-    assert "period-2 cycle" in refused.err
+    assert NOT_SETTLED in refused.err
     assert not Path("model.answers.json").exists()
     model.write_text(
         "\n".join(
@@ -431,7 +431,7 @@ def test_failed_case_refuses_a_bound_and_keeps_only_the_diagnostic(model, capsys
     ]
     assert failed["failed"] == {
         "kind": "loss_iteration",
-        "message": "lossy forwarding iteration entered a period-2 cycle",
+        "message": NOT_SETTLED,
         "in_source": False,
     }
     assert not {"demands", "rows", "totals"} & failed.keys()

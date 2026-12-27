@@ -18,6 +18,22 @@ PERIOD_2 = "lossy forwarding iteration entered a period-2 cycle"
 ROUND_LIMIT = (
     "lossy forwarding iteration did not reach a fixed point within the round limit"
 )
+
+
+def not_settled(links, rounds=None):
+    """The outcome of a case where these links lose traffic for each other."""
+    why = (
+        "the rounds of the loss rule alternate between states"
+        if rounds is None
+        else f"{rounds} rounds of the loss rule were not enough"
+    )
+    return ForwardingFailure(
+        "loss_iteration",
+        f"capacity sharing did not settle at priority 0 on links {links}. What each of "
+        f"them loses depends on the others, and {why}. Try another `resolution`",
+    )
+
+
 E80 = (
     ("S", "A", 50, 1),
     ("S", "B", 50, 1),
@@ -228,7 +244,7 @@ def test_a_loss_iteration_outcome_is_local_to_the_installed_delivery_case():
     f = source.outputs.forwarding[0]
     cases = (physical_case(p, links=("W|P|0",)), ng.Case())
     kept = f._run(cases=cases, outputs=ng.Outputs(by_source=True))
-    assert kept.failures == {0: ForwardingFailure("loss_iteration", PERIOD_2)}
+    assert kept.failures == {0: not_settled("3 from P, 6 from R")}
     assert kept.failed.tolist() == [True, False]
     assert kept.delivered.tolist() == [[0], [1]]
     assert kept.termination[0, 0] == ng.Termination.NOT_RUN
@@ -241,7 +257,7 @@ def test_a_failed_source_case_has_no_installation_but_other_cases_answer():
     result = PlacementQuery("d", 3).run(
         p, cases=(ng.Case(), failure), outputs=ng.Outputs(forwarding=True)
     )
-    assert result.failures == {0: ForwardingFailure("loss_iteration", PERIOD_2)}
+    assert result.failures == {0: not_settled("3 from P, 6 from R")}
     assert result.outputs.forwarding[0] == ng.Unavailable("failed")
     assert result.delivered.tolist() == [[0], [0]]
     assert result.source_drops.tolist() == [[0], [3]]
@@ -270,15 +286,14 @@ def test_only_the_native_convergence_error_is_a_case_outcome(monkeypatch):
 
     for message in (ROUND_LIMIT, "Native forwarding did not converge"):
         error = core.ForwardingConvergenceError(message)
+        error.edges = ()
 
         def exhausted(*args, error=error, **kwargs):
             raise error
 
         with monkeypatch.context() as patch:
             patch.setattr(core, "replay_forwarding", exhausted)
-            assert f._run().failures == {
-                0: ForwardingFailure("loss_iteration", message)
-            }
+            assert f._run().failures == {0: not_settled("", 0)}
     assert f._run().delivered.tolist() == [[80]]
 
 

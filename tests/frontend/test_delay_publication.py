@@ -450,7 +450,7 @@ def test_no_offer_and_failed_forwarding_are_distinct():
     # Both pinned paths share e0, whose two surviving circuits can carry only 2.
     assert result.studies[0].delay_within == ((2,), None)
     assert list(result.studies[0].case_outputs.delay_distribution) == [0]
-    with pytest.raises(n.BoundRefused, match="period-2 cycle") as refused:
+    with pytest.raises(n.BoundRefused, match="did not settle at priority 0") as refused:
         n.attach(model, request, result)
     assert refused.value.cases == ((0, 1),)
 

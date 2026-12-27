@@ -160,21 +160,26 @@ def _crossing_tunnels(
     return build_model(document)
 
 
+NOT_SETTLED = (
+    "capacity sharing did not settle at priority 0 on links e0 (n0, n1) from n0, e3 (n2, n3) from "
+    "n2. What each of them loses depends on the others, and the rounds of the loss rule alternate "
+    "between states. Try another `resolution`"
+)
+
+
 def test_forwarding_failure_has_no_amounts_and_refuses_a_bound() -> None:
     model = _crossing_tunnels(partial=True)
     request = ask(model, "fit")
     result = run(request, outputs=Outputs(residual=True, min_cut=True))
     (raw,) = result.studies
     assert raw.status == ("ok", "failed")
-    failure = ForwardingFailure(
-        "loss_iteration", "lossy forwarding iteration entered a period-2 cycle"
-    )
+    failure = ForwardingFailure("loss_iteration", NOT_SETTLED)
     assert raw.case_outputs.failures == {1: failure}
     assert raw.case_outputs.read("residual", 1) == failure
     assert raw.case_outputs.read("min_cut", 1) == failure
     assert raw.case_outputs.read("edge_reservations", 1) is None
     assert not raw.offered[1].any() and not raw.delivered[1].any()
-    with pytest.raises(BoundRefused, match="period-2 cycle") as refused:
+    with pytest.raises(BoundRefused, match="did not settle at priority 0") as refused:
         attach(model, request, result)
     from pickle import dumps, loads
 
@@ -191,7 +196,7 @@ def test_failed_healthy_forwarding_cannot_supply_programs_for_replay() -> None:
     assert study.case_outputs.failures == {
         0: ForwardingFailure(
             "loss_iteration",
-            "lossy forwarding iteration entered a period-2 cycle",
+            NOT_SETTLED,
             True,
         ),
     }
