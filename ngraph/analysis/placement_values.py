@@ -25,6 +25,7 @@ from ngraph.analysis.flow_results import (
     EdgeAmount,
     EdgeValues,
     OutputValues,
+    PairPlan,
     PlacementAnalysis,
     Program,
     SourceFlow,
@@ -144,31 +145,37 @@ def _program(topology, program, *, by_set=False):
     )
 
 
-def _plan(topology, plan, program):
-    def node(value):
-        return _node(topology, value)
+def synthetic_cost(topology, program):
+    """What the edges of a program that are no links of the network add to its cost."""
+    costs = topology.graph.edge_costs()
+    return sum(
+        int(costs[edge])
+        for tunnel in program.tunnels
+        for edge in tunnel.edges or ()
+        if not isinstance(topology.edge_refs[edge], DirectedLink)
+    )
 
+
+def _plan(topology, plan, spec, demand, program):
+    """The plan of one LSP set for `demand`, without the synthetic cost of `program`."""
     total = plan.total_tunnel_cost
     if total is not None and program is not None:
-        costs = topology.graph.edge_costs()
-        total -= sum(
-            int(costs[edge])
-            for tunnel in program.tunnels
-            for edge in (tunnel.edges or ())
-            if not isinstance(topology.edge_refs[edge], DirectedLink)
-        )
+        total -= synthetic_cost(topology, program)
+    # Core leaves out a head that cannot reach the tail.
+    (head,) = plan.by_head or (None,)
+    count = spec.config.routing.tunnel_count
+    pair = PairPlan(
+        _node(topology, spec.head),
+        topology._public_nodes[spec.tail],
+        demand,
+        head.tunnel_count if head else 1 if count.up_to else count.per_head,
+        head.tunnels_up if head else 0,
+        head.bandwidth if head else 0,
+    )
     return TunnelPlan(
-        plan.tunnels_per_head,
-        None if plan.design_demand == float("inf") else int(plan.design_demand),
-        tuple((node(head), units) for head, units in plan.design_by_head),
+        demand,
+        (pair,),
         plan.total_reserved_bandwidth,
-        None
-        if plan.heads_with_capacity is None
-        else tuple(map(node, plan.heads_with_capacity)),
-        plan.insufficient_resolution,
-        plan.max_fractional_bandwidth_per_tunnel,
-        plan.max_bandwidth_per_tunnel,
-        plan.planned_bandwidth_per_tunnel,
         plan.total_planned_bandwidth,
         total,
         plan.headroom_penalty,
@@ -547,13 +554,6 @@ def _publish(
                     )
                 elif name == "plan" and draw.mesh_plan is not None:
                     reading = draw.mesh_plan
-                elif (
-                    name == "plan"
-                    and not replay
-                    and native is not None
-                    and native.plan is not None
-                ):
-                    reading = _plan(topology, native.plan, native.program)
                 elif (
                     name == "cost"
                     and native is not None

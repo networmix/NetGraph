@@ -53,15 +53,15 @@ def test_written_up_to_256_mesh_delivers_twelve():
     assert row.result.delivered * Fraction(placement._prepared._topology.q) == 12
 
 
-def test_up_to_count_maximizes_live_share_then_uses_smallest_count():
+def test_up_to_plans_the_most_bandwidth_with_the_fewest_lsps():
     net, flow = _g01()
     mesh = ng.Mesh("shared", 10, ng.CentralizedTE("optimized"), up_to=True)
-    # With one-unit quantum the two paths pass 2 and 10. Counts 1–3 give
-    # at most 10, 10, 10. Five wide tunnels and one narrow carry 12; 12
-    # is also the bound for all larger counts, and design 13 cannot fit.
+    # The two paths pass 2 and 10. One LSP plans 10, two plan 7 + 3, three 5 + 4 + 2 and
+    # four 4 + 3 + 3 + 2, all of the capacity. Equal shares of 11 fit these four.
     (row,) = _rows(_placement(net, (Demand("d", 13, flow, mesh),), q=1))
-    assert row.result.delivered == 12
-    assert row.result.plan.tunnels_per_head == 6
+    assert row.result.delivered == 11
+    (pair,) = row.result.plan.pairs
+    assert (pair.tunnel_count, pair.bandwidth) == (4, 12)
 
 
 def test_pinned_dag_pools_splits_where_pinned_routes_keep_them_separate():
@@ -391,4 +391,5 @@ def test_a_named_support_includes_its_own_synthetic_ingress():
     load = Demand("d", 12, flow, supported)
     p = ng_prepare(net, demands={"traffic": (load,)})
     result = PlacementQuery("traffic").run(p, workers=1)
-    assert int(result.delivered[0, 0]) * p.q == Fraction(93623, 8192)
+    # 13 LSPs of 0.75 fit the link of 10, and equal shares of the other three fill 2.
+    assert int(result.delivered[0, 0]) * p.q == Fraction(174767, 16384)

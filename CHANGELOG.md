@@ -5,16 +5,19 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.30.0] - YYYY-MM-DD
 
-Placement questions can cover uncertain demand. Deliveries of LSP meshes after a failure can differ from those of 0.29.0, and `residual` of a `max_flow` question could be wrong there. NetGraph 0.30.0 needs NetLab-Model 0.5.0, where limits by class have a new form.
+Placement questions can cover uncertain demand. A controller now lays the LSPs of all its meshes of one priority one at a time, and demands that share LSPs divide them as in NetLab-Sim, so answers for models with meshes differ from those of 0.29.0. `residual` of a `max_flow` question could be wrong there. NetGraph 0.30.0 needs NetLab-Model 0.5.0, where limits by class have a new form.
 
 ### Changed
 
 - **Installation**: **BREAKING** Require `netgraph-core>=0.16.0,<0.17` and `netlab-model>=0.5.0,<0.6`.
-- **LSP meshes**: **BREAKING** `centralized_te` with a fixed number of tunnels can put other links into each tunnel, so delivery after a failure can change, and sometimes delivery without one. Run the questions that you compare again. See [the example](https://github.com/networmix/NetGraph-Core/blob/v0.17.0/docs/semantics.md#t2-the-controllers-equal-tunnels).
 - **Limits by class**: **BREAKING** `max_loss` and `max_delay` take a list of `{demands, limit}`. Write `max_loss: [{demands: gold, limit: 0}]` for `max_loss: {gold: 0}`.
 - **Answers file**: **BREAKING** `ngraph run` writes `netlab-answers/8`, and NetLab-Model 0.5.0 opens no other version. Run the questions of older files again. If your program reads the file, see which fields changed in the [changes of NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md).
+- **`centralized_te` meshes**: **BREAKING** each pair of a head and a tail lays one LSP in turn, for an equal share of its demand, on the path of least metric that has room for it. An LSP whose share fits nowhere is laid with less. Before, all LSPs of a demand had one common size, and meshes of one priority were placed as if the others did not exist, so two of them could fill the same link while another path was free. For example, two sources of 8 with a short path of 10 and a longer one of 10 delivered 10 and now deliver 16. See [how a controller lays LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-a-controller-lays-lsps).
+- **`count: {up_to: N}`**: **BREAKING** each pair of a head and a tail now gets its own number of LSPs, as many as the shares need to fit.
+- **Older `centralized_te` meshes**: **BREAKING** a mesh is now laid on what the plans of older meshes leave. Before, it could use bandwidth that an older mesh was planned with and did not fill.
+- **`TunnelPlan`**: **BREAKING** `pairs` has a `PairPlan` for each head and tail, with what its LSPs were asked for and planned with and how many are up. It replaces `tunnels_per_head`, `design_by_head`, `heads_with_capacity`, `insufficient_resolution` and the sizes per tunnel, because LSPs no longer have a common size.
 - **Demands on shared LSPs**: **BREAKING** the units of all demands that share the LSPs of a mesh from one node to another are now numbered in one sequence, as in NetLab-Sim. This holds for `admission: none` and `controlled`, and when a question replays another one with `forwarding: {from: ...}`. After a failure, delivery for each demand can change by a unit for each LSP, and so can a verdict on it. See [how demands share the LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-demands-share-the-lsps).
-- **`place_tunnels`**: **BREAKING** pass the tunnels in use as the fourth argument, and in `TopologyEdge.loads` what each direction carries, by priority and by mesh or `None` beside the meshes. Each `Tunnel` of the answer has the numbers of its LSPs in `lsps`, in place of `weight`.
+- **`place_tunnels`**: **BREAKING** pass in `TopologyEdge.loads` what each direction carries beside the meshes, by priority. Each `Tunnel` of the answer has the numbers of its LSPs in `lsps`, in place of `weight`.
 - **Losses that do not settle**: the message of such a case now names the priority and the links, where it only spoke of a period-2 cycle or a round limit.
 - **Native result of `max_flow`**: **BREAKING** `Result.native` is `None` for `max_flow`, and `ngraph.CapacityAnalysis` is removed. Read the studies that `netlab_model.attach` gives, such as `study.value("flow", 0)`. For calls and cost, use `frontend.run(request, outputs=Outputs(calls=True, cost=True), evidence=True)`.
 - **Installed forwarding**: **BREAKING** `ngraph run --forwarding` is removed, because an answers file cannot hold installed forwarding. Use `Outputs(forwarding=True)` in Python without `evidence=True`. A `max_flow` question installs no forwarding and refuses the option.
@@ -31,7 +34,7 @@ Placement questions can cover uncertain demand. Deliveries of LSP meshes after a
 
 ### Fixed
 
-- **Traffic beside a controller's meshes**: `place_tunnels` placed LSPs as if traffic of older priorities outside the meshes took no capacity. A mesh now gets what that traffic leaves, as in a placement question. An LSP of an older mesh that stays counts with the load that was measured, and one that moves with its offers.
+- **Traffic beside a controller's meshes**: `place_tunnels` placed LSPs as if traffic of older priorities outside the meshes took no capacity. A mesh now gets what that traffic leaves, as in a placement question.
 - **`place_tunnels` on overloaded links** could fail with "the placement of the controller's tunnels did not finish", although it only needed the paths. It no longer computes how demands share a full link.
 - **Tunnel controller**: `place_tunnels` keeps each computed path with the mesh and endpoints that asked for it, even when offers arrive out of priority order. Rerun `loss_over_time` questions if your controller passed offers to NetGraph out of priority order. NetLab's built-in controller receives offers in priority order from NetLab-Sim.
 - **`max_scale` after failures**: failed directions and capacity reductions tighten the search bound in the affected case. The search still checks the first factor above the largest one that fits.

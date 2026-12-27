@@ -750,16 +750,17 @@ questions:
     assert installed["cost_distribution"] == {"unavailable": "unsupported_model"}
 
 
-def test_tunnel_plan_distinguishes_unmeasured_from_false(tmp_path):
+def test_only_the_plan_of_a_controller_has_planned_bandwidth(tmp_path):
     path = _write(tmp_path, Path(__file__).with_name("mesh_readings.yaml").read_text())
     results = _answers(path, "--question", "reserved", "--question", "shared", "--plan")
     (reserved,) = _case(results["reserved"])["rows"]
     shared = _case(results["shared"])["rows"]
-    assert reserved["result"]["plan"]["insufficient_resolution"] is None
+    assert reserved["result"]["plan"]["total_planned_bandwidth_units"] is None
     assert len(shared) == 2
-    assert all(
-        row["result"]["plan"]["insufficient_resolution"] is False for row in shared
-    )
+    for row in shared:
+        plan = row["result"]["plan"]
+        (pair,) = plan["pairs"]
+        assert plan["total_planned_bandwidth_units"] == pair["bandwidth_units"] > 0
 
 
 def test_units_bound_names_the_authored_mesh_operand(tmp_path):

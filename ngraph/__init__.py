@@ -27,6 +27,7 @@ if TYPE_CHECKING:
         NodeRef,
         Outputs,
         OutputValues,
+        PairPlan,
         PlacementAnalysis,
         Program,
         SourceFlow,
@@ -72,7 +73,8 @@ _MODULES = {
     "ngraph.analysis.cases": "Case Elements",
     "ngraph.analysis.flow_results": (
         "CallValues Cells DeadCap EdgeAmount EdgeValues FlowAnalysis NodeRef Outputs OutputValues "
-        "PlacementAnalysis Program SourceFlow Tunnel TunnelFlow TunnelPlan Unavailable"
+        "PairPlan PlacementAnalysis Program SourceFlow Tunnel TunnelFlow TunnelPlan "
+        "Unavailable"
     ),
     "ngraph.analysis.placement": "Forwarding",
     "ngraph._errors": "InputError InputPath InputTypeError UnitRangeError",
@@ -122,6 +124,7 @@ __all__ = [
     "Tunnel",
     "TunnelFlow",
     "TunnelPlan",
+    "PairPlan",
     "Unavailable",
     "Case",
     "CentralizedTE",

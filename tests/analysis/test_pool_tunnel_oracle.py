@@ -1,7 +1,6 @@
 """Independent two-route integer-slot oracles for lossless TE pools."""
 
 from dataclasses import replace
-from fractions import Fraction
 
 import netgraph_core as ngc
 import pytest
@@ -26,63 +25,48 @@ FIXED = Mesh("fixed", 16, CentralizedTE("optimized", prefer_headroom=True))
 UP_TO = Mesh("up-to", 256, CentralizedTE("optimized", prefer_headroom=True), up_to=True)
 
 
-def count_vectors(count, cheap, wide, size):
-    """Every integer path-count vector, tested against both path bottlenecks."""
-    return tuple(
-        (left, count - left)
-        for left in range(count + 1)
-        if left * size <= cheap and (count - left) * size <= wide
-    )
+def layout(count, cheap, wide, design):
+    """Lay LSPs one by one on h-s1-t (cost 2, 16 units) or h-s2-t (cost 4, 32 units).
+
+    Return the planned units and the route of every LSP, None for those without one, and
+    the price of headroom, which is not weighed because the costs differ.
+    """
+    left, planned, routes, penalty = [cheap, wide], [], [], 0
+    for index in range(count):
+        share = design // count + (index < design % count)
+        units = min(share, max(left))
+        route = next((i for i in range(2) if units and left[i] >= units), None)
+        planned.append(units)
+        routes.append(route)
+        if route is not None:
+            left[route] -= units
+            capacity = (16, 32)[route]
+            penalty += (1 << 32) * (capacity - left[route]) // capacity
+    return planned, routes, penalty
 
 
-def fluid_oracle(count, cheap, wide):
-    # The only simple routes from h terminate at t: h-s1-t or h-s2-t.
-    candidates = []
-    for left in range(count + 1):
-        right = count - left
-        limits = []
-        if left:
-            limits.append(Fraction(cheap, left))
-        if right:
-            limits.append(Fraction(wide, right))
-        candidates.append(min(limits))
-    return max(candidates)
-
-
-def integer_oracle(count, cheap, wide, design):
-    fractional = fluid_oracle(count, cheap, wide)
-    maximum = fractional.numerator // fractional.denominator
-    if maximum == 0:
-        return fractional, 0, 0, (0, 0), 0
-    working = min(maximum, max(1, (design + count - 1) // count))
-    vectors = count_vectors(count, cheap, wide, working)
-    # J=2*ncheap+4*nwide; the cheaper vector is unique in these witnesses.
-    vector = min(vectors, key=lambda row: 2 * row[0] + 4 * row[1])
-    # Native's canonical decomposition puts the lower-id cheap route first.
-    route_capacities = (cheap,) * vector[0] + (wide,) * vector[1]
-    route_group = (0,) * vector[0] + (1,) * vector[1]
-    maximum_offer = 0
-    for offer in range(cheap + wide + 1):
-        base, remainder = divmod(offer, count)
+def lossless(routes, cheap, wide):
+    """The largest offer that equal shares over the LSPs with a route carry whole."""
+    up = [route for route in routes if route is not None]
+    maximum = 0
+    for offer in range(cheap + wide + 1) if up else ():
         carried = [0, 0]
-        for index, group in enumerate(route_group):
-            carried[group] += base + (index < remainder)
+        for index, route in enumerate(up):
+            carried[route] += offer // len(up) + (index < offer % len(up))
         if carried[0] <= cheap and carried[1] <= wide:
-            maximum_offer = offer
-    assert len(route_capacities) == count
-    return fractional, maximum, working, vector, maximum_offer
+            maximum = offer
+    return maximum
 
 
-def up_to_oracle(limit, cheap, wide, design):
-    best = None
-    for count in range(1, limit + 1):
-        row = integer_oracle(count, cheap, wide, design)
-        score = row[4]
-        if best is None or score > best[1][4]:
-            best = (count, row)
-        if score >= design:
-            return count, row
-    return best
+def oracle(mesh, cheap, wide, design):
+    if not mesh.up_to:
+        return layout(mesh.count, cheap, wide, design)
+    tried = []
+    for count in range(1, mesh.count + 1):
+        tried.append(layout(count, cheap, wide, design))
+        if sum(tried[-1][0]) == design:
+            break
+    return max(tried, key=lambda row: sum(row[0]))  # the first of equal ones
 
 
 def prepared(forwarding, *, copies=1, design=32):
@@ -95,32 +79,27 @@ def prepared(forwarding, *, copies=1, design=32):
     return preparation, preparation.rosters["load"]
 
 
-def verify(topology, demand, native, expected, count, design, cheap, wide):
-    fractional, maximum, working, vector, maximum_offer = expected
+def verify(topology, demand, native, expected, design, cheap, wide):
+    planned, routes, penalty = expected
+    count, up = len(routes), sum(route is not None for route in routes)
+    maximum_offer = lossless(routes, cheap, wide)
     plan = native.plan
-    assert plan.max_fractional_bandwidth_per_tunnel == fractional
-    assert plan.max_bandwidth_per_tunnel == maximum
-    assert plan.planned_bandwidth_per_tunnel == working
-    assert plan.tunnels_per_head == count
-    assert plan.total_reserved_bandwidth == 0
-    assert plan.total_planned_bandwidth == count * working
-    # Core counts the one-unit ingress hop of each tunnel as well.
-    assert plan.total_tunnel_cost == 2 * vector[0] + 4 * vector[1]
-    penalty = sum(
-        ((1 << 32) * (baseline - available + slot * working)) // baseline
-        for baseline, available, copies in (
-            (16, cheap, vector[0]),
-            (32, wide, vector[1]),
-        )
-        for slot in range(1, copies + 1)
+    (pair,) = plan.by_head
+    assert (pair.design_demand, pair.tunnel_count, pair.tunnels_up, pair.bandwidth) == (
+        design,
+        count,
+        up,
+        sum(planned),
     )
+    assert plan.total_reserved_bandwidth == 0
+    assert plan.total_planned_bandwidth == sum(planned)
+    # Core counts the one-unit ingress hop of each tunnel as well.
+    assert plan.total_tunnel_cost == 2 * routes.count(0) + 4 * routes.count(1)
     assert plan.headroom_penalty == penalty
     assert plan.max_lossless_offer == maximum_offer
-    assert plan.insufficient_resolution is (maximum == 0 and cheap + wide > 0)
     (head,) = native.program.sources
     assert head >= len(topology.node_names)
-    assert plan.design_by_head == ((head, design),)
-    assert plan.heads_with_capacity == ((head,) if cheap + wide else ())
+    assert pair.head == head
     assert demand.pool.physical_sources == ("s1", "s2")
     assert native.delivered == min(design, maximum_offer)
     assert native.unadmitted == design - native.delivered
@@ -130,14 +109,14 @@ def verify(topology, demand, native, expected, count, design, cheap, wide):
     assert native.min_cut is None
     assert len(native.program.tunnels) == count
     assert [tunnel.entry_id for tunnel in native.program.tunnels] == list(range(count))
-    assert all(
-        tunnel.planned_bandwidth == working and tunnel.reserved_bandwidth == 0
-        for tunnel in native.program.tunnels
-    )
+    assert [tunnel.planned_bandwidth for tunnel in native.program.tunnels] == planned
+    assert not any(tunnel.reserved_bandwidth for tunnel in native.program.tunnels)
     by_entry = {flow.entry_id: flow for flow in native.by_tunnel}
-    actual_counts = [0, 0]
     actual_delivery = [0, 0]
-    for tunnel in native.program.tunnels:
+    for tunnel, route in zip(native.program.tunnels, routes, strict=True):
+        if route is None:
+            assert tunnel.status == ngc.TunnelStatus.INSUFFICIENT_BANDWIDTH
+            continue
         assert tunnel.status == ngc.TunnelStatus.UP
         assert tunnel.requested_bandwidth == 0
         assert tunnel.weight == 1
@@ -145,12 +124,11 @@ def verify(topology, demand, native, expected, count, design, cheap, wide):
         ingress = topology.edge_refs[tunnel.edges[0]]
         assert isinstance(ingress, SyntheticIngress)
         group = ingress.source
-        actual_counts[group] += 1
+        assert group == route
         assert tunnel.path_cost == (2 if group == 0 else 4)
         actual_delivery[group] += by_entry[tunnel.entry_id].delivered
         assert by_entry[tunnel.entry_id].assigned == by_entry[tunnel.entry_id].delivered
         assert by_entry[tunnel.entry_id].total_edge_drops == 0
-    assert tuple(actual_counts) == vector
     flows = native.edge_flows
     named = {ref: int(flows[index]) for index, ref in enumerate(topology.edge_refs)}
     for index in range(2):
@@ -178,9 +156,7 @@ def verify(topology, demand, native, expected, count, design, cheap, wide):
         (None, "s1|t|0", 0, 32),
     ],
 )
-def test_pool_counts_fraction_floor_working_size_costs_and_failures(
-    mesh, failed_node, failed_link, cheap, wide
-):
+def test_pool_layout_costs_and_failures(mesh, failed_node, failed_link, cheap, wide):
     context, demands = prepared(mesh)
     topology = context._topology
     case = physical_case(
@@ -190,26 +166,22 @@ def test_pool_counts_fraction_floor_working_size_costs_and_failures(
     )
     (job,) = resolve_cases(topology, (case,))
     mask = _intersect_exclusions(topology, job.nodes, job.edges)
-    if mesh == FIXED:
-        count, expected = 16, integer_oracle(16, cheap, wide, 32)
-    else:
-        count, expected = up_to_oracle(256, cheap, wide, 32)
+    expected = oracle(mesh, cheap, wide, 32)
     ledger, owners = policy_roster(topology, demands._demands, mask)
     try:
         outputs = ngc.OutputOptions(
             program=True, edge_flows=True, edge_reservations=True, min_cut=True
         )
         (result,) = replace_matrix(ledger, owners, [32], outputs)
-        verify(topology, demands._demands[0], result, expected, count, 32, cheap, wide)
-        if not failed_node and not failed_link and count == 16:
-            assert expected[:3] == (Fraction(32, 11), 2, 2)
-            assert expected[3] == (8, 8)
+        verify(topology, demands._demands[0], result, expected, 32, cheap, wide)
+        if not failed_node and not failed_link and mesh == FIXED:
+            assert expected[:2] == ([2] * 16, [0] * 8 + [1] * 8)
     finally:
         remove_policies(owners)
     assert not ledger.carried().any() and not ledger.reserved().any()
 
 
-def test_up_to_finite_design_changes_working_route_and_keeps_its_maximum():
+def test_up_to_lays_one_lsp_where_the_whole_demand_fits():
     context, demands = prepared(UP_TO, design=16)
     result = PlacementQuery(demands.name).run(
         context,
@@ -223,19 +195,11 @@ def test_up_to_finite_design_changes_working_route_and_keeps_its_maximum():
             plan=True,
         ),
     )
-    count, expected = up_to_oracle(256, 16, 32, 16)
+    assert oracle(UP_TO, 16, 32, 16)[:2] == ([16], [0])
     plan = result.outputs.plan[0, 0]
-    assert (
-        (
-            plan.max_fractional_bandwidth_per_tunnel,
-            plan.max_bandwidth_per_tunnel,
-            plan.planned_bandwidth_per_tunnel,
-        )
-        == expected[:3]
-        == (Fraction(32), 32, 16)
-    )
-    assert plan.tunnels_per_head == count == 1
-    assert plan.max_lossless_offer == expected[4]
+    (pair,) = plan.pairs
+    assert (pair.tunnel_count, pair.tunnels_up, pair.bandwidth) == (1, 1, 16)
+    assert plan.max_lossless_offer == lossless([0], 16, 32)
     assert plan.total_tunnel_cost == 1
     assert plan.total_reserved_bandwidth == 0
     assert result.delivered.tolist() == [[16]]

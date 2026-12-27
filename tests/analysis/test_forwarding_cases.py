@@ -355,7 +355,7 @@ def test_capacity_zero_blackholes_an_lsp_without_switchover():
     assert (flow.status, flow.assigned, flow.total_edge_drops) == ("blackholed", 8, 8)
 
 
-def test_coarse_sixteen_lsp_chain_does_not_certify_the_zero_setup():
+def test_two_meshes_with_more_lsps_than_units_share_a_link_fairly():
     net = Network(("A", "B", "T"), (0, 1), (1, 2), (10, 10), (1, 1))
     first = ng.Mesh("a", 16, ng.CentralizedTE("optimized"))
     second = ng.Mesh("b", 16, ng.CentralizedTE("optimized"))
@@ -370,9 +370,12 @@ def test_coarse_sixteen_lsp_chain_does_not_certify_the_zero_setup():
         units=UnitsSettings(1),
     )
     result = PlacementQuery("d").run(p, outputs=ng.Outputs(plan=True, forwarding=True))
-    assert result.delivered.tolist() == [[0, 0]]
-    assert all(plan.insufficient_resolution for plan in result.outputs.plan[0])
-    assert all(not program.tunnels for program in result.outputs.forwarding[0].programs)
+    # Each round lays a unit of a and one of b, until B-T is full after five rounds.
+    assert [
+        [(pair.design_demand, pair.bandwidth) for pair in plan.pairs]
+        for plan in result.outputs.plan[0]
+    ] == [[(8, 5)], [(8, 5)]]
+    assert result.delivered.tolist() == [[5, 5]]
 
 
 def test_two_rounded_splits_use_a_whole_unit_feasible_program():
@@ -413,36 +416,24 @@ def test_a_priority_cannot_mix_admission_after_resolving_its_scope():
     assert PlacementQuery("valid").run(accepted).delivered.tolist() == [[4, 4]]
 
 
-@pytest.mark.parametrize(
-    "count,direct,alternate,second_source,offer,expected,main_paths",
-    [
-        (4, 2, 4, 2, 6, 6, [1, 1, 0, 0]),
-        (16, 15, 3, 1, 18, 17, [1] + [0] * 15),
-    ],
-)
-def test_t2_candidate_is_bounded_by_physical_cuts_not_unlimited_design(
-    count, direct, alternate, second_source, offer, expected, main_paths
-):
-    # A can send at most direct + alternate to T. With four entries,
-    # two first-entry detours take the two remainder units (2 + 2).
-    # With sixteen there is one first-entry detour and fifteen direct
-    # entries. At 17 the detour takes 2 and leaves 1 for B→T→A. At 18
-    # the second remainder would make the direct link carry 16 > 15.
+def test_lsps_of_unequal_size_fill_two_ways():
+    # The four LSPs are planned with 2, 2, 1 and 1. The first fills A-T, and the others
+    # take the way over B.
     net = Network(
         ("A", "B", "T"),
         (0, 0, 1),
         (2, 1, 2),
-        ((direct, 10), (alternate, 0), (alternate, 0)),
+        ((2, 10), (4, 0), (4, 0)),
         (1, 1, 1),
     )
-    mesh = ng.Mesh("m", count, ng.CentralizedTE("optimized"))
+    mesh = ng.Mesh("m", 4, ng.CentralizedTE("optimized"))
     default = ng.ForwardingModel(ng.ShortestPaths())
     p = ng_prepare(
         net,
         demands={
             "d": (
-                _demand(0, 2, offer, name="a", model=mesh),
-                _demand(second_source, 0, 1, name="b", model=default),
+                _demand(0, 2, 6, name="a", model=mesh),
+                _demand(2, 0, 1, name="b", model=default),
             )
         },
         units=UnitsSettings(1),
@@ -451,15 +442,10 @@ def test_t2_candidate_is_bounded_by_physical_cuts_not_unlimited_design(
         p,
         outputs=ng.Outputs(forwarding=True, edge_flows=True),
     )
-    assert result.requested.tolist() == [[offer, 1]]
-    assert result.delivered.tolist() == [[expected, 1]]
+    assert result.delivered.tolist() == [[6, 1]]
     a = result.outputs.forwarding[0].programs[0]
-    assert [tunnel.hops[0].link for tunnel in a.tunnels] == main_paths
-    assert result.outputs.edge_flows.links[0, 0, :, 0].tolist() == [
-        direct,
-        expected - direct,
-        expected - direct,
-    ]
+    assert [tunnel.hops[0].link for tunnel in a.tunnels] == [0, 1, 1, 1]
+    assert result.outputs.edge_flows.links[0, 0, :, 0].tolist() == [2, 4, 4]
 
 
 def test_two_heads_keep_their_own_injection_when_the_first_lsp_is_withdrawn():

@@ -69,12 +69,12 @@ def test_te_marks_delivery_at_a_tail_but_not_transit(model, offer, outgoing_mark
         outputs=ng.Outputs(loads=True, forwarding=True),
         workers=1,
     )
-    # A controlled counted set on entry prefers the only layout that can
-    # carry the whole offer. The clear route to C can carry just 4.
-    controlled_mesh = isinstance(model, ng.Mesh) and model.admission == "controlled"
-    installed_loads = (
-        [offer, 0, 0, 0] if outgoing_marked and controlled_mesh else expected
+    # A controlled set of reserving LSPs prefers the only layout that can carry the
+    # whole offer. The clear route to C can carry just 4.
+    whole = isinstance(model.routing, ng.DistributedTE) and (
+        model.admission == "controlled"
     )
+    installed_loads = [offer, 0, 0, 0] if outgoing_marked and whole else expected
     assert placed.delivered.tolist() == [[offer]]
     assert placed.outputs.loads[0, :, 0].tolist() == installed_loads
     (installed,) = placed.outputs.forwarding
@@ -225,7 +225,7 @@ def test_marked_directions_send_a_mesh_to_the_tail_with_a_clear_path():
         ("controlled", ng.DistributedTE(), [5, 5]),
         ("controlled", ng.CentralizedTE("optimized"), [5, 5]),
         ("none", ng.DistributedTE(), [10, 0]),
-        ("none", ng.CentralizedTE("optimized"), [5, 5]),
+        ("none", ng.CentralizedTE("optimized"), [10, 0]),
     ],
 )
 def test_address_marks_do_not_move_a_mesh_claim_to_another_priority(
@@ -257,7 +257,12 @@ def test_address_marks_do_not_move_a_mesh_claim_to_another_priority(
         workers=1,
     )
     assert placed.delivered.tolist() == [expected] * 4
-    assert placed.outputs.loads[3, :, 0].tolist() == [10, *expected, 0]
+    first, second = expected
+    # The first LSP of a controller takes all of S-X, so there is none to T2 for d2. The
+    # one to the drained T3 is laid for no demand, and admission shares S-X with it.
+    drained = admission == "controlled" and isinstance(routing, ng.CentralizedTE)
+    tails = [first, 0, second] if drained else [first, second, 0]
+    assert placed.outputs.loads[3, :, 0].tolist() == [10, *tails]
 
 
 @pytest.mark.parametrize("routing", [ng.DistributedTE(), ng.CentralizedTE("optimized")])

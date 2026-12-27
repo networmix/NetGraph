@@ -1,7 +1,5 @@
 """Native shortest-path splitting and controller route choices have distinct bounds."""
 
-from fractions import Fraction
-
 import netgraph_core as ngc
 import pytest
 
@@ -141,19 +139,15 @@ class TestAccountingValidation:
 
 class TestLimitedTunnels:
     @pytest.mark.parametrize(
-        "capacities,count,uniform,offer",
+        "capacities,count,offer",
         [
-            ((10, 15, 20, 25, 30, 35, 40, 45), 4, 30, 1000),
-            ((10, 20, 30, 40, 50), 2, 40, 500),
+            ((10, 15, 20, 25, 30, 35, 40, 45), 4, 1000),
+            ((10, 20, 30, 40, 50), 2, 500),
         ],
     )
-    def test_count_limited_paths_have_independent_capacity_certificate(
-        self, capacities, count, uniform, offer
+    def test_a_few_tunnels_take_the_widest_of_many_disjoint_paths(
+        self, capacities, count, offer
     ):
-        # With disjoint paths a candidate size is possible iff their integer
-        # tunnel slots sum to at least the requested count. No solver helper.
-        assert sum(amount // uniform for amount in capacities) >= count
-        assert sum(amount // (uniform + 1) for amount in capacities) < count
         routing = ngc.CentralizedTE(
             source_allocation=ngc.SourceAllocation.OPTIMIZED,
             tunnel_count=ngc.TunnelCount(count),
@@ -161,33 +155,21 @@ class TestLimitedTunnels:
         )
         config = ngc.FlowPolicyConfig(routing=routing)
         network = _parallel(capacities, tuple(range(1, len(capacities) + 1)))
-        prepared, state = matrix(
+        _, state = matrix(
             network, [demand("S", "T", offer, config)], details=True, program=True
         )
         result = state.rows[0].result
-        assert result.plan.max_bandwidth_per_tunnel == uniform
-        assert result.plan.max_fractional_bandwidth_per_tunnel == Fraction(uniform)
-        assert result.plan.planned_bandwidth_per_tunnel == uniform
+        # No share fits, so each tunnel in turn takes the widest path that is left.
         tunnels = result.program.tunnels
-        assert len(tunnels) == result.plan.tunnels_per_head == count
+        widest = sorted(capacities, reverse=True)[:count]
+        assert [tunnel.planned_bandwidth for tunnel in tunnels] == widest
         branches = [
             int(labels(network)[tunnel.hops[0].link].split("|")[1][1:])
             for tunnel in tunnels
         ]
-        assert set(branches) == set(range(len(capacities) - count, len(capacities)))
-        # The actual admission is the largest integer RR prefix on those paths;
-        # it need not equal the fluid product count*uniform.
-        feasible = []
-        for amount in range(sum(capacities) + 1):
-            shares = [
-                amount // count + (index < amount % count) for index in range(count)
-            ]
-            if all(
-                share <= capacities[branch]
-                for share, branch in zip(shares, branches, strict=True)
-            ):
-                feasible.append(amount)
-        expected = max(feasible)
+        assert [capacities[branch] for branch in branches] == widest
+        # Equal shares stop at the narrowest tunnel, and the units over go to the first.
+        expected = min(widest) * count + count - 1
         assert result.delivered == expected
         assert result.unadmitted == offer - expected
         assert [flow.delivered for flow in result.by_tunnel] == [

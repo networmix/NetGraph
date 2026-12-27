@@ -307,7 +307,8 @@ def test_planes_at_shared_router(exclude, expected_loads):
     [
         (1, False, False, 4, 6, {"L": 10}),
         (1, False, True, 4, 6, {"ab": 10, "bc": 10}),
-        (1, True, False, 4, 6, {"L": 10}),
+        # The LSP of te-bulk takes 8 on L, so that of te-user goes around.
+        (1, True, False, 6, 8, {"L": 8, "ab": 6, "bc": 6}),
         (1, True, True, 6, 8, {"L": 6, "ab": 8, "bc": 8}),
         (
             "auto",

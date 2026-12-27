@@ -425,11 +425,11 @@ def test_a_pool_replays_its_tunnels_through_its_own_attachments():
         if entry.entry_id in from_failed_head
     )
     assert assigned == 10
-    assert source.admitted.tolist() == [[18]]
+    assert source.admitted.tolist() == [[20]]
     cut = physical_case(prep, nodes=("S1",))
     delivery = forwarding._run(cases=(cut,), outputs=ng.Outputs(drops_by_edge=True))
-    assert delivery.requested.tolist() == [[18]]
-    assert delivery.delivered.tolist() == [[8]]
+    assert delivery.requested.tolist() == [[20]]
+    assert delivery.delivered.tolist() == [[10]]
     # The missing attachment is a source loss, not a physical edge loss.
     assert delivery.source_drops.tolist() == [[10]]
     assert delivery.edge_drops.tolist() == [[0]]

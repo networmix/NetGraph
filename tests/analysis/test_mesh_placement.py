@@ -174,7 +174,7 @@ def test_reservations_follow_pair_address_not_demand_order(reverse):
     )
 
 
-def test_nonreserving_sets_both_plan_from_priority_entry():
+def test_a_link_goes_to_the_tail_that_comes_first():
     net = Network(("s", "m", "a", "z"), (0, 1, 1), (1, 2, 3), (10, 10, 10), (1, 1, 1))
     mesh = ng.Mesh("gold", 1, ng.CentralizedTE("equal"), admission="none")
     rows = (
@@ -182,9 +182,10 @@ def test_nonreserving_sets_both_plan_from_priority_entry():
         Demand("second", 10, ng.Flow((0,), (2,)), mesh),
     )
     result = _place(net, rows)
-    assert result.delivered.tolist() == [[5, 5]]
-    assert result.edge_drops.tolist() == [[5, 5]]
-    assert result.source_drops.tolist() == [[0, 0]]
+    # The LSP to a takes all of s-m, and none is left for one to z.
+    assert result.delivered.tolist() == [[0, 10]]
+    assert result.edge_drops.tolist() == [[0, 0]]
+    assert result.source_drops.tolist() == [[10, 0]]
     assert result.outputs.edge_reservations.links.sum() == 0
 
 
@@ -217,12 +218,13 @@ def test_only_the_failed_reservation_share_drops_at_the_source():
     ]
 
 
-def test_nonreserving_count_requires_one_whole_unit_per_lsp():
+def test_more_lsps_than_units_still_carry_every_unit():
     net = Network(("s", "t"), (0,), (1,), (10,), (1,))
     mesh = ng.Mesh("gold", 16, ng.CentralizedTE("optimized"))
     result = _place(net, (Demand("web", 10, ng.Flow((0,), (1,)), mesh),))
-    assert result.delivered.tolist() == [[0]]
-    assert result.outputs.plan[0, 0].insufficient_resolution
+    assert result.delivered.tolist() == [[10]]
+    ((pair,),) = [plan.pairs for plan in result.outputs.plan[0]]
+    assert (pair.bandwidth, pair.tunnel_count, pair.tunnels_up) == (10, 16, 16)
 
 
 def test_shared_widest_bound_counts_the_only_lsp_once():
@@ -253,9 +255,7 @@ def test_overlapping_combined_tails_lay_the_common_set_once():
     assert result.outputs.loads.tolist() == [[[1, 0], [19, 0], [0, 0]]]
 
 
-def test_controlled_nonreserving_sets_do_not_design_against_one_another():
-    # An ordered setup would put one of the 8-unit asks on the direct detour.
-    # On the common entry state both sets choose the cheaper 10-unit trunk.
+def test_the_second_controlled_pair_goes_around_a_link_that_the_first_takes():
     net = Network(
         ("s", "m", "a", "z"),
         (0, 1, 1, 0, 0),
@@ -271,8 +271,8 @@ def test_controlled_nonreserving_sets_do_not_design_against_one_another():
             Demand("b", 8, ng.Flow((0,), (3,)), mesh),
         ),
     )
-    assert result.delivered.tolist() == [[5, 5]]
-    assert result.outputs.loads.tolist() == [[[10, 0], [5, 0], [5, 0], [0, 0], [0, 0]]]
+    assert result.delivered.tolist() == [[8, 8]]
+    assert result.outputs.loads.tolist() == [[[8, 0], [8, 0], [0, 0], [0, 0], [8, 0]]]
 
 
 def test_wide_shared_offer_is_not_passed_as_one_native_controlled_request():
@@ -502,9 +502,10 @@ def test_max_scale_searches_a_shared_mesh_pair():
         outputs=ng.Outputs(plan=True),
     )
     assert declared.scale == 1 and declared.best.delivered.tolist() == [[8, 8]]
-    assert (
-        len({plan.heads_with_capacity for plan in declared.best.outputs.plan[0]}) == 1
-    )
+    # Both demands use the 16 LSPs of the pair, so each has their whole plan.
+    first, second = declared.best.outputs.plan[0]
+    assert first == second
+    assert first.pairs == (ng.PairPlan(0, 1, 16, 16, 16, 16),)
 
 
 @pytest.mark.parametrize(
@@ -550,7 +551,9 @@ def test_unestablished_pool_keeps_its_logical_source_reading():
     mesh = ng.Mesh("m", 16, ng.CentralizedTE("optimized"))
     demand = Demand("d", 10, ng.Flow((0, 1), (2,)), mesh)
     p = ng_prepare(net, demands={"d": (demand,)}, units=UnitsSettings(1))
-    result = PlacementQuery("d").run(p, outputs=ng.Outputs(by_source=True))
+    result = PlacementQuery("d").run(
+        p, cases=(ng.Case(links=(0, 1)),), outputs=ng.Outputs(by_source=True)
+    )
     assert result.delivered.tolist() == [[0]]
     assert result.outputs.by_source.tolist() == [
         [(ng.SourceFlow(ng.PoolHead(0), None, 0, 0, 0, 0),)]
@@ -594,7 +597,10 @@ def test_equal_heads_of_a_wide_design_report_their_own_share():
     result = PlacementQuery("d").run(prep, outputs=ng.Outputs(plan=True))
     # Each offer of 2^62 - 1 splits into 2^61 for s0 and 2^61 - 1 for s1.
     for plan in result.outputs.plan[0]:
-        assert plan.design_by_head == ((0, 5 * (1 << 61)), (1, 5 * ((1 << 61) - 1)))
+        assert [(pair.head, pair.design_demand) for pair in plan.pairs] == [
+            (0, 5 * (1 << 61)),
+            (1, 5 * ((1 << 61) - 1)),
+        ]
         assert plan.design_demand == 5 * ask
 
 
@@ -657,7 +663,8 @@ def test_wide_design_reachability_respects_the_declared_support(count):
     result = query.run(prep, outputs=ng.Outputs(plan=True, forwarding=True))
     assert result.delivered.sum() == 9
     for plan in result.outputs.plan[0]:
-        assert dict(plan.design_by_head)[0] == count * ask
+        demand = {pair.head: pair.design_demand for pair in plan.pairs}
+        assert demand[0] == count * ask
 
 
 @pytest.mark.parametrize("names", [("m[2]", "m[10]", "t"), ("m[10]", "m[2]", "t")])

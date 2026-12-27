@@ -51,6 +51,7 @@ from ngraph.analysis.meshes import (
     bind_captured,
     controlled_plan,
     controlled_sets,
+    planned_loads,
     unassigned_units,
 )
 from ngraph.analysis.meshes import (
@@ -75,6 +76,7 @@ from ngraph.analysis.workers import (
 )
 from ngraph.model._typed_network import DirectedLink, SyntheticIngress
 from ngraph.model.demand import (
+    DistributedTE,
     ForwardingModel,
     Mesh,
     PinnedDAG,
@@ -586,8 +588,15 @@ class _CaseOffers:
         self.forecast = tuple(
             row.forwarding.traffic_matrix == "forecast" for row in roster.leaves
         )
+        kinds = {
+            (row.priority, forecast)
+            for row, forecast in zip(roster.leaves, self.forecast, strict=True)
+            if isinstance(row.forwarding, Mesh)
+        }
+        self.mixed = {p for p, forecast in kinds if (p, not forecast) in kinds}
+        """The priorities with LSPs laid for a forecast and LSPs laid for other demand."""
         # Admission control on paths laid for the same offer changes nothing.
-        self.controlled = all(
+        self.controlled = not self.mixed and all(
             row.forwarding.admission == "controlled"
             for row, forecast in zip(roster.leaves, self.forecast, strict=True)
             if forecast
@@ -684,6 +693,23 @@ class _CaseOffers:
     def _lay(self, bound, variant, outputs, item):
         """Compute the paths of one failure state, or return its failed evaluation."""
         job, work = item
+        # LSPs for a forecast do not change with the offer, so the others of a priority
+        # get what they leave. Here that makes them a priority of their own.
+        work = replace(
+            work,
+            groups=tuple(
+                part
+                for group, priority in zip(work.groups, work.priorities, strict=True)
+                for part in (
+                    [
+                        tuple(i for i in group if self.forecast[i] is forecast)
+                        for forecast in (True, False)
+                    ]
+                    if priority in self.mixed
+                    else [group]
+                )
+            ),
+        )
         planned = _compute_case(
             work,
             bound,
@@ -874,6 +900,8 @@ def _compute_case(
         for edge, units in work.taken.items():
             i = topology._edge_id_by_ref[edge]
             available[i] = max(available[i] - units, 0)
+    # What a controller may plan on: without the plans of older LSPs, whatever they carry.
+    plannable = available
     rows = roster.leaves
     demands = roster._demands
     active_demands = list(demands)
@@ -963,15 +991,21 @@ def _compute_case(
                             row.program.destinations,
                         ),
                     )
+            planned_rows = [
+                (rows[i].forwarding.name, paths[j].program)
+                for j, i in enumerate(group)
+                if j in paths and isinstance(rows[i].forwarding, Mesh)
+            ]
+            # Later priorities also find the plan of these LSPs taken, and not their traffic.
+            followed_plan = bool(planned_rows) and group_index + 1 < len(work.groups)
+            if planned_rows:
+                plannable = np.maximum(
+                    plannable - planned_loads(graph, planned_rows), 0
+                )
             requested = tuple(work.reference[i] for i in group)
-            endpoints = tuple(active_demands[i]._native_endpoints for i in group)
             mesh_batch = any(
                 isinstance(rows[i].forwarding, Mesh) and j not in paths
                 for j, i in enumerate(group)
-            ) and (
-                len(group) > 1
-                or isinstance(entries[group[0]][0].routing, ngc.DistributedTE)
-                or any(len(end) > 1 for end in endpoints[0])
             )
             cost_sources = cost_programs = False
             if outputs.cost_distribution:
@@ -990,6 +1024,7 @@ def _compute_case(
             )
             opts = ngc.OutputOptions(
                 edge_flows=lossy
+                or followed_plan
                 or (outputs.cost and bool(paths))
                 or outputs.edge_flows
                 or delay_sources
@@ -1001,6 +1036,7 @@ def _compute_case(
                 or delay_sources
                 or cost_sources,
                 program=lossy
+                or followed_plan
                 or outputs.forwarding
                 or outputs.plan
                 or cost_programs
@@ -1019,18 +1055,20 @@ def _compute_case(
                         policies, bound_demands, strict=True
                     )
                 )
-                sets, bindings = (
+                sets, bindings, specs, designs, asked = (
                     controlled_sets(
                         topology,
                         bound_rows,
                         bound_demands,
+                        requested,
                         mask,
+                        (available, unreserved, plannable),
                         marks,
                         job.mark_nodes,
                         frozenset(paths),
                     )
                     if any(isinstance(row.forwarding, Mesh) for row in bound_rows)
-                    else ({}, {})
+                    else ({}, {}, (), {}, {})
                 )
                 claims, ingresses = {}, []
                 for j, ((config, _, _), demand, allowed, ask) in enumerate(
@@ -1077,12 +1115,32 @@ def _compute_case(
                     graph,
                     claims,
                     lsp_sets=sets,
+                    designs=designs,
                     service=available,
                     reservable=unreserved,
+                    plannable=plannable,
                     outputs=opts,
                 )
-                available, unreserved = result.service, result.reservable
                 native_rows = tuple(result.rows.values())
+                if followed_plan:
+                    # The rows of meshes count with their plan, and others with their traffic.
+                    beside = available - result.service
+                    new = []
+                    for j, (i, row) in enumerate(zip(group, native_rows, strict=True)):
+                        mesh = rows[i].forwarding
+                        if isinstance(mesh, Mesh) and not isinstance(
+                            mesh.routing, DistributedTE
+                        ):
+                            assert row.edge_flows is not None
+                            beside = beside - row.edge_flows
+                            if j in bindings:
+                                new.append((mesh.name, row.program))
+                    plannable = np.maximum(
+                        plannable - planned_loads(graph, new) - beside, 0
+                    )
+                else:
+                    plannable = result.plannable
+                available, unreserved = result.service, result.reservable
                 if outputs.forwarding:
                     installed.append(
                         _CapturedPriority(
@@ -1093,7 +1151,6 @@ def _compute_case(
                             tuple(ingresses),
                         )
                     )
-                plans = result.lsp_plans if outputs.plan and bindings else {}
                 for j, (i, ask, row) in enumerate(
                     zip(group, requested, native_rows, strict=True)
                 ):
@@ -1113,7 +1170,13 @@ def _compute_case(
                             paths[j].plan
                             if j in paths
                             else controlled_plan(
-                                topology, row, bindings[j][0], plans, mesh
+                                topology,
+                                row,
+                                specs,
+                                asked,
+                                result,
+                                bindings[j][0],
+                                mesh,
                             )
                             if outputs.plan and isinstance(mesh, Mesh)
                             else None
@@ -1144,7 +1207,7 @@ def _compute_case(
                 )
 
             if mesh_batch:
-                draws, replays, carried, reserved = _place_mesh(
+                draws, replays, carried, reserved, plannable = _place_mesh(
                     topology,
                     tuple(rows[i] for i in group),
                     tuple(active_demands[i] for i in group),
@@ -1153,6 +1216,7 @@ def _compute_case(
                     mask,
                     available,
                     unreserved,
+                    plannable,
                     opts,
                     outputs,
                     as_replay,
@@ -1231,6 +1295,15 @@ def _compute_case(
                             carried[edge] += units
                 assert carried is not None
                 available = available - carried
+                beside = carried
+                if followed_plan:
+                    beside = np.zeros_like(available)
+                    for i, delivery in zip(group, delivered, strict=True):
+                        assert delivery.edge_flows is not None
+                        if not isinstance(rows[i].forwarding, Mesh):
+                            for edge, units in delivery.edge_flows:
+                                beside[edge] += units
+                plannable = np.maximum(plannable - beside, 0)
                 snapshot = (
                     available.copy()
                     if (lossy or len(group) > 1)

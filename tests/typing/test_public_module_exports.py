@@ -57,6 +57,7 @@ def test_public_module_exports_are_explicit_and_resolve_to_the_owned_types():
         "Tunnel",
         "TunnelFlow",
         "TunnelPlan",
+        "PairPlan",
         "Unavailable",
         "UnitRangeError",
         "WCMPController",

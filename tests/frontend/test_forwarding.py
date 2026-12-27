@@ -160,7 +160,7 @@ def test_effective_metrics_of_a_max_flow(costs):
 
 
 @pytest.mark.parametrize(
-    "allocation,expect", [("optimized", Fraction(93623, 8192)), ("equal", 4)]
+    "allocation,expect", [("optimized", Fraction(174767, 16384)), ("equal", 4)]
 )
 def test_counted_optimized_model_pools_combined_sources(allocation, expect):
     doc = _model(
@@ -180,7 +180,8 @@ def test_counted_optimized_model_pools_combined_sources(allocation, expect):
     )
     model = build_model(doc)
     analysis, study = _study(model)
-    # At q=2^-14, fourteen wide tunnels carry 163840, two narrow carry 23406.
+    # LSPs of 0.75 fit 13 times on the link of 10, and the other three take the link of 2.
+    # In units of 2^-14, equal shares fill that with 32768 at a total of 174767.
     assert study.value("delivered", 0) == [expect]
     if allocation == "optimized":
         assert analysis._prepared._topology.q == 2**-14
@@ -189,7 +190,7 @@ def test_counted_optimized_model_pools_combined_sources(allocation, expect):
             for ref in analysis.ingress
         } == {"S0", "S1"}
         assert loads_by_end(study, 0, model.links.rows(("a", "b"))) == (
-            [Fraction(11703, 8192), 10],
+            [2, Fraction(141999, 16384)],
             [0, 0],
         )
     else:

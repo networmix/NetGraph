@@ -74,15 +74,14 @@ def test_stock_backbone_fitted_amounts_survive_demand_and_node_renames():
             )
             assert actual.reference.tolist() == [15000] * 6
             if counted and not rename_nodes:
-                # After the cut, the independent layouts put two LSPs per
-                # affected row on the same 2,000-unit access link, two rows
-                # in each direction. 500 per LSP gives 8,000 on each set of
-                # sixteen. The realised split is not a general upper bound.
+                # After the cut, the access link of 2,000 units carries one LSP of
+                # 800 for two rows in each direction. The third LSP does not fit
+                # any more, so the others go around and every row keeps 12,800.
                 access = actual.outputs.edge_flows.links[1, :, 56].sum(axis=1)
                 assert {
                     pairs[row.demand]: access[i] for i, row in enumerate(actual.rows)
                 } == {
-                    item[0]: 1000 if i < 4 else 0
+                    item[0]: 800 if i < 4 else 0
                     for i, item in enumerate(fixture["demands"])
                 }
             measured.append(
@@ -95,7 +94,7 @@ def test_stock_backbone_fitted_amounts_survive_demand_and_node_renames():
         assert measured[0] == {
             demand[0]: (
                 12800,
-                (8000 if counted else 12000) if i < 4 else 12800,
+                12000 if i < 4 and not counted else 12800,
             )
             for i, demand in enumerate(fixture["demands"])
         }

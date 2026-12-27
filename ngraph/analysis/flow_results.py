@@ -203,18 +203,31 @@ class TunnelFlow:
 
 
 @dataclass(frozen=True, slots=True)
-class TunnelPlan:
-    """How the tunnels of one row were set up. Costs count physical links only."""
+class PairPlan:
+    """The tunnels of a mesh between one head and tail, for all the demands on them.
 
-    tunnels_per_head: int
-    design_demand: int | None
-    design_by_head: tuple[tuple[NodeRef, int], ...]
+    `bandwidth` is what they are planned with together, or reserve in a `distributed_te`
+    mesh. It is less than `design_demand` if some share fits on no path.
+    """
+
+    head: NodeRef
+    destination: int
+    design_demand: int
+    tunnel_count: int
+    tunnels_up: int
+    bandwidth: int
+
+
+@dataclass(frozen=True, slots=True)
+class TunnelPlan:
+    """How the tunnels that one row uses were set up, for all the demands on them.
+
+    Only `total_reserved_bandwidth` is the part of the row alone. Costs count physical links.
+    """
+
+    design_demand: int
+    pairs: tuple[PairPlan, ...]
     total_reserved_bandwidth: int
-    heads_with_capacity: tuple[NodeRef, ...] | None
-    insufficient_resolution: bool | None
-    max_fractional_bandwidth_per_tunnel: Fraction | None
-    max_bandwidth_per_tunnel: int | None
-    planned_bandwidth_per_tunnel: int | None
     total_planned_bandwidth: int | None
     total_tunnel_cost: int | None
     headroom_penalty: int | None

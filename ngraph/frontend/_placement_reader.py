@@ -18,6 +18,7 @@ from netlab_model import (
     Model,
     OutputRow,
     OutputUnavailable,
+    PairPlan,
     Request,
     Result,
     ResultStudy,
@@ -439,17 +440,19 @@ def _reading_values(bound, request, native, case_count, positions, first):
 
     def plan(row):
         return TunnelPlan(
-            row.tunnels_per_head,
-            float("inf") if row.design_demand is None else row.design_demand,
-            tuple((head(node), units) for node, units in row.design_by_head),
+            row.design_demand,
+            tuple(
+                PairPlan(
+                    head(pair.head),
+                    by_index[pair.destination],
+                    pair.design_demand,
+                    pair.tunnel_count,
+                    pair.tunnels_up,
+                    pair.bandwidth,
+                )
+                for pair in row.pairs
+            ),
             row.total_reserved_bandwidth,
-            None
-            if row.heads_with_capacity is None
-            else tuple(map(head, row.heads_with_capacity)),
-            row.insufficient_resolution,
-            row.max_fractional_bandwidth_per_tunnel,
-            row.max_bandwidth_per_tunnel,
-            row.planned_bandwidth_per_tunnel,
             row.total_planned_bandwidth,
             row.total_tunnel_cost,
             row.headroom_penalty,

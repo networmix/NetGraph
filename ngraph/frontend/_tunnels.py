@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from fractions import Fraction
 
 import numpy as np
-from netlab_model import Request, TopologyEdge, Tunnel, TunnelOffer, expected_loads
+from netlab_model import Request, TopologyEdge, Tunnel, TunnelOffer
 from numpy.typing import NDArray
 
 from ngraph._errors import InputError
@@ -38,15 +38,13 @@ def place_tunnels(
     request: Request,
     topology: Sequence[TopologyEdge],
     offers: Sequence[TunnelOffer],
-    installed: Sequence[Tunnel],
 ) -> tuple[Tunnel, ...]:
     """Compute the tunnels of a controller for all offers together.
 
     The result is that of a placement question on ``topology``, which holds the
     directions that the controller knows, with their metrics, capacities and loads.
-    A mesh gets the capacity that traffic of older priorities leaves. For an LSP of
-    an older mesh that stays as ``installed`` this is the measured load, and for one
-    that moves, what the offers will put on it.
+    The controllers of a priority plan on what is left by the plans of older meshes and by
+    the measured load of older traffic beside the meshes.
 
     As in an IGP, a link counts only if both of its directions are known. An offer of
     zero gets tunnels too, and an offer whose tail cannot be reached gets none. LSPs
@@ -56,7 +54,8 @@ def place_tunnels(
     names = dict(
         zip(cols.leaves.tolist(), request.model.nodes.address(cols.leaves), strict=True)
     )
-    nodes = {row: i for i, row in enumerate(names)}
+    rows = list(names)
+    nodes = {row: i for i, row in enumerate(rows)}
     links = {row: i for i, row in enumerate(cols.link_rows.tolist())}
     edges = {(edge.link, edge.from_): edge for edge in topology}
     unknown = tuple(
@@ -111,14 +110,14 @@ def place_tunnels(
             tuple(queries.values()),
             question="tunnels",
         )
-        older: dict[tuple[int, int], int | Fraction] = defaultdict(int)
-        """What the older meshes will put on a direction."""
+        planned: dict[tuple[int, int], Fraction] = defaultdict(Fraction)
+        """What the older meshes plan on a direction."""
         for priority, query in queries.items():
-            taken = older.copy()
+            taken = planned.copy()
             for edge in topology:
-                for loaded, mesh, rate in edge.loads:
-                    if loaded < priority and mesh is None:
-                        taken[edge.link, edge.from_] += rate
+                for loaded, rate in edge.loads:
+                    if loaded < priority:
+                        taken[edge.link, edge.from_] += Fraction(rate)
             answer = _place(
                 prepared,
                 query,
@@ -146,11 +145,13 @@ def place_tunnels(
                 for row, program in zip(result.rows, result.programs, strict=True)
             }
             for offer, demand in zip(groups[priority], demands[priority], strict=True):
-                placed[offer] = _tunnels(offer, programs[demand.id], cols.link_rows)
-            new = [row for offer in groups[priority] for row in placed[offer]]
-            loads = expected_loads(request, topology, groups[priority], installed, new)
-            for (_, *edge), rate in loads.items():
-                older[edge[0], edge[1]] += rate
+                program = programs[demand.id]
+                placed[offer] = _tunnels(offer, program, cols.link_rows)
+                for lsp in program.tunnels:
+                    for hop in lsp.hops or ():
+                        if isinstance(hop, DirectedLink):
+                            at = int(cols.link_rows[hop.link]), rows[hop.from_]
+                            planned[at] += lsp.planned_bandwidth * Fraction(prepared.q)
     except InputError as error:
         raise _placement_failure_error(request, error) from error
     return tuple(tunnel for offer in offers for tunnel in placed[offer])

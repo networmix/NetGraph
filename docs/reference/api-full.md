@@ -245,23 +245,35 @@ What one tunnel was assigned, delivered and lost.
 
 ### ngraph.TunnelPlan
 
-How the tunnels of one row were set up. Costs count physical links only.
+How the tunnels that one row uses were set up, for all the demands on them.
+
+Only `total_reserved_bandwidth` is the part of the row alone. Costs count physical links.
 
 **Attributes:**
 
-- `tunnels_per_head` (int)
-- `design_demand` (int | None)
-- `design_by_head` (tuple[tuple[NodeRef, int], ...])
+- `design_demand` (int)
+- `pairs` (tuple[PairPlan, ...])
 - `total_reserved_bandwidth` (int)
-- `heads_with_capacity` (tuple[NodeRef, ...] | None)
-- `insufficient_resolution` (bool | None)
-- `max_fractional_bandwidth_per_tunnel` (Fraction | None)
-- `max_bandwidth_per_tunnel` (int | None)
-- `planned_bandwidth_per_tunnel` (int | None)
 - `total_planned_bandwidth` (int | None)
 - `total_tunnel_cost` (int | None)
 - `headroom_penalty` (int | None)
 - `max_lossless_offer` (int | None)
+
+### ngraph.PairPlan
+
+The tunnels of a mesh between one head and tail, for all the demands on them.
+
+`bandwidth` is what they are planned with together, or reserve in a `distributed_te`
+mesh. It is less than `design_demand` if some share fits on no path.
+
+**Attributes:**
+
+- `head` (NodeRef)
+- `destination` (int)
+- `design_demand` (int)
+- `tunnel_count` (int)
+- `tunnels_up` (int)
+- `bandwidth` (int)
 
 ### ngraph.Unavailable
 
@@ -671,15 +683,14 @@ The version of the loaded NetGraph package, a string.
 
 ### ngraph.frontend.place_tunnels
 
-`place_tunnels(request: netlab_model.Request, topology: collections.abc.Sequence[netlab_model.TopologyEdge], offers: collections.abc.Sequence[netlab_model.TunnelOffer], installed: collections.abc.Sequence[netlab_model.Tunnel]) -> tuple[netlab_model.Tunnel, ...]`
+`place_tunnels(request: netlab_model.Request, topology: collections.abc.Sequence[netlab_model.TopologyEdge], offers: collections.abc.Sequence[netlab_model.TunnelOffer]) -> tuple[netlab_model.Tunnel, ...]`
 
 Compute the tunnels of a controller for all offers together.
 
 The result is that of a placement question on ``topology``, which holds the
 directions that the controller knows, with their metrics, capacities and loads.
-A mesh gets the capacity that traffic of older priorities leaves. For an LSP of
-an older mesh that stays as ``installed`` this is the measured load, and for one
-that moves, what the offers will put on it.
+The controllers of a priority plan on what is left by the plans of older meshes and by
+the measured load of older traffic beside the meshes.
 
 As in an IGP, a link counts only if both of its directions are known. An offer of
 zero gets tunnels too, and an offer whose tail cannot be reached gets none. LSPs

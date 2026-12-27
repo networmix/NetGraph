@@ -14,12 +14,17 @@ from netlab_model import address_order, lsp_units
 from ngraph._errors import InputError, InputPath, UnitRangeError
 from ngraph.analysis._table_replay import shares
 from ngraph.analysis.demands import materialize_config, mesh_pairs, named_routes
-from ngraph.analysis.flow_results import Program, Tunnel
+from ngraph.analysis.flow_results import Program, Tunnel, TunnelPlan
 from ngraph.analysis.last_resort import te_config
-from ngraph.analysis.placement_values import _Draw, _plan, _program
+from ngraph.analysis.placement_values import (
+    _Draw,
+    _plan,
+    _program,
+    synthetic_cost,
+)
 from ngraph.analysis.states import native_forwarding
 from ngraph.analysis.units import split_units
-from ngraph.model._typed_network import DirectedLink, SyntheticIngress
+from ngraph.model._typed_network import SyntheticIngress
 from ngraph.model.demand import DistributedTE, Mesh
 from ngraph.results import Termination
 from ngraph.utils.values import LIMIT
@@ -611,14 +616,19 @@ def _sets(topology, rows, demands, marks, laid):
         for group in choices[i]:
             for key in group:
                 members[key].append(i)
-    order = sorted(
-        members,
-        key=lambda key: (
-            tuple(sorted(address_order(topology._public_names[i]) for i in key[1])),
-            address_order(topology._public_names[key[2]]),
-            address_order(key[0]),
-        ),
-    )
+
+    def turn(key):
+        """The LSPs of controllers are laid by mesh, head and tail, others by head and tail."""
+        name, heads, tail = key
+        ends = (
+            tuple(sorted(address_order(topology._public_names[i]) for i in heads)),
+            address_order(topology._public_names[tail]),
+        )
+        mesh = address_order(name)
+        reserving = isinstance(declarations[name][1].config.routing, ngc.DistributedTE)
+        return (0, *ends, mesh) if reserving else (1, mesh, *ends)
+
+    order = sorted(members, key=turn)
     sets = {}
     names = {}
     for key in order:
@@ -647,11 +657,22 @@ def _sets(topology, rows, demands, marks, laid):
 
 
 def controlled_sets(
-    topology, rows, demands, mask, marks, marked_nodes, laid=frozenset()
+    topology,
+    rows,
+    demands,
+    asks,
+    mask,
+    capacities,
+    marks,
+    marked_nodes,
+    laid=frozenset(),
 ):
     """Bind the physical sets and ingress alternatives of one native priority.
 
-    `laid` positions already have their LSPs and need no set.
+    `laid` positions already have their LSPs and need no set. `designs` holds what a
+    controller plans for if some row has several tails: it then plans every row once.
+    Admission may still use the LSPs to the other tails, which are laid for no demand.
+    `asked` is what the rows ask of each set, without a choice among tails.
     """
     graph = topology.graph
     specs, choices = _sets(topology, rows, demands, marks, laid)
@@ -676,6 +697,41 @@ def controlled_sets(
         for i, ref in enumerate(topology.edge_refs):
             if isinstance(ref, SyntheticIngress):
                 ingress_by_head[int(graph.edge_sources()[i])].append(i)
+    asked = dict.fromkeys(ranks.values(), 0)
+    for i, groups in choices.items():
+        for group, units in zip(groups, split_units(asks[i], len(groups)), strict=True):
+            for key in group:
+                asked[ranks[key]] += units
+    designs = {}
+    if any(len(group) > 1 for groups in choices.values() for group in groups):
+        restrictions = tuple(demand._restrictions for demand in demands)
+        set_masks = _set_masks(topology, mask, specs, restrictions)
+        everything = np.ones(graph.num_edges(), dtype=np.int64)
+        # Admission divides a row among those of its heads that reach a tail.
+        reached = {
+            key
+            for key, spec in specs.items()
+            if _widest(graph, set_masks[key], everything, (spec.head,), {spec.tail})
+        }
+        allocations = _allocations(
+            topology,
+            specs,
+            {
+                i: live
+                for i, groups in choices.items()
+                if (live := [g for g in groups if not reached.isdisjoint(g)])
+            },
+            asks,
+            set_masks,
+            capacities,
+            marks,
+            marked_nodes,
+        )
+        designs = {
+            ranks[key]: min(sum(units.values()), LIMIT - 1)
+            for key, units in allocations.items()
+            if not specs[key].reserving
+        }
     bindings = {}
     for j, groups in choices.items():
         allowed = {
@@ -692,7 +748,7 @@ def controlled_sets(
             )
         )
         bindings[j] = allowed, ingress
-    return sets, bindings
+    return sets, bindings, tuple(specs.values()), designs, asked
 
 
 def _set_masks(topology, mask, sets, restrictions):
@@ -746,6 +802,32 @@ def _native_setup(spec, ledger, mask, amount, reserve):
         owner.remove()
 
 
+def _lay(topology, sets, allocations, masks, available, plannable):
+    """Lay the LSPs of all controllers of a priority together, and return what they leave."""
+    keys = [key for key, spec in sets.items() if not spec.reserving]
+    if not keys:
+        return {}, plannable.copy()
+    amounts = [sum(allocations[key].values()) for key in keys]
+    placed = native_forwarding(
+        ngc.place_lsp_sets,
+        topology.graph,
+        {
+            i: ngc.LspSet(
+                sets[key].head,
+                sets[key].tail,
+                sets[key].config.routing,
+                eligibility=masks[key],
+            )
+            for i, key in enumerate(keys)
+        },
+        # A share of a wider design is wider than every link too.
+        {i: min(amount, LIMIT - 1) for i, amount in enumerate(amounts)},
+        service=available,
+        plannable=plannable,
+    )
+    return dict(zip(keys, placed.sets.values(), strict=True)), placed.plannable.copy()
+
+
 def _attributed(
     topology,
     sets,
@@ -768,9 +850,10 @@ def _attributed(
         remaining = list(amounts)
         entry_groups = [[] for _ in amounts]
         entry_id = max(next_entry[i] for i in spec.rows)
-        design = _plan(topology, native.plan, native.program) if want_plan else None
+        design = None
+        if want_plan:
+            design = _plan(topology, native.plan, spec, sum(amounts), native.program)
         total_reserved = [0] * len(amounts)
-        total_planned = [0] * len(amounts)
         paths = native.program.tunnels
         # A reserving LSP without a path keeps its share, which waits at the head.
         takes_part = [spec.reserving or path.edges is not None for path in paths]
@@ -795,7 +878,6 @@ def _attributed(
             for j, (i, units) in enumerate(zip(spec.rows, parts, strict=True)):
                 remaining[j] -= units
                 total_reserved[j] += reserved[j]
-                total_planned[j] += planned[j]
                 if reserved[j]:
                     if holds[i] is None:
                         holds[i] = np.zeros(graph.num_edges(), dtype=np.int64)
@@ -821,7 +903,6 @@ def _attributed(
                     )
                 )
             entry_id += 1
-        costs = _claims(0 if design is None else design.total_tunnel_cost or 0, amounts)
         for j, i in enumerate(spec.rows):
             next_entry[i] = entry_id
             if remaining[j]:
@@ -829,93 +910,50 @@ def _attributed(
             per_row[i].append(tuple(entry_groups[j]))
             if design is not None:
                 plans[i].append(
-                    replace(
-                        design,
-                        design_demand=amounts[j],
-                        design_by_head=tuple(
-                            (node, amounts[j]) for node, _ in design.design_by_head
-                        ),
-                        total_reserved_bandwidth=total_reserved[j],
-                        total_planned_bandwidth=None
-                        if design.total_planned_bandwidth is None
-                        else total_planned[j],
-                        total_tunnel_cost=None
-                        if design.total_tunnel_cost is None
-                        else costs[j],
-                    )
+                    replace(design, total_reserved_bandwidth=total_reserved[j])
                 )
     return per_row, plans, pending, holds
 
 
 def _merge_plans(plans):
-    if not plans:
-        return None
-    if len(plans) == 1:
-        return plans[0]
-    first = plans[0]
-    if any(plan.tunnels_per_head != first.tunnels_per_head for plan in plans):
-        return None
-    design = defaultdict(int)
-    for plan in plans:
-        for head, amount in plan.design_by_head:
-            design[head] += amount
+    """One plan for all the LSP sets that a row uses."""
 
-    def add(name):
+    def total(name):
         values = tuple(getattr(plan, name) for plan in plans)
-        return None if any(value is None for value in values) else sum(values)
+        return None if None in values else sum(values)
 
-    def common(name):
-        value = getattr(first, name)
-        return value if all(getattr(plan, name) == value for plan in plans) else None
-
-    return replace(
-        first,
-        design_demand=add("design_demand"),
-        design_by_head=tuple(design.items()),
-        heads_with_capacity=None
-        if first.heads_with_capacity is None
-        else tuple(
-            dict.fromkeys(
-                head for plan in plans for head in plan.heads_with_capacity or ()
-            )
-        ),
-        insufficient_resolution=(
-            None
-            if first.insufficient_resolution is None
-            else any(plan.insufficient_resolution for plan in plans)
-        ),
-        total_reserved_bandwidth=add("total_reserved_bandwidth"),
-        max_fractional_bandwidth_per_tunnel=common(
-            "max_fractional_bandwidth_per_tunnel"
-        ),
-        max_bandwidth_per_tunnel=common("max_bandwidth_per_tunnel"),
-        planned_bandwidth_per_tunnel=common("planned_bandwidth_per_tunnel"),
-        total_planned_bandwidth=add("total_planned_bandwidth"),
-        total_tunnel_cost=add("total_tunnel_cost"),
-        headroom_penalty=add("headroom_penalty"),
-        max_lossless_offer=add("max_lossless_offer"),
+    if len(plans) < 2:
+        return plans[0] if plans else None
+    return TunnelPlan(
+        design_demand=sum(plan.design_demand for plan in plans),
+        pairs=tuple(pair for plan in plans for pair in plan.pairs),
+        total_reserved_bandwidth=sum(plan.total_reserved_bandwidth for plan in plans),
+        total_planned_bandwidth=total("total_planned_bandwidth"),
+        total_tunnel_cost=total("total_tunnel_cost"),
+        headroom_penalty=total("headroom_penalty"),
+        max_lossless_offer=total("max_lossless_offer"),
     )
 
 
-def controlled_plan(topology, row, bindings, plans, mesh):
-    """Project native plan metadata and the claim's attribution without new setup."""
-    set_ids = sorted({rank for ranks in bindings.values() for rank in ranks})
-    values = [_plan(topology, plans[rank], None) for rank in set_ids]
-    plan = _merge_plans(values)
+def controlled_plan(topology, row, specs, asked, captured, bindings, mesh):
+    """The plan of the LSP sets that one claim of a controlled priority uses."""
+
+    def set_plan(rank):
+        native = captured.lsp_plans[rank]
+        # Core plans for the heads that reach the tail.
+        demand = int(native.design_demand) if native.by_head else asked[rank]
+        return _plan(topology, native, specs[rank], demand, None)
+
+    ranks = {rank for ranks in bindings.values() for rank in ranks}
+    plan = _merge_plans([set_plan(rank) for rank in sorted(ranks)])
     if plan is None:
         return None
-    physical_cost = plan.total_tunnel_cost
-    if physical_cost is not None and row.program is not None:
-        costs = topology.graph.edge_costs()
-        physical_cost -= sum(
-            int(costs[edge])
-            for tunnel in row.program.tunnels
-            for edge in tunnel.edges or ()
-            if not isinstance(topology.edge_refs[edge], DirectedLink)
-        )
+    cost = plan.total_tunnel_cost
+    if cost is not None and row.program is not None:
+        cost -= synthetic_cost(topology, row.program)
     return replace(
         plan,
-        total_tunnel_cost=physical_cost,
+        total_tunnel_cost=cost,
         total_reserved_bandwidth=(
             sum(int(flow.assigned) for flow in row.by_tunnel)
             if isinstance(mesh.routing, DistributedTE)
@@ -924,44 +962,41 @@ def controlled_plan(topology, row, bindings, plans, mesh):
     )
 
 
-def place(
-    topology,
-    rows,
-    demands,
-    entries,
-    asks,
-    mask,
-    available,
-    unreserved,
-    opts,
-    outputs,
-    as_replay,
-    remove_policies,
-    *,
-    keep_holds,
-    marks=None,
-    marked_nodes=(),
-    laid=frozenset(),
-    paths_only=False,
-):
-    """Install the uncontrolled offers of one priority.
+def planned_loads(graph, rows):
+    """What controllers planned on every link for LSPs, from (mesh, program) of their rows.
 
-    `laid` positions already have their LSPs, so they are placed like ordinary rows.
-    `paths_only` is for a caller that needs no more than the LSPs. The rows are then
-    all of meshes, and they count as delivered: sharing a full link may not settle.
+    Rows that share LSPs each have the whole plan of them, which counts once.
+    """
+    loads = np.zeros(graph.num_edges(), dtype=np.int64)
+    done = set()
+    for mesh, program in rows:
+        found = set()
+        for lsp in program.tunnels:
+            key = mesh, lsp.head, lsp.destination
+            if lsp.edges is None or key in done:
+                continue
+            found.add(key)
+            for edge in lsp.edges:
+                loads[edge] += lsp.planned_bandwidth
+        done |= found
+    return loads
+
+
+def _allocations(
+    topology, sets, choices, asks, set_masks, capacities, marks, marked_nodes
+):
+    """Divide what is asked among the LSP sets, as units by set and row.
+
+    A row with a choice of tails gets the best one that can fit it, and others for the rest.
+    `capacities` are those for traffic, for reservations and for the plans of controllers.
     """
     graph = topology.graph
-    sets, choices = _sets(topology, rows, demands, marks, laid)
-    restrictions = tuple(demand._restrictions for demand in demands)
-    set_masks = _set_masks(topology, mask, sets, restrictions)
-    row_masks = tuple(
-        topology._routing_mask(eligible, *excluded)
-        for (_, eligible, _), excluded in zip(entries, restrictions, strict=True)
-    )
-    ordinary = [i for i in range(len(rows)) if i not in choices]
-    plans_around_mesh = bool(ordinary) and any(
-        not spec.reserving for spec in sets.values()
-    )
+    available, unreserved, plannable = capacities
+    # A controller plans on what the plans of older priorities leave.
+    planning = {
+        True: ((available, unreserved), np.minimum(available, unreserved)),
+        False: ((plannable, plannable), plannable),
+    }
     marked_tails = {topology._public_nodes[node] for node in marked_nodes}
     marked_edges = None if marks is None else ~marks.edge_allowed()
     clear_masks = {}
@@ -975,7 +1010,8 @@ def place(
         cache_key = key, amount, clear
         if cache_key not in probes:
             eligible = set_masks[key] if not clear else clear_masks[key]
-            entry = ngc.FlowLedger(graph, available, reservation_baseline=unreserved)
+            (service, reservable), _ = planning[sets[key].reserving]
+            entry = ngc.FlowLedger(graph, service, reservation_baseline=reservable)
             _, result = _native_setup(sets[key], entry, eligible, amount, False)
             # A set already has one absorbing tail. Its address contributes
             # exactly one mark per delivered unit, without changing its layout.
@@ -1012,13 +1048,12 @@ def place(
                 * _widest(
                     graph,
                     eligible,
-                    np.minimum(available, unreserved) if spec.reserving else available,
+                    planning[spec.reserving][1],
                     (spec.head,),
                     {spec.tail},
                 ),
             )
-            # At a fixed count a design that is too large may install no
-            # tunnel at all. Find a design the clear set can actually carry.
+            # Find the largest design that the clear set carries whole.
             low = 0
             while low < high:
                 amount = (low + high + 1) // 2
@@ -1035,110 +1070,164 @@ def place(
         else None
     )
 
-    def allocation():
-        allocations = {key: {} for key in sets}
-        if limits is not None:
-            # Combined destinations remain one claim. Prefer a tail that can
-            # fit the outstanding share, otherwise spill to the remaining tails.
-            entry = ngc.FlowLedger(graph, available, reservation_baseline=unreserved)
-            for key, spec in sets.items():
-                routing = spec.config.routing
-                limit = routing.tunnel_count.per_head * _widest(
-                    graph,
-                    set_masks[key],
-                    np.minimum(available, unreserved) if spec.reserving else available,
-                    (spec.head,),
-                    {spec.tail},
-                )
-                if limit:
-                    owner = ngc.FlowPolicy(
-                        entry,
-                        (spec.head,),
-                        (spec.tail,),
-                        ngc.FlowPolicyConfig(
-                            routing=ngc.CentralizedTE(
-                                source_allocation=ngc.SourceAllocation.OPTIMIZED,
-                                support=routing.support
-                                if isinstance(routing, ngc.CentralizedTE)
-                                else None,
-                            )
-                        ),
-                        set_masks[key],
-                    )
-                    limit = min(limit, owner.evaluate(float("inf")).delivered)
-                    owner.remove()
-                limits[key] = limit
-        free = None if limits is None else limits.copy()
-        requests = [
-            (i, group, units)
-            for i, asked in enumerate(asks)
-            if i in choices
-            for group, units in zip(
-                choices[i], split_units(asked, len(choices[i])), strict=True
+    allocations = {key: {} for key in sets}
+    if limits is not None:
+        # Combined destinations remain one claim. Prefer a tail that can
+        # fit the outstanding share, otherwise spill to the remaining tails.
+        entries = {
+            kind: ngc.FlowLedger(graph, service, reservation_baseline=reservable)
+            for kind, ((service, reservable), _) in planning.items()
+        }
+        for key, spec in sets.items():
+            routing = spec.config.routing
+            limit = routing.tunnel_count.per_head * _widest(
+                graph,
+                set_masks[key],
+                planning[spec.reserving][1],
+                (spec.head,),
+                {spec.tail},
             )
-        ]
-        for i, group, rest in sorted(requests, key=lambda row: len(row[1])):
-            if len(group) == 1:
-                allocations[group[0]][i] = rest
-                if free is not None:
-                    free[group[0]] -= rest
-                continue
-            assert free is not None and limits is not None
-            candidates = sorted(group, key=lambda key: -free[key])
-            if marks is not None or any(key[2] in marked_tails for key in group):
-                samples = [probe(key, min(rest, max(0, free[key]))) for key in group]
-                if any(crossings for _, crossings, _ in samples):
-                    clear_offers = {}
-                    protected = {}
-                    for key in candidates:
-                        booked = limits[key] - free[key]
-                        units = min(rest, max(0, clear_capacity(key) - booked))
-                        if units:
-                            _, _, cost = probe(key, units, clear=True)
-                            clear_offers[key] = (Fraction(cost, units), units)
-                    for key in sorted(
-                        clear_offers, key=lambda k, offers=clear_offers: offers[k][0]
-                    ):
-                        _, maximum = clear_offers[key]
-                        units = min(rest, maximum)
-                        if not units:
-                            break
-                        allocations[key][i] = units
-                        free[key] -= units
-                        rest -= units
-                        _, _, cost = probe(key, units, clear=True)
-                        protected[key] = units, cost
-
-                    def spill_score(key, protected=protected, rest=rest):
-                        clear_units, clear_cost = protected.get(key, (0, 0))
-                        units = min(rest, max(0, free[key]))
-                        delivered, crossings, cost = probe(key, clear_units + units)
-                        extra = delivered - clear_units
-                        if not units or extra <= 0:
-                            return True, Fraction(), Fraction()
-                        return (
-                            False,
-                            Fraction(crossings, extra),
-                            Fraction(cost - clear_cost, extra),
+            if limit:
+                owner = ngc.FlowPolicy(
+                    entries[spec.reserving],
+                    (spec.head,),
+                    (spec.tail,),
+                    ngc.FlowPolicyConfig(
+                        routing=ngc.CentralizedTE(
+                            source_allocation=ngc.SourceAllocation.OPTIMIZED,
+                            support=routing.support
+                            if isinstance(routing, ngc.CentralizedTE)
+                            else None,
                         )
+                    ),
+                    set_masks[key],
+                )
+                limit = min(limit, owner.evaluate(float("inf")).delivered)
+                owner.remove()
+            limits[key] = limit
+    free = None if limits is None else limits.copy()
+    requests = [
+        (i, group, units)
+        for i, asked in enumerate(asks)
+        if i in choices
+        for group, units in zip(
+            choices[i], split_units(asked, len(choices[i])), strict=True
+        )
+    ]
+    for i, group, rest in sorted(requests, key=lambda row: len(row[1])):
+        if len(group) == 1:
+            allocations[group[0]][i] = rest
+            if free is not None:
+                free[group[0]] -= rest
+            continue
+        assert free is not None and limits is not None
+        candidates = sorted(group, key=lambda key: -free[key])
+        if marks is not None or any(key[2] in marked_tails for key in group):
+            samples = [probe(key, min(rest, max(0, free[key]))) for key in group]
+            if any(crossings for _, crossings, _ in samples):
+                clear_offers = {}
+                protected = {}
+                for key in candidates:
+                    booked = limits[key] - free[key]
+                    units = min(rest, max(0, clear_capacity(key) - booked))
+                    if units:
+                        _, _, cost = probe(key, units, clear=True)
+                        clear_offers[key] = (Fraction(cost, units), units)
+                for key in sorted(
+                    clear_offers, key=lambda k, offers=clear_offers: offers[k][0]
+                ):
+                    _, maximum = clear_offers[key]
+                    units = min(rest, maximum)
+                    if not units:
+                        break
+                    allocations[key][i] = units
+                    free[key] -= units
+                    rest -= units
+                    _, _, cost = probe(key, units, clear=True)
+                    protected[key] = units, cost
 
-                    candidates.sort(key=spill_score)
-            for key in candidates:
-                units = min(rest, max(0, free[key]))
-                allocations[key][i] = allocations[key].get(i, 0) + units
-                free[key] -= units
-                rest -= units
-            allocations[candidates[0]][i] += rest
-            free[candidates[0]] -= rest
-        return allocations
+                def spill_score(key, protected=protected, rest=rest):
+                    clear_units, clear_cost = protected.get(key, (0, 0))
+                    units = min(rest, max(0, free[key]))
+                    delivered, crossings, cost = probe(key, clear_units + units)
+                    extra = delivered - clear_units
+                    if not units or extra <= 0:
+                        return True, Fraction(), Fraction()
+                    return (
+                        False,
+                        Fraction(crossings, extra),
+                        Fraction(cost - clear_cost, extra),
+                    )
+
+                candidates.sort(key=spill_score)
+        for key in candidates:
+            units = min(rest, max(0, free[key]))
+            allocations[key][i] = allocations[key].get(i, 0) + units
+            free[key] -= units
+            rest -= units
+        allocations[candidates[0]][i] += rest
+        free[candidates[0]] -= rest
+    return allocations
+
+
+def place(
+    topology,
+    rows,
+    demands,
+    entries,
+    asks,
+    mask,
+    available,
+    unreserved,
+    plannable,
+    opts,
+    outputs,
+    as_replay,
+    remove_policies,
+    *,
+    keep_holds,
+    marks=None,
+    marked_nodes=(),
+    laid=frozenset(),
+    paths_only=False,
+):
+    """Install the uncontrolled offers of one priority.
+
+    `laid` positions already have their LSPs, so they are placed like ordinary rows.
+    `paths_only` is for a caller that needs no more than the LSPs. The rows are then
+    all of meshes, and they count as delivered: sharing a full link may not settle.
+    """
+    graph = topology.graph
+    sets, choices = _sets(topology, rows, demands, marks, laid)
+    restrictions = tuple(demand._restrictions for demand in demands)
+    set_masks = _set_masks(topology, mask, sets, restrictions)
+    row_masks = tuple(
+        topology._routing_mask(eligible, *excluded)
+        for (_, eligible, _), excluded in zip(entries, restrictions, strict=True)
+    )
+    ordinary = [i for i in range(len(rows)) if i not in choices]
+    plans_around_mesh = bool(ordinary) and any(
+        not spec.reserving for spec in sets.values()
+    )
+    allocations = _allocations(
+        topology,
+        sets,
+        choices,
+        asks,
+        set_masks,
+        (available, unreserved, plannable),
+        marks,
+        marked_nodes,
+    )
 
     def install():
-        entry = ngc.FlowLedger(graph, available, reservation_baseline=unreserved)
         ledger = ngc.FlowLedger(graph, available, reservation_baseline=unreserved)
         owners = []
         try:
-            allocations = allocation()
-            setup = {}
+            planned, left = _lay(
+                topology, sets, allocations, set_masks, available, plannable
+            )
+            setup = dict(planned)
             for key, spec in sets.items():
                 amount = sum(allocations[key].values())
                 if spec.reserving and amount >= LIMIT:
@@ -1161,22 +1250,10 @@ def place(
                         amount,
                     )
                 if spec.reserving:
-                    owner, native = _native_setup(
+                    owner, setup[key] = _native_setup(
                         spec, ledger, set_masks[key], amount, True
                     )
                     owners.append(owner)
-                else:
-                    # The widest possible layout is already reached below
-                    # the native scalar bound. Split a wider original offer
-                    # over that layout at attribution time.
-                    _, native = _native_setup(
-                        spec,
-                        entry,
-                        set_masks[key],
-                        min(amount, LIMIT - 1),
-                        False,
-                    )
-                setup[key] = native
             fragments, plans, pending, holds = _attributed(
                 topology,
                 sets,
@@ -1225,7 +1302,7 @@ def place(
             if plans_around_mesh:
                 # Account for the mesh traffic without turning distributed plans into reservations.
                 # The final lossy delivery still shares links across all rows.
-                left = available.copy()
+                around = available.copy()
                 for reading in deliver(
                     topology,
                     tuple(mesh_programs.values()),
@@ -1235,9 +1312,9 @@ def place(
                     (),
                 ):
                     for edge, units in reading.edge_flows:
-                        left[edge] -= units
+                        around[edge] -= units
                 ordinary_ledger = ngc.FlowLedger(
-                    graph, left, reservation_baseline=ledger.unreserved()
+                    graph, around, reservation_baseline=ledger.unreserved()
                 )
             normal = {}
             for i in ordinary:
@@ -1268,15 +1345,21 @@ def place(
                 plans,
                 holds,
                 ledger.reserved() if keep_holds else None,
+                left,
             )
         finally:
             remove_policies(owners)
 
-    replays, results, normal, plans, holds, reserved = install()
+    replays, results, normal, plans, holds, reserved, left = install()
+    # `left` lacks the plans of the rows that a controller planned, now or for a forecast.
+    planned = {i for spec in sets.values() if not spec.reserving for i in spec.rows}
+    planned |= {i for i in laid if isinstance(rows[i].forwarding, Mesh)}
     carried = np.zeros_like(available)
-    for result in results:
+    for i, result in enumerate(results):
         for edge, units in result.edge_flows:
             carried[edge] += units
+            if i not in planned:
+                left[edge] -= units
     snapshot = available - carried
     draws = []
     for i, result in enumerate(results):
@@ -1297,4 +1380,4 @@ def place(
                 mesh_program=replays[i].program if i in choices else None,
             )
         )
-    return draws, tuple(replays), carried, reserved
+    return draws, tuple(replays), carried, reserved, np.maximum(left, 0)

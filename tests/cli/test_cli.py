@@ -350,8 +350,9 @@ questions:
         assert reading["edge_flows"] == {"ab": {"A": offer, "B": 0}}
         plan = row["result"]["plan"]
         assert plan["design_demand_units"] == offer
-        assert plan["tunnels_per_head"] == 2
-        assert plan["planned_bandwidth_per_tunnel_units"] == (offer + 1) // 2
+        (pair,) = plan["pairs"]
+        assert (pair["tunnel_count"], pair["tunnels_up"]) == (2, 2)
+        assert pair["bandwidth_units"] == pair["design_demand_units"] == offer
 
 
 def test_inspect_shows_resolved_equipment_and_hierarchy(capsys):

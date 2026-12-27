@@ -172,8 +172,8 @@ def test_pool_owner_counts_unpooled_rows_before_it():
     assert [row.demand for row in placed.rows] == ["single", "first", "second"]
     # The placement shares one optimized pair.
     assert set(placed.ingress) == {ng.SyntheticIngress(1, source) for source in (0, 1)}
-    assert [plan.heads_with_capacity for plan in placed.outputs.plan[0]] == [
-        (3,),
-        (ng.PoolHead(1),),
-        (ng.PoolHead(1),),
+    assert [[pair.head for pair in plan.pairs] for plan in placed.outputs.plan[0]] == [
+        [3],
+        [ng.PoolHead(1)],
+        [ng.PoolHead(1)],
     ]

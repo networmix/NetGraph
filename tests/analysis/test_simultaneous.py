@@ -364,7 +364,8 @@ def test_explicitly_uncontrolled_tunnel_setup_keeps_its_holds(routing, held):
         prep, outputs=ng.Outputs(edge_reservations=True, plan=True)
     )
     assert result.delivered.tolist() == [[10, 6]]
-    assert result.outputs.plan[0, 0].tunnels_per_head == 2
+    (pair,) = result.outputs.plan[0, 0].pairs
+    assert (pair.bandwidth, pair.tunnel_count, pair.tunnels_up) == (12, 2, 2)
     from tests.prepared import direction_name
 
     holds = result.outputs.edge_reservations.links[0, 0]

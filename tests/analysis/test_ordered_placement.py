@@ -247,8 +247,8 @@ def test_mixed_models_same_endpoints_keep_separate_native_owners():
         ),
     )
     assert [row.id for row in state.rows] == ["d1|0", "d2|0", "d3|0"]
-    assert [row.result.delivered for row in state.rows] == [5, 0, 5]
-    assert state.rows[1].result.plan.insufficient_resolution
+    # d1 leaves 2 and 3 units on the two ways. The LSPs of d2 take them one by one.
+    assert [row.result.delivered for row in state.rows] == [5, 4, 1]
     assert state.totals.delivered_units == 10
 
 

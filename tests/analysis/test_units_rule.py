@@ -524,9 +524,7 @@ def test_declared_heads_times_tunnels_avoid_zero_delivery_at_small_target():
         )
     )
     ds = (
-        Demand(
-            "d", 1000, Flow(tuple(range(1, 13)), (13,)), forwarding=declared(config)
-        ),
+        Demand("d", 10, Flow(tuple(range(1, 13)), (13,)), forwarding=declared(config)),
     )
     p = prepare(net, demands={"d": ds}, units=UnitsSettings(precision=0.1))
     r = p.units_report
