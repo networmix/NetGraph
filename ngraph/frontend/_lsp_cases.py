@@ -3,7 +3,9 @@
 from contextvars import ContextVar
 from dataclasses import replace
 from fractions import Fraction
+from functools import partial
 from itertools import chain
+from threading import Lock
 
 import netgraph_core as ngc
 import netlab_model as nm
@@ -20,11 +22,13 @@ from ngraph.analysis.placement import (
 )
 from ngraph.analysis.placement_values import _Draw, _Evaluation, _publish
 from ngraph.analysis.states import _LossIteration
+from ngraph.analysis.units import required_units
 from ngraph.frontend import _load_selection
 from ngraph.frontend import _placement_reader as reader
+from ngraph.frontend._controller import _prepare_round
 from ngraph.frontend._outputs import _Edges
 from ngraph.model._typed_network import _read_only
-from ngraph.model.demand import Mesh
+from ngraph.model.demand import CentralizedTE, Mesh
 from ngraph.results import Termination
 
 # The reference can be exercised alongside the batch in the same process.
@@ -431,3 +435,90 @@ def placement_result(
     if selection is None:
         return result
     return _load_selection.from_dense(result, selection, outputs)
+
+
+def _round_part(columns, settings, demands, unknown, loads):
+    queries, prepared = _prepare_round(columns, settings, demands)
+    t = prepared._topology
+    down = t.graph.eligibility(excluded_edges=t.link_edges[list(unknown)].ravel())
+    mask = ngc.Eligibility.intersect(t.disabled, down)
+    raw = []
+    positions = {}
+    for priority, query in queries.items():
+        roster = prepared.rosters[query.demands]
+        if roster._topology is None or roster._topology.graph.uid != t.graph.uid:
+            return None
+        amounts, _ = scaled_expansion(roster, query.scale, prepared.q)
+        sets, _ = _sets(t, roster.leaves, roster._demands, None)
+        specs = []
+        values = []
+        for spec in sets.values():
+            if len(spec.rows) != 1 or spec.head == spec.tail:
+                return None
+            row = spec.rows[0]
+            demand = roster._demands[row]
+            if any(demand._restrictions):
+                return None
+            positions[roster.leaves[row].demand] = len(positions)
+            specs.append(
+                ngc.LspSet(spec.head, spec.tail, spec.config.routing, eligibility=mask)
+            )
+            values.append(amounts[demand.id])
+        outside = []
+        for edge, traffic in loads.items():
+            rate = sum(
+                (Fraction(n) for older, n in traffic if older < priority), Fraction()
+            )
+            if rate:
+                outside.extend(
+                    (
+                        t._edge_id_by_ref[edge],
+                        required_units(rate, prepared.q, ("topology", "loads")),
+                    )
+                )
+        raw.append((specs, values, outside))
+    if len(positions) != len(demands) or sum(sum(v) for _, v, _ in raw) >= 1 << 62:
+        return None
+    return (t.graph, raw), tuple(positions[d.id] for d in demands), t.edge_refs
+
+
+class ControllerBatch:
+    """One question's local installations, keyed by complete ordered inputs."""
+
+    def __init__(self, domain, meshes, *, reference, inputs):
+        self._reference = partial(reference, domain, meshes)
+        self._inputs = partial(inputs, domain, meshes)
+        self._supported = not _reference.get() and all(
+            isinstance(mesh.routing, CentralizedTE)
+            and mesh.routing.support is None
+            and mesh.routing.source_weights is None
+            and mesh.traffic_matrix == "measured"
+            and mesh.admission == "none"
+            for mesh, _ in meshes.values()
+        )
+        self._installed = {}
+        self._lock = Lock()
+
+    def place(self, parts):
+        if not self._supported or _reference.get():
+            return tuple(self._reference(*key) for key in parts)
+        # Cases share this question's cache. Protect the entire miss so that
+        # two simultaneous cold starts never lay the same AS twice.
+        with self._lock:
+            missing = {}
+            for key in parts:
+                if key not in self._installed and key not in missing:
+                    task = _round_part(*self._inputs(*key))
+                    if task is None:
+                        return tuple(self._reference(*item) for item in parts)
+                    missing[key] = task
+            if missing:
+                answer = ngc.lay_lsp_parts([part for part, _, _ in missing.values()])
+                for (key, (_, order, refs)), paths in zip(
+                    missing.items(), answer, strict=True
+                ):
+                    self._installed[key] = tuple(
+                        tuple(tuple(refs[e].link for e in path) for path in paths[i])
+                        for i in order
+                    )
+            return tuple(self._installed[key] for key in parts)

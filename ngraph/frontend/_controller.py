@@ -22,14 +22,7 @@ class _ControllerFailure(InputError):
     """The controller did not produce an installation."""
 
 
-def _programs(
-    columns, settings, demands: Sequence[Demand], unknown: tuple[int, ...], loads: Loads
-) -> tuple[Program, ...]:
-    """The LSPs of each demand, laid as a placement question lays them.
-
-    The controllers of a priority plan on what is left by the plans of older meshes
-    and by the older `loads`. The links in `unknown` do not count.
-    """
+def _prepare_round(columns, settings, demands):
     groups: dict[int, list[Demand]] = defaultdict(list)
     for demand in demands:
         groups[demand.priority].append(demand)
@@ -44,6 +37,18 @@ def _programs(
         tuple(queries.values()),
         question="tunnels",
     )
+    return queries, prepared
+
+
+def _programs(
+    columns, settings, demands: Sequence[Demand], unknown: tuple[int, ...], loads: Loads
+) -> tuple[Program, ...]:
+    """The LSPs of each demand, laid as a placement question lays them.
+
+    The controllers of a priority plan on what is left by the plans of older meshes
+    and by the older `loads`. The links in `unknown` do not count.
+    """
+    queries, prepared = _prepare_round(columns, settings, demands)
     planned: dict[DirectedLink, int] = defaultdict(int)
     """Units that the older meshes plan on a direction."""
     placed: dict[str, Program] = {}

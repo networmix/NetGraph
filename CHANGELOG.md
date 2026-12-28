@@ -9,6 +9,7 @@ Placement questions can cover uncertain demand. A controller now lays the LSPs o
 
 ### Changed
 
+- For BGP with measured controller meshes, each round lays the autonomous systems together. A failure only requires a new layout where the local network or the controller inputs change.
 - **Installation**: **BREAKING** Require `netgraph-core>=0.16.0,<0.17`, `netlab-model>=0.5.0,<0.6` and now also `netlab-sim>=0.4.0,<0.5`, whose BGP rules NetGraph uses.
 - **Limits by class**: **BREAKING** `max_loss` and `max_delay` take a list of `{demands, limit}`. Write `max_loss: [{demands: gold, limit: 0}]` for `max_loss: {gold: 0}`.
 - **Answers file**: **BREAKING** `ngraph run` writes `netlab-answers/8`, and NetLab-Model 0.5.0 opens no other version. Run the questions of older files again. If your program reads the file, see which fields changed in the [changes of NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md).
