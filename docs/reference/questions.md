@@ -375,10 +375,14 @@ The columns are the offered, delivered, lost and excused units. With plane 1
 down, BGP sends all 160 into plane 2, which carries 100. Nothing is excused,
 because both ends of the demand are up.
 
-NetGraph settles a case twice, from no LSPs and from those of the healthy network
-that survive, and both must come to the same LSPs. If they do not, or if the
-placement never stops changing, the case fails with a message that names the
-mesh, and a question whose limit needs the case has no verdict. `cost`, `min_cut` and `plan` are marked
+Before it settles a case, NetGraph checks that it can come to rest in one state
+only. It can come to several if the losses of one AS change what the LSPs of
+another have to carry, and back, as with two demands of one priority that cross
+two ASes in opposite order. The state then depends on earlier failures, also in
+the healthy network. Such a case fails with a message that names the meshes and
+the ASes, and so does one whose losses on full links do not settle. The other
+cases have their results, but a question whose limit needs the failed case has no
+verdict. `cost`, `min_cut` and `plan` are marked
 `inapplicable`, and `forwarding`, `delay_distribution` and `cost_distribution`
 are refused. NetLab-Model's [settled
 BGP](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#settled-bgp)

@@ -204,21 +204,13 @@ def test_only_tunnels_that_traffic_can_enter_are_laid(monkeypatch):
     model = nm.build_model(doc)
     nodes = {address: i for i, address in enumerate(model.nodes.addresses)}
     detour = "wan/high", nodes["a0"], nodes["c0"]
-    # Start from the healthy network even where that cannot matter.
-    monkeypatch.setattr(_bgp, "_fixed_inputs", lambda rows: False)
-    place, initial = _bgp._Routes.place, _bgp.Bgp._initial
-    laid, starts = [], []
+    place, laid = _bgp._Routes.place, []
 
     def placing(routes, offers, loads):
         laid[-1].append(offers)
         return place(routes, offers, loads)
 
-    def starting(bgp, work, roster, wanted):
-        starts[-1].append(initial(bgp, work, roster, wanted))
-        return starts[-1][-1]
-
     monkeypatch.setattr(_bgp._Routes, "place", placing)
-    monkeypatch.setattr(_bgp.Bgp, "_initial", starting)
 
     class Everything:
         def __contains__(self, tunnel):
@@ -229,14 +221,10 @@ def test_only_tunnels_that_traffic_can_enter_are_laid(monkeypatch):
     for used in entered, lambda rows: Everything():
         monkeypatch.setattr(_bgp, "_tunnels_on_the_way", used)
         laid.append([])
-        starts.append([])
         studies.append(_result(model))
     few, every = studies
     assert few.delivered.tolist() == every.delivered.tolist()
     assert few.status == every.status == ("ok", "ok")
-    (start,), (whole,) = starts
-    assert start[detour] == whole[detour] != ()
-    assert start == {tunnel: whole[tunnel] for tunnel in start}
     assert detour not in laid[0][0]
     assert max(map(len, laid[0])) < min(map(len, laid[1]))
 
@@ -317,7 +305,9 @@ def _crossing(links, rates):
     )
 
 
-def test_idle_border_pairs_take_nothing_from_the_others():
+def test_idle_border_pairs_take_nothing_from_the_others(monkeypatch):
+    # The placement alone is under test. See the next tests for its refusal here.
+    monkeypatch.setattr(_bgp, "parts_with_a_way_back", lambda *_: None)
     doc = _crossing(
         [
             ("pam", "pm", "pa", 60, 3),
@@ -350,55 +340,167 @@ def test_idle_border_pairs_take_nothing_from_the_others():
     assert nm.attach(model, request, result).verdict == "held"
 
 
-def test_a_surviving_installation_can_settle_on_different_tunnels():
+_WAYS = [
+    ("X-pz", "X", "pz", 60, 1),
+    ("Y-qc", "Y", "qc", 60, 1),
+    ("pzm", "pz", "pm", 60, 5),
+    ("pcm", "pc", "pm", 60, 5),
+    ("pnb", "pn", "pb", 60, 1),
+    ("pnd", "pn", "pd", 60, 1),
+    ("pb-qa", "pb", "qa", 60, 1),
+    ("pd-X2", "pd", "X2", 60, 1),
+    ("qam", "qa", "qm", 60, 5),
+    ("qcm", "qc", "qm", 60, 5),
+    ("qnb", "qn", "qb", 60, 1),
+    ("qnd", "qn", "qd", 60, 1),
+    ("qb-Y2", "qb", "Y2", 60, 1),
+    ("qd-pc", "qd", "pc", 60, 1),
+]
+
+
+def _narrow(rates, middle, around):
+    """Two ASes that each demand crosses, `u` from p to q and `v` from q to p.
+
+    Both have one short way through the middle and one long way around it for each.
+    """
     doc = _crossing(
         [
-            ("pam", "pa", "pm", 60, 3),
-            ("pcm", "pc", "pm", 60, 3),
-            ("pnb", "pn", "pb", 60, 1),
-            ("pnd", "pn", "pd", 60, 1),
-            ("pmn", "pm", "pn", 2, 1),
-            ("pab", "pa", "pb", 2, 10),
-            ("pcd", "pc", "pd", 8, 10),
-            ("qam", "qa", "qm", 60, 3),
-            ("qcm", "qc", "qm", 60, 3),
-            ("qnb", "qn", "qb", 60, 1),
-            ("qnd", "qn", "qd", 60, 1),
-            ("qmn", "qm", "qn", 4, 1),
-            ("qab", "qa", "qb", 2, 10),
-            ("qcd", "qc", "qd", 12, 10),
-            ("X-pa", "X", "pa", 60, 1),
-            ("pd-X2", "pd", "X2", 60, 1),
-            ("Y-qc", "Y", "qc", 60, 1),
-            ("qb-Y2", "qb", "Y2", 60, 1),
-            ("pb-qa", "pb", "qa", 60, 1),
-            ("qd-pc", "qd", "pc", 60, 1),
+            *_WAYS,
+            ("pmn", "pm", "pn", middle[0], 1),
+            ("qmn", "qm", "qn", middle[1], 1),
+            ("pzb", "pz", "pb", around[0], 10),
+            ("pcd", "pc", "pd", around[1], 10),
+            ("qab", "qa", "qb", around[2], 10),
+            ("qcd", "qc", "qd", around[3], 10),
         ],
-        (8, 16),
+        rates,
     )
-    doc["domains"]["wan"]["meshes"]["m"]["count"] = 2
-    doc["network"]["links"]["extra"] = dict(ends=["pc", "pm"], capacity=60, metric=1)
-    doc["failures"]["cut"] = dict(links="extra", effect="down")
-    doc["questions"]["static"]["failures"] = "cut"
-    doc["questions"]["scale"] = dict(
-        type="max_scale", demands="**", failures="cut", resolution=1, up_to=1
+    nodes = doc["network"]["nodes"]
+    nodes["pz"] = nodes.pop("pa")
+    doc["domains"]["wan"]["controller_period"] = 30000
+    return doc
+
+
+_NARROW = [
+    ((15, 15), (19, 20), (9, 9, 8, 8), {(13, 6), (7, 13)}),
+    ((14, 16), (22, 23), (10, 10, 11, 12), {(12, 10), (9, 14)}),
+]
+
+
+@pytest.mark.parametrize("lasting", [False, True])
+@pytest.mark.parametrize(("rates", "middle", "around", "ends"), _NARROW)
+def test_no_answer_where_the_outcome_depends_on_earlier_failures(
+    rates, middle, around, ends, lasting
+):
+    doc = _narrow(rates, middle, around)
+    first, second = {"links": "pmn"}, {"links": "qmn"}
+    outages = []
+    if lasting:
+        # Two more links fail for good, and meanwhile ways around the middle too.
+        for name in "pq":
+            link = {"ends": [f"{name}m", f"{name}n"], "capacity": 30, "metric": 2}
+            doc["network"]["links"][f"extra-{name}"] = link
+        doc["domains"] |= {
+            "p-around": {"failure": {}, "links": ["pzb", "pcd"]},
+            "q-around": {"failure": {}, "links": ["qab", "qcd"]},
+            "both": {"failure": {}, "links": ["extra-p", "extra-q"]},
+        }
+        doc["failures"] = {
+            "p-ways": {"domains": "p-around"},
+            "q-ways": {"domains": "q-around"},
+            "cut": {"domains": "both"},
+        }
+        outages = [{"failures": "cut", "start": 1}]
+        doc["questions"]["static"]["failures"] = "cut"
+    doc["failures"] |= {"first": first, "second": second}
+    # The same network remains in the end. Only the earlier failures differ.
+    timed = {"type": "loss_over_time", "demands": "**", "horizon": 600000}
+    histories = (
+        [["second", "p-ways"], ["first", "q-ways"]]
+        if lasting
+        else [["first"], ["second"]]
     )
+    for number, names in enumerate(histories):
+        repaired = [{"failures": name, "start": 1, "end": 175000} for name in names]
+        doc["questions"][f"timed{number}"] = timed | {"outages": outages + repaired}
+    doc["questions"]["scale"] = {
+        "type": "max_scale",
+        "demands": "**",
+        "resolution": 1,
+        "up_to": 1,
+    }
     model = nm.build_model(doc)
-    for question in ("static", "scale"):
+    settled = set()
+    for number in range(2):
+        *_, (leaves, _) = _runs(model, f"timed{number}")
+        settled.add(tuple(leaves[i, 0, "delivered"] for i in range(2)))
+    assert settled == ends
+
+    message = r"what the LSPs of wan/m lose in AS 10, 20 can come back"
+    for question in "static", "scale":
         request = nm.ask(model, question)
         result = frontend.run(request, workers=1, evidence=True)
-        with pytest.raises(nm.BoundRefused, match="wan/m depends on history"):
+        with pytest.raises(nm.BoundRefused, match=message):
             nm.attach(model, request, result)
-        study = result.studies[0]
-        assert study.status == ("ok", "failed")
-        assert "wan/m depends on history" in study.case_outputs.failures[1].message
-    # Without the extra link at startup the two demands deliver 6 and 6.
-    # After the cut the surviving installation gives 5 and 7 instead.
-    del doc["questions"]["scale"]
-    del doc["network"]["links"]["extra"]
-    doc["failures"] = {}
+        assert set(result.studies[0].status) == {"failed"}
+
+
+def test_the_outcome_is_known_where_no_loss_comes_back():
+    (rates, middle, around, _), *_ = _NARROW
+    doc = _narrow(rates, middle, around)
+    # Only one demand is left once the other cannot reach its destination.
+    doc["failures"]["one-way"] = {"links": "pd-X2"}
+    doc["questions"]["static"] |= {"failures": "one-way"}
+    del doc["questions"]["static"]["max_loss"]
+    study = _result(nm.build_model(doc))
+    assert study.status == ("failed", "ok")
+    assert study.delivered[1].tolist() == [15, 0]
+    # The middle of each AS, and any way around it, has room for all 8 units.
+    doc["demands"]["u"]["rate"] = doc["demands"]["v"]["rate"] = 4
+    model = nm.build_model(doc)
+    assert _result(model).delivered.tolist() == [[4, 4], [4, 0]]
+    # An older demand in the opposite order does not depend on the younger one.
+    doc["demands"]["u"]["rate"] = 15
+    doc["demands"]["v"] |= {"rate": 15, "priority": 1}
+    meshes = doc["domains"]["wan"]["meshes"]
+    meshes["m"]["demands"] = ["u"]
+    meshes["younger"] = meshes["m"] | {"demands": ["v"]}
     del doc["questions"]["static"]["failures"]
-    assert _result(nm.build_model(doc)).delivered.tolist() == [[6, 6]]
+    doc["questions"]["timed"] = {
+        "type": "loss_over_time",
+        "demands": "**",
+        "horizon": 100000,
+    }
+    model = nm.build_model(doc)
+    assert [_settled(_result(model), 0)] == list(_runs(model))
+
+
+def test_lsps_of_several_heads_share_a_full_link_as_in_the_simulator():
+    """LSPs of r3 and r4 with the same number meet before two full links."""
+    ring = [(20, 2), (20, 2), (10, 2), (19, 1), (17, 2)]
+    doc = _network(
+        {"A": 1, "B": 2, **{f"r{i}": 10 for i in range(5)}},
+        [
+            *(
+                (f"i{i}", f"r{i}", f"r{(i + 1) % 5}", capacity, metric)
+                for i, (capacity, metric) in enumerate(ring)
+            ),
+            ("a0", "A", "r0", 41, 1),
+            ("a1", "A", "r4", 19, 1),
+            ("a2", "A", "r3", 34, 1),
+            ("b0", "B", "r2", 60, 1),
+            ("b1", "B", "r1", 60, 1),
+        ],
+        [("one", "A", "B", 59, 0)],
+        [("m", "one", 16)],
+    )
+    doc["questions"]["timed"] = {
+        "type": "loss_over_time",
+        "demands": "**",
+        "horizon": 60000,
+    }
+    model = nm.build_model(doc)
+    assert [_settled(_result(model), 0)] == list(_runs(model))
 
 
 def test_a_local_and_a_transit_lsp_share_the_suffix_separately():

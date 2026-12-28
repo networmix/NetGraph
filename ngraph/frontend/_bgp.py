@@ -14,12 +14,12 @@ from netlab_sim.bgp import (
     tunnel_pairs,
 )
 
-from ngraph.analysis.cases import Case
 from ngraph.analysis.meshes import MeshDelivery, _Reading, _Source
 from ngraph.analysis.placement_values import _Draw, _Evaluation
 from ngraph.analysis.states import not_settled
 from ngraph.analysis.topology import _ColumnInput
 from ngraph.analysis.units import UnitsSettings
+from ngraph.frontend._bgp_history import parts_with_a_way_back
 from ngraph.frontend._bgp_sharing import Row, Sharing, SharingDidNotSettle
 from ngraph.frontend._controller import _ControllerFailure, _paths, _programs
 from ngraph.frontend._placement_reader import BgpCase, _capacity_grid
@@ -156,7 +156,6 @@ class _Routes:
     """
 
     def __init__(self, owner, case, capacities):
-        self.healthy = case == Case()
         plan = owner.plan
         state = owner.request.states[case.state] if isinstance(case, BgpCase) else None
         self.extra = {} if state is None else dict(state.as_path_prepend)
@@ -330,21 +329,6 @@ class _Routes:
     def far_end(self, link, node):
         return self.end[link, node]
 
-    def surviving(self, installed):
-        """Keep the LSPs of the old installation that are whole."""
-
-        def live(head, path):
-            for wire in path:
-                if not self.capacity[wire, head]:
-                    return False
-                head = self.end[wire, head]
-            return True
-
-        return {
-            key: tuple(path for path in group if live(key[1], path))
-            for key, group in installed.items()
-        }
-
     def place(self, offers, loads):
         """The paths of the LSPs for each offer, in the order of their numbers.
 
@@ -406,40 +390,6 @@ def _controller(domain, meshes, size, links, offers, loads):
     return tuple(tuple(path for _, path in _paths(program)) for program in programs)
 
 
-def _fixed_inputs(rows):
-    """Can an installation change any subsequent controller reading?
-
-    A sufficient test for independence is that each path uses at most one
-    tunnel group and no external direction before a group also carries
-    traffic after a group. Then even contention upstream is independent of
-    the installation. Include all priorities. Mixed IP traffic can contend
-    on the tunnel links themselves, so use both starts there.
-    """
-    before = set()
-    after = set()
-    for source, _, mesh, count, order in rows:
-        if not count:
-            continue
-        if mesh is None:
-            return False
-        upstream = {source}
-        downstream = set()
-        for node, legs in order:
-            for peer, wire, _ in legs:
-                if wire < 0:
-                    if node in downstream:
-                        return False
-                    downstream.add(peer)
-                else:
-                    if node in upstream:
-                        before.add((node, wire))
-                        upstream.add(peer)
-                    if node in downstream:
-                        after.add((node, wire))
-                        downstream.add(peer)
-    return before.isdisjoint(after)
-
-
 def _tunnels_on_the_way(rows):
     """The tunnel groups that some traffic can enter, whatever is installed or lost.
 
@@ -473,7 +423,6 @@ class Bgp:
 
     def __init__(self, request, roster):
         self.announcements = None, {}
-        self._healthy = None
         self.request = request
         self.plan = request.bgp
         cols = request.network
@@ -546,6 +495,17 @@ class Bgp:
             ).message
         )
 
+    def _depends_on_history(self, rows, indices, parts):
+        """Say which LSPs can change what comes to them."""
+        meshes = sorted({rows[i].mesh for i in indices if rows[i].mesh is not None})
+        systems = sorted({self.plan.asn[node] for node in parts})
+        return _Unsettled(
+            "the outcome can depend on what happened before: what the LSPs of "
+            f"{', '.join(meshes)} lose in AS {', '.join(map(str, systems))} can come back "
+            "through the other AS and change what these LSPs have to carry. Ask a "
+            "`loss_over_time` question about one order of events"
+        )
+
     def _inputs(self, work, roster, routes):
         rows = []
         orders = {}
@@ -561,7 +521,8 @@ class Bgp:
             rows.append(Row(a, b, mesh, count, orders.get(key, ())))
         return rows
 
-    def _settle(self, routes, rows, work, installed, topology=None):
+    def _settle(self, routes, rows, work, topology):
+        installed = {}
         previous = None
         seen = set()
         used = _tunnels_on_the_way(rows)
@@ -606,60 +567,15 @@ class Bgp:
                 )
             seen.add(key)
             installed = update
-        return installed, (offers, loads), residual, results, snapshots
-
-    def _initial(self, work, roster, wanted):
-        """The tunnels of the healthy network, with those `wanted` that carry nothing there."""
-        # The healthy case need not be requested or evaluated first. Cache
-        # only one traffic vector. Parallel evaluations may compute it twice.
-        routes = _Routes(self, Case(), _capacity_grid(work.prepared, Case()))
-        cached = self._healthy
-        if cached is not None and cached[0] == work.reference:
-            offers, loads = cached[1]
-        else:
-            rows = self._inputs(work, roster, routes)
-            _, (offers, loads), *_ = self._settle(routes, rows, work, {})
-            self._healthy = work.reference, (offers, loads)
-        # The settled tunnels are those that the controller lays for the settled offers.
-        return routes.place(
-            {
-                pair: offers.get(pair, 0)
-                for pair in self.pairs
-                if pair in offers or pair in wanted
-            },
-            loads,
-        )
+        return residual, results, snapshots
 
     def _run(self, work, roster, topology, routes, mask, outputs):
         rows = self._inputs(work, roster, routes)
-        installed, reading, residual, results, snapshots = self._settle(
-            routes,
-            rows,
-            work,
-            {},
-            topology if outputs.residual else None,
+        if back := parts_with_a_way_back(routes, rows, work.groups):
+            raise self._depends_on_history(rows, *back)
+        residual, results, snapshots = self._settle(
+            routes, rows, work, topology if outputs.residual else None
         )
-        if routes.healthy:
-            self._healthy = work.reference, reading
-        elif self.pairs and not _fixed_inputs(rows):
-            offers, _ = reading
-            try:
-                healthy = self._initial(work, roster, offers.keys())
-                initial = routes.surviving(
-                    {pair: healthy[pair] for pair in offers if pair in healthy}
-                )
-                if initial != installed:
-                    warm, *_ = self._settle(routes, rows, work, initial)
-                    changed = _different_meshes(installed, warm)
-                    if changed:
-                        raise _Unsettled(
-                            f"BGP mesh {changed} depends on history. Empty and healthy "
-                            "installations settled on different tunnels"
-                        )
-            except (_Unsettled, _ControllerFailure) as error:
-                raise _Unsettled(
-                    f"Starting from the healthy network: {error}"
-                ) from error
         edges = self._edges(topology)
         native = {n: topology._native_nodes[i] for i, n in enumerate(self.nodes)}
         draws = []

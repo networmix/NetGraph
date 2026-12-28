@@ -2,7 +2,8 @@
 
 An edge is (link, sending router) in Model rows. An entry is one of the ways on which
 the traffic of a demand comes to an edge: the LSP, whether the traffic came to the
-router inside it, and the links that remain. Traffic outside LSPs has () for the LSP.
+router inside it, and the links that remain. An LSP is its tail, its number and its
+head, and () stands for traffic outside LSPs.
 """
 
 from collections import defaultdict
@@ -131,7 +132,7 @@ def _walk(
             paths = installed.get(group, ())
             shares = lsp_units(first.get(group, 0), units, len(paths))
             for i, (path, share) in enumerate(zip(paths, shares, strict=True)):
-                arrived = follow(node, (peer, i), path, share, False)
+                arrived = follow(node, (peer, i, node), path, share, False)
                 tunnels.append((node, share, arrived))
     return Flow(incoming[target], sent, passed, entered, tunnels)
 
@@ -144,8 +145,8 @@ def _steps(row: Row, steps: Mapping[tuple, int]) -> Walk:
         """After the head of an LSP and before its tail, which both look routes up."""
         if len(state) == 1:
             return place[state[0]], 1, 0, ()
-        _, (tail, number), path = state
-        return place[tail], 0, -len(path), (number, path, state[0])
+        _, (tail, number, head), path = state
+        return place[tail], 0, -len(path), (number, path, state[0], head)
 
     ranks = {state: rank(state) for key in steps for state in key[:2]}
     return Walk(
@@ -251,10 +252,11 @@ class Sharing:
             return {None: passing}
 
         def key(entry):
-            """By LSP, then by the routers ahead. Traffic from outside goes first."""
+            """By tail and number of the LSP, then by the routers ahead. The LSP of the
+            router itself goes first, then those of other heads in their order."""
             lsp, inside, path = entry
             ahead = route_order(edge[1], path, lambda link, a: self.routes.end[link, a])
-            return lsp, ahead, inside
+            return lsp[:2], ahead, inside, lsp[2:]
 
         ways = sorted(entries, key=key)
         shares = highest_averages(passing, [entries[way] for way in ways])
