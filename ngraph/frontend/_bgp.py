@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from fractions import Fraction
-from functools import lru_cache, partial
+from functools import lru_cache
 from heapq import heappop, heappush
 
 from netlab_model import ForwardingFailure
@@ -22,6 +22,7 @@ from ngraph.analysis.units import UnitsSettings
 from ngraph.frontend._bgp_history import parts_with_a_way_back
 from ngraph.frontend._bgp_sharing import Row, Sharing, SharingDidNotSettle
 from ngraph.frontend._controller import _ControllerFailure, _paths, _programs
+from ngraph.frontend._lsp_cases import ControllerBatch
 from ngraph.frontend._placement_reader import BgpCase, _capacity_grid
 from ngraph.model._typed_network import DirectedLink, Network, RoutingDomain
 from ngraph.model.demand import Demand, Flow, Mesh
@@ -339,6 +340,7 @@ class _Routes:
             if head in self.parts and tail in self.parts[head][1]:
                 parts[self.parts[head][0]].append((mesh, head, tail, amount))
         installed = {}
+        requests = []
         for members, rows in parts.items():
             _, ids, wires, layout = self.parts[members[0]]
             local = tuple((m, ids[h], ids[t], amount) for m, h, t, amount in rows)
@@ -348,7 +350,11 @@ class _Routes:
                 for end in layout[i][:2]
                 if (wire, members[end]) in loads
             )
-            groups = self.owner.controller(len(members), layout, local, beside)
+            requests.append((len(members), layout, local, beside))
+        for (members, rows), groups in zip(
+            parts.items(), self.owner.controller.place(requests), strict=True
+        ):
+            wires = self.parts[members[0]][2]
             for (mesh, h, t, _), paths in zip(rows, groups, strict=True):
                 installed[mesh, h, t] = tuple(
                     tuple(wires[i] for i in path) for path in paths
@@ -356,7 +362,7 @@ class _Routes:
         return installed
 
 
-def _controller(domain, meshes, size, links, offers, loads):
+def _inputs(domain, meshes, size, links, offers, loads):
     """Lay the LSPs of all priorities in local router and link order."""
     names = tuple(f"r{i:08d}" for i in range(size))
     network = Network(
@@ -380,13 +386,17 @@ def _controller(domain, meshes, size, links, offers, loads):
                 priority,
             )
         )
-    programs = _programs(
+    return (
         columns,
         UnitsSettings(resolution=1),
         demands,
         tuple(i for i, link in enumerate(links) if not link[4] or not link[5]),
         {DirectedLink(*edge): rows for edge, rows in loads},
     )
+
+
+def _controller(domain, meshes, size, links, offers, loads):
+    programs = _programs(*_inputs(domain, meshes, size, links, offers, loads))
     return tuple(tuple(path for _, path in _paths(program)) for program in programs)
 
 
@@ -463,7 +473,9 @@ class Bgp:
         self.youngest = max((p for _, p in meshes.values()), default=0)
         self.igp = lru_cache(256)(_igp)
         domain = request.model.domains.addresses[self.plan.domain]
-        self.controller = lru_cache(512)(partial(_controller, domain, meshes))
+        self.controller = ControllerBatch(
+            domain, meshes, reference=_controller, inputs=_inputs
+        )
 
     def evaluate(self, work, roster, topology, job, mask, outputs) -> _Evaluation:
         case = job.record.pattern

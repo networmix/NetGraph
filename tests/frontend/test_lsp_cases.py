@@ -1,0 +1,170 @@
+"""One native batch and the single-case frontend must publish identical answers."""
+
+import random
+
+import netgraph_core as ngc
+import netlab_model as nm
+import numpy as np
+import pytest
+
+from ngraph import Outputs
+from ngraph.frontend import run
+from ngraph.frontend._lsp_cases import _reference
+
+
+def question(tmp_path, seed):
+    rng = random.Random(seed)
+    links = []
+    for i in range(10):
+        a, b = (i, (i + 1) % 5) if i < 5 else rng.sample(range(5), 2)
+        links.append(
+            f"    e{i}: {{ends: [n{a}, n{b}], capacity: {rng.randint(1, 14)}, metric: {rng.randint(1, 3)}}}"
+        )
+    demands = []
+    for i in range(18):
+        a, b = rng.sample(range(5), 2)
+        demands.append(
+            f"  d{i}: {{source: n{a}, destination: n{b}, rate: {rng.randint(1, 17)}, priority: {i % 2}}}"
+        )
+    count = "{up_to: 3}" if seed % 2 else 3
+    source = tmp_path / "input.yaml"
+    source.write_text(f"""units: {{resolution: 1}}
+network:
+  nodes: {{n0: {{}}, n1: {{}}, n2: {{}}, n3: {{}}, n4: {{}}}}
+  links:
+{chr(10).join(links)}
+domains:
+  net:
+    nodes: '**'
+    meshes:
+      gold: {{demands: {{match: {{priority: 0}}}}, count: {count}, routing: centralized_te, admission: none}}
+      green: {{demands: {{match: {{priority: 1}}}}, count: 2, routing: centralized_te, admission: none}}
+demands:
+{chr(10).join(demands)}
+failures:
+  cut: {{any: 1, links: '**', effect: down}}
+  ends: {{any: 1, nodes: '**', effect: down}}
+questions:
+  q: {{type: placement, demands: '**', failures: [cut, ends]}}
+""")
+    model = nm.read_model(source)
+    return model, nm.ask(model, "q")
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_question_matches_reference(tmp_path, seed, monkeypatch):
+    model, req = question(tmp_path, seed)
+
+    def answer():
+        return run(req, workers=1, outputs=Outputs(loads=True), evidence=True)
+
+    token = _reference.set(True)
+    try:
+        expected = answer()
+    finally:
+        _reference.reset(token)
+    calls = []
+    original = ngc.place_lsp_cases
+
+    def track(*args, **kwargs):
+        calls.append(len(args[2][0]))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(ngc, "place_lsp_cases", track)
+    actual = answer()
+    assert calls == [sum(len(s.status) for s in expected.studies)]
+
+    def document(result):
+        return nm.project_answers(
+            model,
+            [nm.attach(model, req, result)],
+            versions={"ngraph": "test", "netgraph-core": "test"},
+        )
+
+    assert document(actual) == document(expected)
+    controls = []
+    for study, baseline in zip(actual.studies, expected.studies, strict=True):
+        control = study.evidence[0].rows
+        assert isinstance(control, nm.PlacementRows)
+        for previous in controls:
+            for name, column in control.delivery.items():
+                assert not np.shares_memory(column, previous.delivery[name])
+        controls.append(control)
+        for case, other in zip(study.evidence, baseline.evidence, strict=True):
+            assert case.scope_totals == other.scope_totals
+            assert case.totals == other.totals
+            assert tuple(case.rows) == tuple(other.rows)
+            if case is not study.evidence[0]:
+                assert case.totals is not study.evidence[0].totals
+                assert case.scope_totals is not study.evidence[0].scope_totals
+            for name, column in case.rows.delivery.items():
+                base = control.delivery[name]
+                assert not column.flags.writeable
+                assert (column is base) == np.array_equal(column, base)
+    for name in (
+        "delivered",
+        "requested",
+        "admitted",
+        "termination",
+        "source_drops",
+        "edge_drops",
+    ):
+        np.testing.assert_array_equal(
+            getattr(actual.native, name), getattr(expected.native, name)
+        )
+    for name in ("loads", "scope_loads", "cost", "drops_by_edge"):
+        np.testing.assert_array_equal(
+            getattr(actual.native.outputs, name), getattr(expected.native.outputs, name)
+        )
+
+
+def test_native_error_is_not_retried(tmp_path, monkeypatch):
+    _, req = question(tmp_path, 0)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("batch failed")
+
+    monkeypatch.setattr(ngc, "place_lsp_cases", broken)
+    with pytest.raises(RuntimeError, match="batch failed"):
+        run(req, workers=1)
+    run(req, workers=1, outputs=Outputs(plan=True))
+
+
+def test_selected_loads_across_studies(tmp_path, monkeypatch):
+    _, request = question(tmp_path, 4)
+    full = run(request, workers=1, outputs=Outputs(loads=True))
+    count = sum(len(s.status) for s in full.studies)
+    losses = [
+        int(d) for s in full.studies for d in (s.offered - s.delivered).sum(axis=1)
+    ]
+    groups = [i % 2 for i in range(count)]
+    required = [1] + [0] * (count - 1)
+    candidates = [1] * (count - 1) + [0]
+    selection = required, groups, candidates
+    for reference in (False, True):
+        token = _reference.set(reference)
+        try:
+            result = run(request, workers=1, evidence=True, load_selection=selection)
+        finally:
+            _reference.reset(token)
+        j = 0
+        for expected, actual, kept in zip(
+            full.studies, result.studies, result.selected_loads, strict=True
+        ):
+            assert actual.from_a is None
+            for i in range(len(expected.status)):
+                wanted = required[j] or (
+                    candidates[j]
+                    and losses[j] > 0
+                    and losses[j] == max(losses[j % 2 : -1 : 2])
+                )
+                assert (i in kept) == bool(wanted)
+                if i in kept:
+                    np.testing.assert_array_equal(
+                        kept[i][..., 0], expected.scope_from_a[i]
+                    )
+                    np.testing.assert_array_equal(
+                        kept[i][..., 1], expected.scope_from_b[i]
+                    )
+                    assert not kept[i].flags.writeable
+                j += 1
