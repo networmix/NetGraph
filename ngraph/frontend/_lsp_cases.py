@@ -279,6 +279,8 @@ def _result(
         failures,
         None if loads is None else loads[:1],
     )
+    if outputs.reference_cost:
+        healthy = replace(healthy, reference_cost=reader._reference_costs(roster))
     totals = {}
     scope_index = [request.scope_keys.index(reader._scope_key(f)) for f in work.scopes]
     scope_totals = {}
@@ -380,7 +382,12 @@ def placement(request, bound, query, outputs, workers, evidence, selection):
         or request.delay_bounds
         or request.demands.drawn_scales
         or not request.studies
-        or outputs != type(outputs)(cost=outputs.cost, loads=outputs.loads)
+        or outputs
+        != type(outputs)(
+            cost=outputs.cost,
+            loads=outputs.loads,
+            reference_cost=outputs.reference_cost,
+        )
     ):
         return None
     roster = bound.rosters[query.demands]
@@ -397,7 +404,8 @@ def placement(request, bound, query, outputs, workers, evidence, selection):
     if (
         t.pool_heads
         or t.graph.num_edges() != t.link_edges.size
-        or not t.disabled.edge_allowed().all()
+        # Each set already carries t.disabled, including zero-capacity edges.
+        or np.any(~t.disabled.edge_allowed() & (t.graph.edge_capacity_units() != 0))
     ):
         return None
     try:

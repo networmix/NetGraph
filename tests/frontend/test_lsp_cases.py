@@ -168,3 +168,44 @@ def test_selected_loads_across_studies(tmp_path, monkeypatch):
                     )
                     assert not kept[i].flags.writeable
                 j += 1
+
+
+@pytest.mark.parametrize("zero", [False, True])
+def test_healthy_cost_and_disabled_link_keep_the_batch(tmp_path, monkeypatch, zero):
+    model, req = question(tmp_path, 3)
+    if zero:
+        source = tmp_path / "input.yaml"
+        text = source.read_text()
+        start = text.index("capacity: ") + len("capacity: ")
+        source.write_text(text[:start] + "0" + text[text.index(",", start) :])
+        model = nm.read_model(source)
+        req = nm.ask(model, "q")
+
+    def answer():
+        result = run(
+            req,
+            outputs=Outputs(reference_cost=True, loads=True),
+            workers=1,
+            evidence=True,
+        )
+        return result.native.reference_cost, nm.project_answers(
+            model,
+            [nm.attach(model, req, result)],
+            versions={"ngraph": "test", "netgraph-core": "test"},
+        )
+
+    token = _reference.set(True)
+    try:
+        expected = answer()
+    finally:
+        _reference.reset(token)
+    seen = []
+    native = ngc.place_lsp_cases
+
+    def track(*args, **kwargs):
+        seen.append(1)
+        return native(*args, **kwargs)
+
+    monkeypatch.setattr(ngc, "place_lsp_cases", track)
+    assert answer() == expected
+    assert seen == [1]
