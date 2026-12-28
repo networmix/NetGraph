@@ -1,7 +1,7 @@
 """Map the module's placement request to source installations and deliveries."""
 
 from collections import defaultdict
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from fractions import Fraction
 
 import netgraph_core as ngc
@@ -52,6 +52,14 @@ from ngraph.results import Termination
 _NAMES = ("offered", "delivered", "lost_capacity", "lost_path", "excused")
 _PLACEMENT_CHUNK = 128
 _BASE_CASE = Case()
+
+
+@dataclass(frozen=True)
+class BgpCase(Case):
+    """A case in which BGP reads more than a placement: a drain, or links that drop silently."""
+
+    state: int = 0
+    drops: tuple[DirectedLink, ...] = ()
 
 
 def _conditions(request, bound, study, *, reference: Case = _BASE_CASE):
@@ -148,6 +156,16 @@ def _conditions(request, bound, study, *, reference: Case = _BASE_CASE):
                 if i in drop_links or a in drop_nodes or b in drop_nodes:
                     drops.update((DirectedLink(i, int(a)), DirectedLink(i, int(b))))
         deliver = _delivery_case(topology, plan, drops, drop_nodes)
+        if request.bgp is not None:
+            # BGP loses traffic at the links. A router that drops without any has none to lose.
+            deliver.dropped = False
+            if (
+                state.as_path_prepend
+                or state.link_as_path_prepend
+                or state.prefix_metric
+                or drops
+            ):
+                plan = BgpCase(**vars(plan), state=study.state, drops=tuple(drops))
         # Installed-before runs replace the plan with the plan state's base.
         yield (
             (base if isinstance(request.forwarding, InstalledBefore) else plan),

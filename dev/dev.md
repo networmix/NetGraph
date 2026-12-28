@@ -6,7 +6,8 @@ installs the package with its development dependencies.
 `bash .superset/workspace.sh check` then runs the checks that do not change
 files: formatting, lint, types, tests and a strict build of the documentation.
 
-CI pins the releases of NetGraph-Core and NetLab-Model that it tests with. To
+CI pins the releases of NetGraph-Core, NetLab-Model and NetLab-Sim that it
+tests with. All three are released before NetGraph. To
 use the same ones from PyPI, run these commands from the repository root in a
 worktree that has no `venv/` yet. In an existing environment, pip may keep a
 package that has the same version but was installed from another source.

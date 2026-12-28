@@ -8,8 +8,8 @@ the version that this documentation describes:
 | Latest published release | `python -m pip install ngraph` |
 | A clone of the repository, from its root | `python -m pip install .` |
 
-Pip also installs NetLab-Model, which reads the model, and NetGraph-Core,
-which computes the flows. To check the installation, run this command in the
+Pip also installs NetLab-Model, which reads the model, NetGraph-Core, which
+computes the flows, and NetLab-Sim, whose BGP rules NetGraph uses. To check the installation, run this command in the
 same environment:
 
 ```bash

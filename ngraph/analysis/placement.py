@@ -919,6 +919,10 @@ def _compute_case(
     """
     graph = topology.graph
     mask = _intersect_exclusions(topology, job.nodes, job.edges)
+    if work.prepared._case_solver is not None:
+        return work.prepared._case_solver.evaluate(
+            work, roster, topology, job, mask, outputs
+        )
     marks = mark_mask(graph, mask, job.marks)
     entries, dead_caps = _entries(roster, topology, mask, job, marks)
     searches: dict[

@@ -313,5 +313,78 @@ with cost 1 in one direction and 9 in the other costs 9 both ways, where
 before the larger metric is taken. Draining a destination therefore makes the
 last link to it more expensive, with no further cost for its address.
 
-The question must have a single routing domain. For convergence over time, or
-for BGP over Open/R, use NetLab-Sim.
+The question must have a single routing domain. For convergence over time, use
+NetLab-Sim.
+
+## Settled BGP
+
+A domain with `routing: bgp` and `admission: none` is computed with the routes
+on which BGP settles after each failure and in each maintenance state. Give each
+router its `asn`, and inside an AS choose `igp: shortest_paths` or
+`igp: open_r`. No timers are needed. The rules come from
+[NetLab-Sim](https://github.com/networmix/NetLab-Sim/blob/v0.4.0/docs/reference.md#shared-bgp-rules),
+so the answer is the state in which a time question about the same change comes
+to rest.
+
+Here two backbone planes, each an AS with a controller placement of its own,
+join the sites S and T. The demand is one between the sites, and BGP divides it
+over the planes:
+
+```python
+planes = build_model({
+    "units": {"resolution": 1},
+    "network": {
+        "nodes": {"S": {"asn": 65101}, "T": {"asn": 65102},
+                  "p1a": {"asn": 65001}, "p1b": {"asn": 65001},
+                  "p2a": {"asn": 65002}, "p2b": {"asn": 65002}},
+        "links": {
+            **{f"S-p{p}": {"ends": ["S", f"p{p}a"], "capacity": 400} for p in (1, 2)},
+            **{f"p{p}": {"ends": [f"p{p}a", f"p{p}b"], "capacity": 100} for p in (1, 2)},
+            **{f"T-p{p}": {"ends": [f"p{p}b", "T"], "capacity": 400} for p in (1, 2)},
+        },
+    },
+    "domains": {
+        "plane-1": {"nodes": ["p1a", "p1b"], "failure": {}},
+        "wan": {
+            "nodes": "**",
+            "forwarding": {"routing": "bgp", "igp": "open_r", "admission": "none"},
+            "meshes": {"te": {"demands": "**", "routing": "centralized_te",
+                              "count": 16, "admission": "none"}},
+        },
+    },
+    "demands": {"st": {"source": "S", "destination": "T", "rate": 160}},
+    "failures": {"plane": {"domains": "plane-1"}},
+    "questions": {"q": {"type": "placement", "demands": "**", "failures": "plane"}},
+})
+request = ask(planes, "q")
+answer = attach(planes, request, frontend.run(request))
+(study,) = answer.studies
+names = ("offered", "delivered", "lost_capacity", "excused")
+for case, state in enumerate(("healthy", "plane 1 down")):
+    print(state, *(study.value(name, case)[0] for name in names))
+```
+
+<!-- example: output -->
+
+```text
+healthy 160 160 0 0
+plane 1 down 160 100 60 0
+```
+
+The columns are the offered, delivered, lost and excused units. With plane 1
+down, BGP sends all 160 into plane 2, which carries 100. Nothing is excused,
+because both ends of the demand are up.
+
+Before it settles a case, NetGraph checks that it can come to rest in one state
+only. It can come to several if the losses of one AS change what the LSPs of
+another have to carry, and back, as with two demands of one priority that cross
+two ASes in opposite order. The state then depends on earlier failures, also in
+the healthy network. Such a case fails with a message that names the meshes and
+the ASes, and so does one whose losses on full links do not settle. The other
+cases have their results, but a question whose limit needs the failed case has no
+verdict. `cost`, `min_cut` and `plan` are marked
+`inapplicable`, and `forwarding`, `delay_distribution` and `cost_distribution`
+are refused. NetLab-Model's [settled
+BGP](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#settled-bgp)
+says which questions it refuses, how the units of a demand are dealt out and
+what a new name can change.

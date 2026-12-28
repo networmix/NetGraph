@@ -43,6 +43,7 @@ from ngraph.analysis.placement import PlacementQuery as _PlacementQuery
 from ngraph.analysis.preparation import _prepare_columns as _bind_columns
 from ngraph.analysis.topology import _ColumnInput
 from ngraph.analysis.units import UnitsSettings as _UnitsSettings
+from ngraph.frontend._bgp import Bgp
 from ngraph.frontend._capacity_refusal import missing_weight_refusal
 from ngraph.frontend._capacity_refusal import (
     written_capacity_refusal as _written_capacity_refusal,
@@ -304,6 +305,9 @@ def _forwarding(
         routing = build((), _CentralizedTE, **options)
     elif value.routing == "distributed_te":
         routing = build((), _DistributedTE, **options)
+    elif value.routing == "bgp":
+        # Bind the physical underlay. The solver of the domain gives every route.
+        routing = _ShortestPaths()
     elif value.routing in {"shortest_paths", "open_r"}:
         # Model supplies the symmetric costs of a settled Open/R network.
         routing = build((), _ShortestPaths, **options)
@@ -519,6 +523,9 @@ def _prepare(request: _Request, *, delay_distribution: bool = False):
             if request.type == "placement" and demand_columns.drawn_scales
             else {},
         )
+        if request.bgp is not None:
+            solver = Bgp(request, prepared.rosters[name])
+            prepared = _replace(prepared, _case_solver=solver)
         return prepared, query
     except _SubQuantumCapacityError as error:
         raise _written_capacity_refusal(request, error) from error
@@ -792,6 +799,9 @@ def _check_outputs(request: _Request, outputs: Outputs, evidence: bool) -> None:
             for name in outputs.__dataclass_fields__
             if name not in kept
         }
+    elif request.bgp is not None:
+        for name in ("forwarding", "delay_distribution", "cost_distribution"):
+            refused[name] = "for recursive BGP forwarding", None
     elif request.type == "max_flow":
         if outputs.loads:
             raise _NoReadingRefusal("loads", "a max_flow question", "edge_flows")

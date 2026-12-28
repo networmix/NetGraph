@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from functools import cached_property
 from types import MappingProxyType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 import netgraph_core as ngc
 import numpy as np
@@ -29,9 +29,14 @@ __all__: tuple[str, ...] = ()
 
 
 if TYPE_CHECKING:
+    from ngraph.analysis.placement_values import _Evaluation
     from ngraph.analysis.weights import WeightTable
     from ngraph.model.demand import RouteSpec
     from ngraph.results import Roster, UnitsReport
+
+
+class _CaseSolver(Protocol):
+    def evaluate(self, work, roster, topology, job, mask, outputs) -> _Evaluation: ...
 
 
 @dataclass(frozen=True)
@@ -45,6 +50,8 @@ class Prepared:
     _columns: _ColumnInput = field(repr=False, compare=False)
     _physical: _Topology = field(repr=False, compare=False)
     _graphs: Mapping[tuple[_Ingress, ...], _Topology] = field(repr=False, compare=False)
+
+    _case_solver: _CaseSolver | None = field(default=None, repr=False, compare=False)
 
     @property
     def q(self) -> Fraction:

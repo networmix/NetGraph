@@ -56,6 +56,7 @@ available until its row says so.
 | NG-16 | Apply per-demand node, link and direction exclusions in placement and maximum scale. Reject conflicting routes and preserve installation restrictions and loss causes in replay. Apply maximum-flow exclusions to every case and the healthy reference. | NetLab-Model:M-15 | [Engine contract](reference/api.md#per-demand-exclusions), [Model questions](reference/questions.md#keep-traffic-off-selected-elements) | implemented | [Engine tests](../tests/analysis/test_demand_exclusions.py), [Frontend tests](../tests/frontend/test_exclusions.py) |
 | NG-19 | Resolve static Open/R over the settled link costs supplied by Model. | NetLab-Model:M-22 | [Model questions](reference/questions.md#converged-openr) | implemented | [Open/R receiver tests](../tests/frontend/test_open_r.py) |
 | NG-21 | Place each draw of uncertain demand, on paths laid once for each failure state for the forecast with headroom, or for the demand of the draw. | NG-2, NetLab-Model:M-24 | [Paths laid for a forecast](reference/api.md#paths-laid-for-a-forecast), [Model questions](reference/questions.md#draw-uncertain-demand) | implemented | [Engine tests](../tests/analysis/test_forecast_paths.py), [drawn questions](../tests/frontend/test_drawn_demand.py) |
+| NG-22 | Compute the settled routes of a BGP domain in placement and scale questions, with a controller placement in each AS. Fail a case that does not settle or could settle in more than one state. | NG-19, NetLab-Model:M-20, NetLab-Sim:BG3, NetLab-Sim:BG4 | [Settled BGP](reference/questions.md#settled-bgp) | implemented | [Comparison with NetLab-Sim](../tests/frontend/test_bgp.py) |
 
 ## Deferred
 
@@ -135,6 +136,10 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
   group rules, not a native group splitter.
 - **Default failure states**. Decide whether placement should return both recomputed and previously
   installed forwarding by default. Reporting both increases computation and the number of result rows.
+- **A narrower check for settled BGP**: a case is left open if demands of one priority cross two ASes with meshes in
+  opposite order and a link there could lose traffic. The check in `ngraph/frontend/_bgp_history.py` lets each LSP of an
+  AS use each of its links, so two loaded regions that are ASes are nearly always left open. Knowing which directions of
+  links the LSPs between two routers can take would answer more. It is worth doing when users ask for such networks.
 - **Python work under the interpreter lock**. Measure time waiting for the lock during failure analysis
   on a 96-pod DC-BB model with eight workers. Compare with
   free-threaded CPython 3.14t. CPU time outside Core calls alone cannot establish that the lock limits
