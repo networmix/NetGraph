@@ -82,6 +82,25 @@ def test_question_matches_reference(tmp_path, seed, monkeypatch):
         )
 
     assert document(actual) == document(expected)
+    controls = []
+    for study, baseline in zip(actual.studies, expected.studies, strict=True):
+        control = study.evidence[0].rows
+        assert isinstance(control, nm.PlacementRows)
+        for previous in controls:
+            for name, column in control.delivery.items():
+                assert not np.shares_memory(column, previous.delivery[name])
+        controls.append(control)
+        for case, other in zip(study.evidence, baseline.evidence, strict=True):
+            assert case.scope_totals == other.scope_totals
+            assert case.totals == other.totals
+            assert tuple(case.rows) == tuple(other.rows)
+            if case is not study.evidence[0]:
+                assert case.totals is not study.evidence[0].totals
+                assert case.scope_totals is not study.evidence[0].scope_totals
+            for name, column in case.rows.delivery.items():
+                base = control.delivery[name]
+                assert not column.flags.writeable
+                assert (column is base) == np.array_equal(column, base)
     for name in (
         "delivered",
         "requested",
