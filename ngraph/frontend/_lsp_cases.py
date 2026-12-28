@@ -380,12 +380,15 @@ def placement(request, bound, query, outputs, workers, evidence):
     order = np.empty_like(fullest.order)
     order[t.link_edges.ravel()] = fullest.order
     loads = ([1] * n, [0] * n, [0] * n) if outputs.loads else None
-    result = ngc.place_lsp_cases(t.graph, priorities, jobs, order=order, loads=loads)
+    budget = _run_options(outputs, workers)
+    result = ngc.place_lsp_cases(
+        t.graph, priorities, jobs, order=order, loads=loads, workers=min(n, budget, 8)
+    )
     return _result(
         request,
         work,
         outputs,
-        _run_options(outputs, workers),
+        budget,
         evidence,
         result,
         fullest.edges,
