@@ -66,3 +66,32 @@ def test_reference_does_not_batch_a_round(monkeypatch):
     finally:
         _reference.reset(token)
     assert batch.place([(1, (), (), (42,))]) == ((42,),)
+
+
+def test_eviction_after_a_round_larger_than_the_cache(monkeypatch):
+    mesh = Mesh("wan/a", 1, CentralizedTE("optimized"), admission="none")
+    batch = ControllerBatch(
+        "wan", {"wan/a": (mesh, 0)}, reference=_bgp._controller, inputs=_bgp._inputs
+    )
+    batch._limit = 2
+    calls = []
+    native = ngc.lay_lsp_parts
+
+    def track(parts):
+        calls.append(len(parts))
+        assert batch._ready.acquire(blocking=False)
+        batch._ready.release()
+        return native(parts)
+
+    monkeypatch.setattr(ngc, "lay_lsp_parts", track)
+    a, b, c = [
+        (2, ((0, 1, 1, 1, 10, 10),), (("wan/a", 0, 1, units),), ())
+        for units in (1, 2, 3)
+    ]
+    assert batch.place([a, b, c, a]) == ((((0,),),),) * 4
+    assert list(batch._installed) == [c, a]
+    batch.place([c])
+    batch.place([b])
+    assert list(batch._installed) == [c, b]
+    batch.place([a])
+    assert calls == [3, 1, 1]
