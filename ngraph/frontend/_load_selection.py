@@ -3,6 +3,7 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
+from typing import NamedTuple
 
 import netlab_model as nm
 import numpy as np
@@ -13,8 +14,18 @@ from ngraph.model._typed_network import _read_only
 from ngraph.utils.values import integer
 
 
+class LoadSelection(NamedTuple):
+    """Cases to keep, comparison groups and candidates for the largest loss."""
+
+    required: Sequence[int]
+    groups: Sequence[int]
+    candidates: Sequence[int]
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class SelectedResult(nm.Result[nm.ResultStudy]):
+    """Placement with loads by study and local case number, in scope, link and direction order."""
+
     selected_loads: tuple[Mapping[int, NDArray[np.int64]], ...] = field(kw_only=True)
 
 
@@ -64,9 +75,9 @@ def selected(result, maps):
 def from_batch(request, result, data, public, scopes, extra):
     """Expand only retained cases. Empty sparse lists still have coverage."""
     mapping = np.array([request.scope_keys.index(scope) for scope in scopes])
-    indices = np.flatnonzero(data["kept"][:, 0])
+    indices = np.flatnonzero(data.kept[:, 0])
     values = np.zeros((len(indices), len(request.scope_keys), len(public)), np.int64)
-    cases, scope, edge, units = data["loads"].T
+    cases, scope, edge, units = data.loads.T
     values[np.searchsorted(indices, cases), mapping[scope], public[edge]] = units
     by_case = {
         i: _read_only(

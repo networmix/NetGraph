@@ -334,3 +334,23 @@ a metric change, a partial capacity change with headroom pricing, a total
 offer of at least 2^62 units, and extra diagnostics such as plans, edge flows
 by demand, forwarding programs and delay distributions. The choice is made
 before the calculation. An error in the batch is reported to the caller.
+
+## Retain loads of selected cases
+
+For a computed placement, pass `load_selection=frontend.LoadSelection(required,
+groups, candidates)` to `frontend.run`. A three-tuple works too. Each column
+contains one entry per case, in study order and then case order. Group numbers
+are nonnegative integers. The two masks use 0 and 1. For example, with three
+cases, `LoadSelection([1, 0, 0], [0, 0, 0], [0, 1, 1])` retains a successful
+control and compares the two failures. Both are kept if they tie for a positive
+loss. A failed calculation never supplies loads. Each group compares the loss
+in units after excusing failed ends, even when it spans several studies.
+
+The returned `frontend.SelectedResult` has one mapping in `selected_loads`
+per study. A key is the zero-based case number in that study. Its value is
+a read-only int64 array of units, in the order of `request.scope_keys`, then
+`request.network.link_rows`, then the sending end A or B. A retained case
+with no traffic has an array of zeros. The usual `outputs.loads=True` also
+keeps all loads. Outside the controller batch, NetGraph builds the full
+load arrays before it selects the cases, so peak memory can still include
+all cases.
