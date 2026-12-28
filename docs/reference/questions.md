@@ -340,7 +340,7 @@ before the calculation. An error in the batch is reported to the caller.
 For a computed placement, pass `load_selection=frontend.LoadSelection(required,
 groups, candidates)` to `frontend.run`. A three-tuple works too. Each column
 contains one entry per case, in study order and then case order. Group numbers
-are nonnegative integers. The two masks use 0 and 1. For example, with three
+are nonnegative integers. The two masks accept booleans and integers 0 and 1. For example, with three
 cases, `LoadSelection([1, 0, 0], [0, 0, 0], [0, 1, 1])` retains a successful
 control and compares the two failures. Both are kept if they tie for a positive
 loss. A failed calculation never supplies loads. Each group compares the loss
