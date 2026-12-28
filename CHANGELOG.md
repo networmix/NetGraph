@@ -9,7 +9,7 @@ Placement questions can cover uncertain demand. A controller now lays the LSPs o
 
 ### Changed
 
-- **Installation**: **BREAKING** Require `netgraph-core>=0.16.0,<0.17` and `netlab-model>=0.5.0,<0.6`.
+- **Installation**: **BREAKING** Require `netgraph-core>=0.16.0,<0.17`, `netlab-model>=0.5.0,<0.6` and now also `netlab-sim>=0.4.0,<0.5`, whose BGP rules NetGraph uses.
 - **Limits by class**: **BREAKING** `max_loss` and `max_delay` take a list of `{demands, limit}`. Write `max_loss: [{demands: gold, limit: 0}]` for `max_loss: {gold: 0}`.
 - **Answers file**: **BREAKING** `ngraph run` writes `netlab-answers/8`, and NetLab-Model 0.5.0 opens no other version. Run the questions of older files again. If your program reads the file, see which fields changed in the [changes of NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md).
 - **`centralized_te` meshes**: **BREAKING** each pair of a head and a tail lays one LSP in turn, for an equal share of its demand, on the path of least metric that has room for it. An LSP whose share fits nowhere is laid with less. Before, all LSPs of a demand had one common size, and meshes of one priority were placed as if the others did not exist, so two of them could fill the same link while another path was free. For example, two sources of 8 with a short path of 10 and a longer one of 10 delivered 10 and now deliver 16. See [how a controller lays LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-a-controller-lays-lsps).
@@ -30,6 +30,7 @@ Placement questions can cover uncertain demand. A controller now lays the LSPs o
 
 ### Added
 
+- **BGP in placement and scale questions**: NetGraph computes the routes on which a `routing: bgp` domain settles after each failure and in each maintenance state, with the LSPs that a controller lays in each AS. Several backbone planes can thus be ASes that share one demand between two sites. See [Settled BGP](docs/reference/questions.md#settled-bgp).
 - **Fullest direction of every case**: each case of a placement, also of a replayed table, has the direction with the greatest share of its capacity in use, without `max_utilization` or any extra output, and the number of others with the same share. Read it with `study.fullest(case)`.
 - **Uncertain demand**: a placement question places each draw of the demand as a case of its own, together with its failures. See [Draw uncertain demand](docs/reference/questions.md#draw-uncertain-demand).
 - **Paths laid for a forecast**: NetGraph supports `traffic_matrix` and `headroom` of domains and meshes with `centralized_te`. With `traffic_matrix: forecast`, a placement computes the paths once for each failure state, for the mean demand times `headroom`, and each case sends its own offers over them. A scale search still computes them for each scale that it tries. See [Paths laid for a forecast](docs/reference/api.md#paths-laid-for-a-forecast).
