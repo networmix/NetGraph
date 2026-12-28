@@ -46,7 +46,7 @@ questions:
         [n.attach(model, request, result)],
         versions={"ngraph": "test", "netgraph-core": "test"},
     )
-    (case,) = document["answers"][0]["result"]["studies"][0]["cases"]
+    case = n.unfold_case(document["answers"][0], 0, 0)
     assert [row["result"]["plan"]["design_demand_units"] for row in case["rows"]] == [
         3 * ask
     ] * 3
@@ -249,7 +249,7 @@ questions: {{fit: {{type: placement, demands: '**'}}}}
         outputs=Outputs(edge_flows=True, residual=True),
     )
     document = build_answers(json.loads(buf.getvalue()))
-    case = document["answers"][0]["result"]["studies"][0]["cases"][0]
+    case = n.unfold_case(document["answers"][0], 0, 0)
     rows = case["rows"]
     if combine:
         (row,) = rows

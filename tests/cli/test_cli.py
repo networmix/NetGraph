@@ -6,7 +6,14 @@ from decimal import ROUND_DOWN, Inexact, localcontext
 from pathlib import Path
 
 import pytest
-from netlab_model import ask, build_answers, model_cost, read_model, view_digest
+from netlab_model import (
+    ask,
+    build_answers,
+    model_cost,
+    read_model,
+    unfold_case,
+    view_digest,
+)
 
 from ngraph import InputError, Outputs, frontend
 from ngraph.cli import main
@@ -170,7 +177,7 @@ questions:
     answer = read_answers(capsys.readouterr().out)
     assert [row["question"] for row in answer] == ["fit"]
     assert [row["result"]["scale"] for row in answer] == [1]
-    (row,) = answer[0]["result"]["studies"][0]["cases"][0]["demands"]
+    (row,) = unfold_case(answer[0], 0, 0)["demands"]
     assert row == {
         "demand": "d",
         "offered_units": 1280,
@@ -301,7 +308,7 @@ def test_atomic_replacement_failure_preserves_existing_file(model, monkeypatch, 
         assert Path(source).parent.resolve() == destination.parent.resolve()
         assert (
             target == destination
-            and json.loads(Path(source).read_text())["schema"] == "netlab-answers/8"
+            and json.loads(Path(source).read_text())["schema"] == "netlab-answers/10"
         )
         raise OSError("forced replacement error")
 
@@ -341,7 +348,7 @@ questions:
     )
     answers = read_answers(capsys.readouterr().out)
     for answer, offer, shares in zip(answers, (10, 3), ([5, 5], [2, 1]), strict=True):
-        reading = answer["result"]["studies"][0]["cases"][0]
+        reading = unfold_case(answer, 0, 0)
         (row,) = reading["rows"]
         assert row["result"]["delivered_units"] == offer
         assert [
@@ -425,7 +432,7 @@ def test_failed_case_refuses_a_bound_and_keeps_only_the_diagnostic(model, capsys
     (answer,) = read_answers(capsys.readouterr().out)
     assert answer["question"] == "fit"
     assert "verdict" not in answer and "violations" not in answer
-    healthy, failed = answer["result"]["studies"][0]["cases"]
+    healthy, failed = (unfold_case(answer, 0, index) for index in (0, 1))
     assert healthy["demands"][0]["delivered_units"] == 2
     assert failed["circuits"] == [
         {"link": {"link": "e0"}, "carrier": "first", "down": 1}
@@ -572,7 +579,9 @@ def test_controller_members_and_dead_caps(tmp_path, capsys):
     def caps(answer):
         cases = answer["result"]["studies"][0]["cases"]
         assert [row["link"] for row in cases[1]["down"]["links"]] == ["sa"]
-        return [case["dead_caps"] for case in cases]
+        return [
+            unfold_case(answer, 0, index)["dead_caps"] for index in range(len(cases))
+        ]
 
     assert caps(grouped) == [
         [],

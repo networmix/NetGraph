@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from netlab_model import build_answers, build_model, read_answers
+from netlab_model import build_answers, build_model, read_answers, unfold_case
 
 from tests.docs.pages import Fence, example_pages, fences, workspace
 
@@ -123,9 +123,10 @@ def test_documented_examples(page, tmp_path, monkeypatch):
         for case, expected in zip(
             delivery["result"]["studies"][0]["cases"], ((40, 40), (0, 80)), strict=True
         ):
-            (demand,) = case["demands"]
+            placement = unfold_case(delivery, 0, case["index"])
+            (demand,) = placement["demands"]
             assert demand["offered_units"] == demand["delivered_units"] == 80
-            (row,) = case["rows"]
+            (row,) = placement["rows"]
             links = row["edge_flows"]["links"]
             assert (links["dc1-pop1"]["DC1"], links["dc1-pop2"]["DC1"]) == expected
         assert any(

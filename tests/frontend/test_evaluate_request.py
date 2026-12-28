@@ -140,9 +140,9 @@ questions: {fit: {type: placement, demands: "**"}}
 """)
     main(["run", str(model), "-r", "-", "--loads"])
     document = build_answers(json.loads(capsys.readouterr().out))
-    assert document["schema"] == "netlab-answers/8"
+    assert document["schema"] == "netlab-answers/10"
     (answer,) = document["answers"]
-    state = answer["result"]["studies"][0]["cases"][0]
+    state = n.unfold_case(answer, 0, 0)
     assert state["cause_weights"] == [{"causes": [], "weight": "1/1"}]
     assert [row["result"]["delivered_units"] for row in state["rows"]] == [5, 4]
     assert state["scopes"][0]["loads"] == {"ab": {"a": 9, "b": 0}}

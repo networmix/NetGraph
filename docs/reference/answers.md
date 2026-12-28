@@ -1,7 +1,7 @@
 # Answers file
 
 `ngraph run` writes its answers as a JSON document in NetLab-Model's format
-`netlab-answers/8`. `read_answers` validates such a file and does not need the
+`netlab-answers/10`. `read_answers` validates such a file and does not need the
 model it came from. It refuses files of other versions. To replace an older
 file, run the questions again.
 
@@ -16,7 +16,7 @@ ngraph run model.yaml --edge-flows
 ```
 
 ```python
-from netlab_model import read_answers
+from netlab_model import read_answers, unfold_case
 
 document = read_answers("model.answers.json")
 answers = {item["question"]: item for item in document["answers"]}
@@ -24,7 +24,7 @@ answers = {item["question"]: item for item in document["answers"]}
 def first_case(name):
     return answers[name]["result"]["studies"][0]["cases"][0]
 
-placed = first_case("ecmp")["rows"][0]
+placed = unfold_case(answers["ecmp"], 0, 0)["rows"][0]
 pair = first_case("unrestricted")["pairs"][0]
 for row in (placed, pair):
     links = row["edge_flows"]["links"]
@@ -61,7 +61,7 @@ diagnostic in place of measurements, so check for it first.
 
 | Question or mode | Where to look in a measured case |
 | --- | --- |
-| Computed `placement` | `demands` for totals per demand, `rows` for individual flows, `scopes` for losses and requested loads by domain or mesh |
+| Computed `placement` | `readings` for ordered whole columns and `scopes` for losses and requested loads by domain or mesh. `unfold_case` restores `demands` and `rows`. |
 | `max_flow` | `pairs`, one for each pair of endpoints |
 | `max_scale` | `scale` and `history`. If a factor fits, `rows`, `totals` and the requested loads in `scopes` describe the placement at the largest one |
 | Recorded table | `table`, `digest_check`, `pairs`, `most_loaded_wires` and `edge_flows` |
@@ -101,9 +101,9 @@ recorded table has `unavailable: engine_preparation` here.
 
 ## Optional readings
 
-Readings that you did not request, such as cost histograms, are absent. A
-reading that you requested but that does not apply has an `unavailable`
-reason. An empty cut, on the other hand, is a result and is written as `[]`.
+Computed placement records unrequested readings as `not_recorded`. In a
+case returned by `unfold_case`, those readings are absent. A requested reading
+that does not apply has an `unavailable` reason. An empty cut is written as `[]`.
 
 - `cost_distribution` groups the delivered units of a placement, or of the
   placement at the largest scale, by path cost. The bins of

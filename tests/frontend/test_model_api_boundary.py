@@ -85,7 +85,7 @@ def test_cost_histogram_is_shared_with_the_model():
     document = nm.project_answers(
         model, [answer], versions={"ngraph": ng.__version__, "netgraph-core": "test"}
     )
-    case = document["answers"][0]["result"]["studies"][0]["cases"][0]
+    case = nm.unfold_case(document["answers"][0], 0, 0)
     assert case["rows"][0]["cost_distribution"] == {
         "kind": "delivered_by_path_cost",
         "cost_domain": "physical_network",

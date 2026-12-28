@@ -4,6 +4,7 @@ from math import inf
 from typing import Any, cast
 
 import netlab_model as nm
+import numpy as np
 
 from ngraph.analysis.demands import mesh_pairs
 from ngraph.analysis.flow_results import Unavailable
@@ -289,8 +290,82 @@ def _placement_rows(
     return tuple(rows)
 
 
+def _dense_placement_columns(edges, native, case, control) -> nm.PlacementRows:
+    reference = native._offered[case]
+    requested = native.requested[case]
+    admitted = native.admitted[case]
+    delivered = native.delivered[case]
+    cost = native.outputs.cost
+    if cost is None:
+        cost = np.full(len(reference), None, dtype=object)
+    else:
+        cost = np.asarray(
+            [None if isinstance(value, Unavailable) else value for value in cost[case]],
+            dtype=object,
+        )
+    codes = native.termination[case]
+    termination = np.empty(codes.shape, dtype=object)
+    for code in np.unique(codes):
+        termination[codes == code] = Termination(int(code)).name.lower()
+
+    def hold(values, baseline):
+        if baseline is not None and np.array_equal(values, baseline):
+            return baseline
+        owned = np.array(values, copy=True)
+        owned.flags.writeable = False
+        return owned
+
+    readings = {
+        "requested_units": requested,
+        "offered_units": np.where(
+            np.asarray(native.admission) == "none", requested, None
+        ),
+        "unadmitted_units": requested - admitted,
+        "total_cost": cost,
+        "admitted_units": admitted,
+        "delivered_units": delivered,
+        "source_drop_units": native.source_drops[case],
+        "edge_drop_units": native.edge_drops[case],
+        "termination": termination,
+    }
+    sources = {}
+    if native.ingress:
+        for ref in native.ingress:
+            sources.setdefault((ref.owner, ref.tail), []).append(
+                edges.nodes[edges._topology._public_names[ref.source]]
+            )
+    pools = (None,) * len(reference)
+    if sources:
+        owners = {
+            entry.pair: tuple(sorted(sources[entry.key]))
+            for entry in edges._topology._ingresses
+            if entry.pair is not None and entry.key in sources
+        }
+        pools = tuple(
+            next(
+                (
+                    owners[key]
+                    for keys in mesh_pairs(row, edges._topology)
+                    for key in keys
+                    if key in owners
+                ),
+                None,
+            )
+            for row in native.rows
+        )
+    return nm.PlacementRows(
+        {
+            name: hold(values, None if control is None else control.delivery[name])
+            for name, values in readings.items()
+        },
+        hold(reference, None if control is None else control.reference),
+        hold(reference - delivered, None if control is None else control.shortfall),
+        control.pools if control is not None and pools == control.pools else pools,
+    )
+
+
 def placement_evidence(
-    edges: _Edges, native, case: int, outputs, excused
+    edges: _Edges, native, case: int, outputs, excused, control: nm.PlacementRows | None
 ) -> nm.CaseEvidence:
     node_names = edges._topology._public_names
     link_rows = tuple(map(int, edges.link_rows))
@@ -302,7 +377,9 @@ def placement_evidence(
     if native.rows and native._case_residual is not None:
         dense["residual"] = nm.DenseReading(native._case_residual[case].T, link_rows)
     return nm.CaseEvidence(
-        rows=_placement_rows(edges, native, case, outputs),
+        rows=_placement_rows(edges, native, case, outputs)
+        if outputs.calls or native.outputs.edge_flows is not None
+        else _dense_placement_columns(edges, native, case, control),
         totals=_totals(native, case, excused),
         dead_caps=nm.OutputUnavailable("scope")
         if isinstance(caps, Unavailable)

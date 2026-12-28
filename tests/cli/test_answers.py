@@ -43,7 +43,7 @@ def _answers(path, *args):
 
 
 def _case(answer, study=0, case=0):
-    return answer["result"]["studies"][study]["cases"][case]
+    return n.unfold_case(answer, study, case)
 
 
 @pytest.fixture
@@ -359,7 +359,7 @@ def test_tutorial_round_trips_in_a_fresh_process(tmp_path):
         timeout=10,
     )
     document = json.loads(checked.stdout)
-    assert document["schema"] == "netlab-answers/8"
+    assert document["schema"] == "netlab-answers/10"
     assert document["provenance"]["versions"]["ngraph"] == __version__
     equal, free = document["answers"]
     assert equal["q"] == free["q"] == 1
@@ -401,7 +401,8 @@ failures:
 questions: {fit: {type: placement, demands: d, failures: mixed}}
 """,
     )
-    (study,) = _answers(path)["fit"]["result"]["studies"]
+    answer = _answers(path)["fit"]
+    (study,) = answer["result"]["studies"]
     healthy, cut = study["cases"]
     # The first mode has 1/4 of the weight and fails main half of the time.
     assert healthy["chance"] == "1/8"
@@ -415,7 +416,7 @@ questions: {fit: {type: placement, demands: d, failures: mixed}}
         {"causes": [0], "weight": "1/8"},
         {"causes": [1], "weight": "3/4"},
     ]
-    assert cut["rows"][0]["result"]["delivered_units"] == 4
+    assert _case(answer, case=cut["index"])["rows"][0]["result"]["delivered_units"] == 4
 
 
 def test_scale_searches_publish_in_case_order_and_feed_placement(tmp_path):
@@ -562,7 +563,7 @@ questions:
         }
     ]
     document = n.read_answers(path.with_suffix(".json"))
-    rows = _case(document["answers"][0])["rows"]
+    rows = document["answers"][0]["result"]["studies"][0]["registry"]["leaves"]
     rows[0]["demand"], rows[1]["demand"] = rows[1]["demand"], rows[0]["demand"]
     with pytest.raises(ValueError, match="offered units disagree with the leaves"):
         n.build_answers(document)
@@ -669,7 +670,11 @@ def test_installed_mesh_cost_distribution_is_refused(tmp_path, capsys):
     answer = _answers(path, "--question", "switched")["switched"]
     cases = answer["result"]["studies"][0]["cases"]
     assert len(cases) == 2
-    assert all("cost_distribution" not in row for case in cases for row in case["rows"])
+    assert all(
+        "cost_distribution" not in row
+        for case in cases
+        for row in _case(answer, case=case["index"])["rows"]
+    )
 
     with pytest.raises(SystemExit) as failure:
         main(
@@ -718,7 +723,10 @@ def test_computed_path_bins_round_trip_for_placement_and_best_scale(
     for answer in _answers(path).values():
         field = "pairs" if answer["result"]["kind"] == "replay" else "rows"
         for case in answer["result"]["studies"][0]["cases"]:
-            assert all("cost_distribution" not in row for row in case[field])
+            assert all(
+                "cost_distribution" not in row
+                for row in _case(answer, case=case["index"])[field]
+            )
 
 
 def test_installed_capacity_cost_distribution_has_a_supported_reason(tmp_path):
@@ -870,7 +878,7 @@ def test_answers_file_holds_a_case_with_lost_or_excused_traffic(
     path = tmp_path / "answers.json"
     main(["run", str(model), "-r", str(path), "--quiet"])
     (answer,) = n.read_answers(path)["answers"]
-    case = answer["result"]["studies"][0]["cases"][1]
+    case = _case(answer, case=1)
 
     def total(*fields):
         return sum(row[field] for row in case["demands"] for field in fields)

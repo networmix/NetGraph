@@ -4,7 +4,7 @@ import json
 
 import pytest
 import yaml
-from netlab_model import Refused, ask, attach, build_model
+from netlab_model import Refused, ask, attach, build_model, unfold_case
 
 from ngraph import frontend
 from ngraph.cli import main
@@ -266,7 +266,7 @@ ORDER = ["T[2]", "T[10]"]  # address order; text order would put T[10] first
 
 def test_published_dead_caps_follow_destination_address_order(tmp_path):
     answer = _published(tmp_path, _wcmp_group(None, failures=True))
-    healthy, cut = answer["result"]["studies"][0]["cases"]
+    healthy, cut = (unfold_case(answer, 0, index) for index in range(2))
     # With sa down, group 0 (sa) of S's two equal groups loses its share of 1/2.
     assert cut["dead_caps"] == [
         {

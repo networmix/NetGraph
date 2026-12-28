@@ -18,6 +18,7 @@ from netlab_model import (
     OutputRow,
     OutputUnavailable,
     PairPlan,
+    PlacementRows,
     Request,
     Result,
     ResultStudy,
@@ -647,6 +648,9 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
         leaf_positions = {
             (leaf.demand, leaf.expansion): i for i, leaf in enumerate(request.leaves)
         }
+        scope_positions = [[] for _ in request.scope_keys]
+        for demand, scope in enumerate(request.demands.forwarding):
+            scope_positions[scope].append(demand)
         link_count = len(request.network.link_rows)
         public = outputs.loads or outputs.edge_flows
         loads = (
@@ -660,6 +664,7 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
         failures = {}
         readings = defaultdict(dict)
         case_evidence: list[CaseEvidence | None] | None = None
+        control_rows: PlacementRows | None = None
         if evidence:
             case_evidence = [None for _ in cases]
         for start, end, result, source in batches:
@@ -678,9 +683,12 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
                     failures[i] = replace(failure, in_source=result is None)
                 elif case_evidence is not None:
                     assert edge_map is not None and result is not None
-                    case_evidence[i] = placement_evidence(
-                        edge_map, result, local, outputs, excused
+                    entry = placement_evidence(
+                        edge_map, result, local, outputs, excused, control_rows
                     )
+                    case_evidence[i] = entry
+                    if i == 0 and isinstance(entry.rows, PlacementRows):
+                        control_rows = entry.rows
                 case_loads = (
                     None
                     if result is None or result.outputs.loads is None
@@ -752,6 +760,16 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
                         values = reference, arrived, lost - path, path, 0
                     leaf_values[:, i, leaf_positions[pos]] = values
                     totals[:, i, pos[0]] += values
+                if case_evidence is not None:
+                    scope_totals = tuple(
+                        tuple(
+                            map(int, totals[:4, i, members].sum(axis=1, dtype=object))
+                        )
+                        for members in scope_positions
+                    )
+                    case_evidence[i] = replace(
+                        case_evidence[i], scope_totals=scope_totals
+                    )
             if result is not None:
                 for name, cells in _reading_values(
                     bound, request, result, end - start, positions, start

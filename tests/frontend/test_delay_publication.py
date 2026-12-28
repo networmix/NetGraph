@@ -109,7 +109,8 @@ def test_summary_all_eight_cases_attach_and_publish(histogram, tmp_path):
     assert block["delay_bounds"] == [{"key": 0, "limit": 10, "demands": ["ny-chi"]}]
     (saved_study,) = block["studies"]
     assert len(saved_study["cases"]) == 8
-    for i, case in enumerate(saved_study["cases"]):
+    for i in range(len(saved_study["cases"])):
+        case = n.unfold_case(saved, 0, i)
         assert case["index"] == i
         assert F(case["chance"]) == F(49, 50) ** (3 - len(cuts[i])) * F(1, 50) ** len(
             cuts[i]
@@ -342,7 +343,7 @@ def test_bound_refusal_is_case_data_and_located_by_attach(
     assert answer.verdict == "held" and answer.violating == ()
     assert answer.studies[0].delay_within(1) == (entry,)
     (saved,) = n.project_answers(model, [answer], versions=VERSIONS)["answers"]
-    healthy, cut = saved["result"]["studies"][0]["cases"]
+    healthy, cut = (n.unfold_case(saved, 0, index) for index in range(2))
     assert healthy["cause_weights"] == [{"causes": [], "weight": "1/1"}]
     assert cut["chance"] == 0 and cut["cause_weights"] == []
     assert cut["delay_within"] == [
