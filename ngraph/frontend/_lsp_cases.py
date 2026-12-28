@@ -98,7 +98,7 @@ def _pairs(relation, mapping, ids, offset):
 def _cases(request, work):
     t = work.roster._topology
     nodes, links = _Edges(work.prepared, request).case_rows
-    changes = [[], [], [], [], []]
+    changes = ([], [], [], [], [])
     controls = []
     counts = []
     for study in request.studies:
@@ -165,9 +165,9 @@ def _healthy(work, outputs, workers, data, order, failures, loads):
     t = work.roster._topology
     rows = []
     if 0 not in failures:
-        amounts = data["values"][data["index"][0]][:, order].tolist()
+        amounts = data.values[data.index[0]][:, order].tolist()
         drops = [[] for _ in order]
-        for j, e, n in data["drops"].tolist():
+        for j, e, n in data.drops.tolist():
             drops[j].append((e, n))
         for i, ask in enumerate(work.reference):
             delivery = MeshDelivery(
@@ -257,7 +257,7 @@ def _evidence(rows, totals, scopes):
 def _distributions(data, order):
     """The batch reports only delivered traffic, in priority order."""
     rows = {}
-    for case, row, cost, units in data["costs"].tolist():
+    for case, row, cost, units in data.costs.tolist():
         bins = rows.setdefault((case, row), {})
         bins[cost] = bins.get(cost, 0) + units
 
@@ -281,15 +281,15 @@ def _result(
     account = reader._accounting(request, work.accounting)
     failures = {
         i: _LossIteration(message, tuple(edges), reason).at(t, work.priorities[k])
-        for i, (k, message, edges, reason) in data["failures"].items()
+        for i, (k, message, edges, reason) in data.failures.items()
     }
     public = np.argsort(t.link_edges.ravel())
     loads = None
     if outputs.loads:
         loads = np.zeros(
-            (len(data["index"]), len(work.scopes), t.graph.num_edges()), np.int64
+            (len(data.index), len(work.scopes), t.graph.num_edges()), np.int64
         )
-        case, scope, edge, units = data["loads"].T
+        case, scope, edge, units = data.loads.T
         loads[case, scope, public[edge]] = units
         loads = loads.reshape((*loads.shape[:2], -1, 2))
     healthy = _healthy(
@@ -318,7 +318,7 @@ def _result(
     scope_index = [request.scope_keys.index(reader._scope_key(f)) for f in work.scopes]
     scope_totals = {}
     if evidence:
-        for i, scope, offered, sent, source, edge, excused in data["totals"].tolist():
+        for i, scope, offered, sent, source, edge, excused in data.totals.tolist():
             if scope == -1:
                 totals[i] = (offered, sent, source, edge, excused)
             else:
@@ -343,7 +343,7 @@ def _result(
                 fullest.append(None)
                 cases.append(None)
                 continue
-            e, used, cap, ties = data["fullest"][i].tolist()
+            e, used, cap, ties = data.fullest[i].tolist()
             fullest.append(
                 None if e < 0 else nm.Fullest(reader_edges[public[e]], used, cap, ties)
             )
@@ -354,15 +354,15 @@ def _result(
                     nm.OutputRow(demand, expansion, value)
                     for (demand, expansion), value in zip(positions, bins, strict=True)
                 )
-            index = data["index"][i]
+            index = data.index[i]
             if np.all(index == -2):
                 amounts[:, j] = amounts[:, 0]
                 by_demand[:, j] = by_demand[:, 0]
                 if evidence:
                     cases.append(_evidence(control, totals[i], tuple(scope_totals[i])))
                 continue
-            columns = np.where(index == -2, data["index"][start], index)
-            readings = data["values"][columns][:, order]
+            columns = np.where(index == -2, data.index[start], index)
+            readings = data.values[columns][:, order]
             delivered, source, edge, excused = readings
             values = np.stack(
                 (asks - excused, delivered, edge, source - excused, excused)

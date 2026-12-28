@@ -863,7 +863,10 @@ def run(
     group numbers. The result's `selected_loads` maps case numbers in each
     study to arrays by scope, link and direction. It includes successful
     required cases and every candidate tied at its group's largest positive loss.
-    Requesting all loads with `outputs.loads` keeps those too.
+    Requesting all loads with `outputs.loads` keeps those too. Use
+    `frontend.LoadSelection` to name these three inputs. The return type is
+    `frontend.SelectedResult`. Outside the controller batch the calculation
+    still materializes all loads before selecting the cases to retain.
 
     **Raises**
 

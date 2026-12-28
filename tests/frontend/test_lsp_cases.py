@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from ngraph import Outputs
-from ngraph.frontend import run
+from ngraph.frontend import LoadSelection, SelectedResult, run
 from ngraph.frontend._lsp_cases import _reference
 
 
@@ -148,11 +148,12 @@ def test_selected_loads_across_studies(tmp_path, monkeypatch):
     groups = [i % 2 for i in range(count)]
     required = [1] + [0] * (count - 1)
     candidates = [1] * (count - 1) + [0]
-    selection = required, groups, candidates
+    selection = LoadSelection(required, groups, candidates)
     for reference in (False, True):
         token = _reference.set(reference)
         try:
             result = run(request, workers=1, evidence=True, load_selection=selection)
+            assert isinstance(result, SelectedResult)
         finally:
             _reference.reset(token)
         j = 0
