@@ -11,6 +11,7 @@ import numpy as np
 
 from ngraph._errors import UnitRangeError
 from ngraph.analysis.cases import Case
+from ngraph.analysis.costs import path_cost_report
 from ngraph.analysis.meshes import MeshDelivery, _set_masks, _sets
 from ngraph.analysis.placement import (
     _describe,
@@ -18,7 +19,13 @@ from ngraph.analysis.placement import (
     _run_options,
     scaled_expansion,
 )
-from ngraph.analysis.placement_values import _Draw, _Evaluation, _publish
+from ngraph.analysis.placement_values import (
+    _cells,
+    _Draw,
+    _Evaluation,
+    _publish,
+    _readonly_cells,
+)
 from ngraph.analysis.states import _LossIteration
 from ngraph.frontend import _load_selection
 from ngraph.frontend import _placement_reader as reader
@@ -179,7 +186,7 @@ def _healthy(work, outputs, workers, data, order, failures, loads):
         tuple(rows),
         failure=failures.get(0),
     )
-    flags = replace(outputs, loads=False, drops_by_edge=True)
+    flags = replace(outputs, loads=False, drops_by_edge=True, cost_distribution=False)
     result = _publish(work, workers, flags, (Case(),), [(0, value)])
     if outputs.loads:
         result = replace(
@@ -221,6 +228,21 @@ def _evidence(asks, readings, totals):
     )
 
 
+def _distributions(data, order):
+    """The batch reports only delivered traffic, in priority order."""
+    rows = {}
+    for case, row, cost, units in data["costs"].tolist():
+        bins = rows.setdefault((case, row), {})
+        bins[cost] = bins.get(cost, 0) + units
+
+    def readings(case):
+        return tuple(
+            path_cost_report(rows.pop((case, row), {}), pooled=False) for row in order
+        )
+
+    return readings
+
+
 def _result(
     request, work, outputs, workers, evidence, data, reader_edges, counts, extra
 ):
@@ -253,6 +275,17 @@ def _result(
         failures,
         None if loads is None else loads[:1],
     )
+    distributions = None
+    grid = None
+    if outputs.cost_distribution:
+        distributions = _distributions(data, order)
+        grid = _cells((1, len(order)))
+        if 0 not in failures:
+            grid[0] = distributions(0)
+        healthy = replace(
+            healthy,
+            outputs=replace(healthy.outputs, cost_distribution=_readonly_cells(grid)),
+        )
     if outputs.reference_cost:
         healthy = replace(healthy, reference_cost=reader._reference_costs(roster))
     totals = {i: rest for i, scope, *rest in data["totals"].tolist() if scope == -1}
@@ -261,6 +294,7 @@ def _result(
     asks = np.asarray(work.reference)
     for study, count in zip(request.studies, counts, strict=True):
         failed = {}
+        costs = {}
         fullest = []
         cases = []
         amounts = np.zeros((5, count, len(request.leaves)), np.int64)
@@ -276,6 +310,13 @@ def _result(
             fullest.append(
                 None if e < 0 else nm.Fullest(reader_edges[public[e]], used, cap, ties)
             )
+            if distributions is not None:
+                assert grid is not None
+                bins = grid[0] if i == 0 else distributions(i)
+                costs[j] = tuple(
+                    nm.OutputRow(demand, expansion, value)
+                    for (demand, expansion), value in zip(positions, bins, strict=True)
+                )
             index = data["index"][i]
             if np.all(index == -2):
                 amounts[:, j] = amounts[:, 0]
@@ -319,7 +360,9 @@ def _result(
                 account[1],
                 account[2],
                 account[3],
-                case_outputs=nm.CaseOutputs(count, failures=failed),
+                case_outputs=nm.CaseOutputs(
+                    count, failures=failed, cost_distribution=costs
+                ),
                 kind=study.kind,
                 state=study.state,
                 fullest=tuple(fullest),
@@ -347,6 +390,7 @@ def placement(request, bound, query, outputs, workers, evidence, selection):
             cost=outputs.cost,
             loads=outputs.loads,
             reference_cost=outputs.reference_cost,
+            cost_distribution=outputs.cost_distribution,
         )
     ):
         return None
@@ -394,7 +438,13 @@ def placement(request, bound, query, outputs, workers, evidence, selection):
         loads = tuple([0] * extra + column for column in selection)
     budget = _run_options(outputs, workers)
     result = ngc.place_lsp_cases(
-        t.graph, priorities, jobs, order=order, loads=loads, workers=min(n, budget, 8)
+        t.graph,
+        priorities,
+        jobs,
+        order=order,
+        loads=loads,
+        costs=outputs.cost_distribution,
+        workers=min(n, budget, 8),
     )
     answer = _result(
         request,
