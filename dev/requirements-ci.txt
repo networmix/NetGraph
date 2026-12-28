@@ -1,2 +1,3 @@
 -r requirements-model.txt
 netgraph-core==0.16.0
+netlab-sim==0.4.0
