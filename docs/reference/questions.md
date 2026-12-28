@@ -380,7 +380,9 @@ only. It can come to several if the losses of one AS change what the LSPs of
 another have to carry, and back, as with two demands of one priority that cross
 two ASes in opposite order. The state then depends on earlier failures, also in
 the healthy network. Such a case fails with a message that names the meshes and
-the ASes, and so does one whose losses on full links do not settle. The other
+the ASes, and so does one whose losses on full links do not settle. Several
+backbone planes come to such a case only through a site that carries traffic from
+one plane to another, which `ebgp_export: own` on the sites rules out. The other
 cases have their results, but a question whose limit needs the failed case has no
 verdict. `cost`, `min_cut` and `plan` are marked
 `inapplicable`, and `forwarding`, `delay_distribution` and `cost_distribution`

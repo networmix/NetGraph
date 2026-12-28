@@ -66,12 +66,13 @@ def settle(target, rules, external, listeners, price, extra, port):
     """Settle BGP for one destination: the peers and links, or exits and -1, that each router chooses.
 
     This function reads its arguments and nothing else. `rules` holds the AS numbers, the
-    AS number of a drain and whether multipath is on. `external` has the peers and links
+    AS number of a drain, whether multipath is on, and the routers that announce only the
+    addresses of their AS to other ASes. `external` has the peers and links
     of each router towards other ASes, and `listeners` the routers of its own AS that hear
     it. `price((speaker, listener))` is asked only for the cost to several speakers that a
     router compares. `extra` and `port` prepend AS numbers by router and by link.
     """
-    asn, drain_asn, multipath = rules
+    asn, drain_asn, multipath, own_only = rules
     choices = {}
     learned = defaultdict(dict)
     best = {target: Path()}
@@ -108,7 +109,9 @@ def settle(target, rules, external, listeners, price, extra, port):
                     wire,
                     None
                     if path is None
-                    else announce(path, asn[node], drain_asn, added, None),
+                    else announce(
+                        path, asn[node], drain_asn, added, None, node in own_only
+                    ),
                 )
             internal = (
                 None
@@ -266,7 +269,7 @@ class _Routes:
         plan = self.plan
         choices = settle(
             target,
-            (plan.asn, plan.drain_asn, self.multipath),
+            (plan.asn, plan.drain_asn, self.multipath, plan.own_only),
             self.external,
             self.internal,
             price,
