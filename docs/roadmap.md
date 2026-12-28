@@ -137,9 +137,10 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
 - **Default failure states**. Decide whether placement should return both recomputed and previously
   installed forwarding by default. Reporting both increases computation and the number of result rows.
 - **A narrower check for settled BGP**: a case is left open if demands of one priority cross two ASes with meshes in
-  opposite order and a link there could lose traffic. The check in `ngraph/frontend/_bgp_history.py` lets each LSP of an
-  AS use each of its links, so two loaded regions that are ASes are nearly always left open. Knowing which directions of
-  links the LSPs between two routers can take would answer more. It is worth doing when users ask for such networks.
+  opposite order and a link there could lose traffic. The check in `ngraph/frontend/_bgp_history.py` lets each LSP use every
+  link, in every direction, that is on some path without a loop between its routers, all at the same time. Two loaded
+  regions that are ASes with many rings are therefore nearly always left open. Bounding what several LSPs can carry over
+  one link together, from their metrics and the room on it, would answer more. It is worth doing when users ask for such networks.
 - **Python work under the interpreter lock**. Measure time waiting for the lock during failure analysis
   on a 96-pod DC-BB model with eight workers. Compare with
   free-threaded CPython 3.14t. CPU time outside Core calls alone cannot establish that the lock limits
