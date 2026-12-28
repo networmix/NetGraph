@@ -4,6 +4,7 @@ from contextvars import ContextVar
 from dataclasses import replace
 from fractions import Fraction
 from itertools import chain
+from types import MappingProxyType
 
 import netgraph_core as ngc
 import netlab_model as nm
@@ -193,20 +194,41 @@ def _healthy(work, outputs, workers, data, order, failures, loads):
     return result
 
 
-def _evidence(asks, readings, totals):
-    delivered, source, edge = readings[:3].tolist()
-    rows = tuple(
-        nm.RowEvidence(
-            nm.RowDelivery(ask, ask, 0, None, ask, got, s, d, "complete"),
-            None,
-            ask,
-            ask - got,
-        )
-        for ask, got, s, d in zip(asks, delivered, source, edge, strict=True)
+def _columns(asks, readings, index, control):
+    """Expose the native whole-column comparison in the Model leaf registry."""
+    if control is None:
+        request = _read_only(asks.copy())
+        values = {
+            "requested_units": request,
+            "offered_units": request,
+            "unadmitted_units": _read_only(np.zeros_like(asks)),
+            "total_cost": _read_only(np.full(len(asks), None, object)),
+            "admitted_units": request,
+            "termination": _read_only(np.full(len(asks), "complete", object)),
+        }
+        pools = (None,) * len(asks)
+    else:
+        request = control.reference
+        values = dict(control.delivery)
+        pools = control.pools
+    for j, key in enumerate(
+        ("delivered_units", "source_drop_units", "edge_drop_units")
+    ):
+        if index[j] != -2:
+            values[key] = _read_only(readings[j].copy())
+    shortfall = (
+        control.shortfall
+        if index[0] == -2
+        else _read_only(request - values["delivered_units"])
     )
+    return nm.PlacementRows(MappingProxyType(values), request, shortfall, pools)
+
+
+def _evidence(rows, totals, scopes):
     offered, sent, dropped, lost, _ = totals
     return nm.CaseEvidence(
         rows=rows,
+        scope_totals=scopes,
         totals=nm.PlacementTotals(
             offered,
             sent,
@@ -253,7 +275,17 @@ def _result(
         failures,
         None if loads is None else loads[:1],
     )
-    totals = {i: rest for i, scope, *rest in data["totals"].tolist() if scope == -1}
+    totals = {}
+    scope_index = [request.scope_keys.index(reader._scope_key(f)) for f in work.scopes]
+    scope_totals = {}
+    if evidence:
+        for i, scope, offered, sent, source, edge, excused in data["totals"].tolist():
+            if scope == -1:
+                totals[i] = (offered, sent, source, edge, excused)
+            else:
+                if i not in scope_totals:
+                    scope_totals[i] = [(0, 0, 0, 0)] * len(request.scope_keys)
+                scope_totals[i][scope_index[scope]] = (offered, sent, edge, source)
     studies = []
     start = extra
     asks = np.asarray(work.reference)
@@ -261,6 +293,7 @@ def _result(
         failed = {}
         fullest = []
         cases = []
+        control = None
         amounts = np.zeros((5, count, len(request.leaves)), np.int64)
         by_demand = np.zeros((5, count, len(request.demands.rows)), np.int64)
         for j in range(count):
@@ -279,7 +312,7 @@ def _result(
                 amounts[:, j] = amounts[:, 0]
                 by_demand[:, j] = by_demand[:, 0]
                 if evidence:
-                    cases.append(cases[0])
+                    cases.append(_evidence(control, totals[i], tuple(scope_totals[i])))
                 continue
             columns = np.where(index == -2, data["index"][start], index)
             readings = data["values"][columns][:, order]
@@ -290,7 +323,10 @@ def _result(
             amounts[:, j, leaves] = values
             np.add.at(by_demand[:, j].T, demands, values.T)
             if evidence:
-                cases.append(_evidence(work.reference, readings, totals[i]))
+                rows = _columns(asks, readings, index, control)
+                if j == 0:
+                    control = rows
+                cases.append(_evidence(rows, totals[i], tuple(scope_totals[i])))
         fields = {}
         a = b = None
         if loads is not None:
