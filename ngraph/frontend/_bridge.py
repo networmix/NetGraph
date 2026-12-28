@@ -1,10 +1,12 @@
 """Translate NetLab-Model requests to prepared NetGraph analyses."""
 
 from collections.abc import Mapping as _Mapping
+from collections.abc import Sequence as _Sequence
 from dataclasses import replace as _replace
 from itertools import product as _product
 from typing import Any as _Any
 from typing import cast as _cast
+from typing import overload as _overload
 
 import numpy as _np
 from netlab_model import CaseEvidence as _CaseEvidence
@@ -43,6 +45,7 @@ from ngraph.analysis.placement import PlacementQuery as _PlacementQuery
 from ngraph.analysis.preparation import _prepare_columns as _bind_columns
 from ngraph.analysis.topology import _ColumnInput
 from ngraph.analysis.units import UnitsSettings as _UnitsSettings
+from ngraph.frontend import _load_selection
 from ngraph.frontend._capacity_refusal import missing_weight_refusal
 from ngraph.frontend._capacity_refusal import (
     written_capacity_refusal as _written_capacity_refusal,
@@ -806,20 +809,51 @@ def _check_outputs(request: _Request, outputs: Outputs, evidence: bool) -> None:
             raise _OutputRefusal(name, reason, instead)
 
 
+@_overload
 def run(
     request: _Request,
     *,
     workers: int | None = None,
     outputs: Outputs = _DEFAULT_OUTPUTS,
     evidence: bool = False,
+    load_selection: None = None,
+) -> _Result[_ResultStudy]: ...
+
+
+@_overload
+def run(
+    request: _Request,
+    *,
+    workers: int | None = None,
+    outputs: Outputs = _DEFAULT_OUTPUTS,
+    evidence: bool = False,
+    load_selection: tuple[_Sequence[int], _Sequence[int], _Sequence[int]],
+) -> _load_selection.SelectedResult: ...
+
+
+def run(
+    request: _Request,
+    *,
+    workers: int | None = None,
+    outputs: Outputs = _DEFAULT_OUTPUTS,
+    evidence: bool = False,
+    load_selection: tuple[_Sequence[int], _Sequence[int], _Sequence[int]] | None = None,
 ) -> _Result[_ResultStudy]:
     """Compute a request from `netlab_model.ask` for `netlab_model.attach`.
 
     `workers` is the number of threads that compute cases in parallel, and
-    `None` uses the CPU count. `outputs` selects extra readings. With
+    `None` uses the CPU count. A controller failure batch uses at most eight
+    threads within this budget. `outputs` selects extra readings. With
     `evidence=True` the result keeps the data that
     `netlab_model.project_answers` needs to write an answers document, which
     cannot contain installed forwarding.
+
+    For a computed placement, `load_selection=(required, groups, candidates)`
+    selects loads in study and case order. Give integer flags and nonnegative
+    group numbers. The result's `selected_loads` maps case numbers in each
+    study to arrays by scope, link and direction. It includes successful
+    required cases and every candidate tied at its group's largest positive loss.
+    Requesting all loads with `outputs.loads` keeps those too.
 
     **Raises**
 
@@ -829,6 +863,7 @@ def run(
       Its `refusals` name the places in the model.
     """
     _check_request(request)
+    selection = _load_selection.checked(request, load_selection)
     if not isinstance(outputs, Outputs):
         raise _InputTypeError(("outputs",), "expected Outputs", outputs)
     evidence = _flag(evidence, ("evidence",))
@@ -869,7 +904,13 @@ def run(
         retained = _replace(outputs, cost=True) if evidence else outputs
         if isinstance(query, _PlacementQuery):
             result = placement_result(
-                request, bound, query, retained, worker_count, evidence=evidence
+                request,
+                bound,
+                query,
+                retained,
+                worker_count,
+                evidence=evidence,
+                selection=selection,
             )
         elif isinstance(query, _MaxScaleQuery):
             result = _max_scale_result(

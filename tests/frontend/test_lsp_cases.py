@@ -109,3 +109,43 @@ def test_native_error_is_not_retried(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="batch failed"):
         run(req, workers=1)
     run(req, workers=1, outputs=Outputs(plan=True))
+
+
+def test_selected_loads_across_studies(tmp_path, monkeypatch):
+    _, request = question(tmp_path, 4)
+    full = run(request, workers=1, outputs=Outputs(loads=True))
+    count = sum(len(s.status) for s in full.studies)
+    losses = [
+        int(d) for s in full.studies for d in (s.offered - s.delivered).sum(axis=1)
+    ]
+    groups = [i % 2 for i in range(count)]
+    required = [1] + [0] * (count - 1)
+    candidates = [1] * (count - 1) + [0]
+    selection = required, groups, candidates
+    for reference in (False, True):
+        token = _reference.set(reference)
+        try:
+            result = run(request, workers=1, evidence=True, load_selection=selection)
+        finally:
+            _reference.reset(token)
+        j = 0
+        for expected, actual, kept in zip(
+            full.studies, result.studies, result.selected_loads, strict=True
+        ):
+            assert actual.from_a is None
+            for i in range(len(expected.status)):
+                wanted = required[j] or (
+                    candidates[j]
+                    and losses[j] > 0
+                    and losses[j] == max(losses[j % 2 : -1 : 2])
+                )
+                assert (i in kept) == bool(wanted)
+                if i in kept:
+                    np.testing.assert_array_equal(
+                        kept[i][..., 0], expected.scope_from_a[i]
+                    )
+                    np.testing.assert_array_equal(
+                        kept[i][..., 1], expected.scope_from_b[i]
+                    )
+                    assert not kept[i].flags.writeable
+                j += 1

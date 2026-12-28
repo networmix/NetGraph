@@ -20,6 +20,7 @@ from ngraph.analysis.placement import (
 )
 from ngraph.analysis.placement_values import _Draw, _Evaluation, _publish
 from ngraph.analysis.states import _LossIteration
+from ngraph.frontend import _load_selection
 from ngraph.frontend import _placement_reader as reader
 from ngraph.frontend._outputs import _Edges
 from ngraph.model._typed_network import _read_only
@@ -330,10 +331,11 @@ def _result(
     return nm.Result(request.token, work.prepared.q, tuple(studies), native=healthy)
 
 
-def placement(request, bound, query, outputs, workers, evidence):
+def placement(request, bound, query, outputs, workers, evidence, selection):
     """Return None only during preflight. Native exceptions are never retried."""
     if (
         _reference.get()
+        or getattr(bound, "_case_solver", None) is not None
         or request.forwarding is not None
         or request.delay_bounds
         or request.demands.drawn_scales
@@ -380,11 +382,13 @@ def placement(request, bound, query, outputs, workers, evidence):
     order = np.empty_like(fullest.order)
     order[t.link_edges.ravel()] = fullest.order
     loads = ([1] * n, [0] * n, [0] * n) if outputs.loads else None
+    if selection is not None and not outputs.loads:
+        loads = tuple([0] * extra + column for column in selection)
     budget = _run_options(outputs, workers)
     result = ngc.place_lsp_cases(
         t.graph, priorities, jobs, order=order, loads=loads, workers=min(n, budget, 8)
     )
-    return _result(
+    answer = _result(
         request,
         work,
         outputs,
@@ -396,11 +400,34 @@ def placement(request, bound, query, outputs, workers, evidence):
         extra,
     )
 
+    if selection is None:
+        return answer
+    if outputs.loads:
+        return _load_selection.from_dense(answer, selection, outputs)
+    return _load_selection.from_batch(
+        request,
+        answer,
+        result,
+        np.argsort(t.link_edges.ravel()),
+        [reader._scope_key(f) for f in work.scopes],
+        extra,
+    )
 
-def placement_result(request, bound, query, outputs, workers, *, evidence=False):
-    batch = placement(request, bound, query, outputs, workers, evidence)
+
+def placement_result(
+    request, bound, query, outputs, workers, *, evidence=False, selection=None
+):
+    batch = placement(request, bound, query, outputs, workers, evidence, selection)
     if batch is not None:
         return batch
-    return reader.placement_result(
-        request, bound, query, outputs, workers, evidence=evidence
+    result = reader.placement_result(
+        request,
+        bound,
+        query,
+        outputs if selection is None else replace(outputs, loads=True),
+        workers,
+        evidence=evidence,
     )
+    if selection is None:
+        return result
+    return _load_selection.from_dense(result, selection, outputs)
