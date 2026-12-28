@@ -313,6 +313,25 @@ with cost 1 in one direction and 9 in the other costs 9 both ways, where
 before the larger metric is taken. Draining a destination therefore makes the
 last link to it more expensive, with no further cost for its address.
 
+## Controller placements under failures
+
+For measured controller meshes with admission disabled, NetGraph sends the
+failures of a placement together to Core. Each demand must have one physical
+head and one tail. This includes failed nodes with excused traffic, disabled
+zero-capacity links, drains that only exclude or mark links, and several
+priorities. The usual totals, link loads, healthy reference costs and delivery
+by path cost all use this calculation. A declared link metric is part of the
+graph. Changing the metric between cases requires separate graphs.
+
+NetGraph uses the slower per-case calculation for recorded forwarding,
+uncertain offers, delay bounds, pools, traffic outside these meshes, forecast
+or controlled admission, explicit supports, weighted sources and routing
+policies with their own last-resort sets. The same applies to a silent drop,
+a metric change, a partial capacity change with headroom pricing, a total
+offer of at least 2^62 units, and extra diagnostics such as plans, edge flows
+by demand, forwarding programs and delay distributions. The choice is made
+before the calculation. An error in the batch is reported to the caller.
+
 The question must have a single routing domain. For convergence over time, use
 NetLab-Sim.
 

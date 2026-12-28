@@ -52,11 +52,19 @@ questions:
 
 
 @pytest.mark.parametrize("seed", range(12))
-def test_question_matches_reference(tmp_path, seed, monkeypatch):
+@pytest.mark.parametrize("stretch", [False, True])
+def test_question_matches_reference(tmp_path, seed, stretch, monkeypatch):
     model, req = question(tmp_path, seed)
 
     def answer():
-        return run(req, workers=1, outputs=Outputs(loads=True), evidence=True)
+        return run(
+            req,
+            workers=1,
+            outputs=Outputs(
+                loads=True, reference_cost=stretch, cost_distribution=stretch
+            ),
+            evidence=True,
+        )
 
     token = _reference.set(True)
     try:
@@ -112,7 +120,7 @@ def test_question_matches_reference(tmp_path, seed, monkeypatch):
         np.testing.assert_array_equal(
             getattr(actual.native, name), getattr(expected.native, name)
         )
-    for name in ("loads", "scope_loads", "cost", "drops_by_edge"):
+    for name in ("loads", "scope_loads", "cost", "drops_by_edge", "cost_distribution"):
         np.testing.assert_array_equal(
             getattr(actual.native.outputs, name), getattr(expected.native.outputs, name)
         )
