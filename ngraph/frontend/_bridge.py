@@ -49,6 +49,7 @@ from ngraph.frontend._capacity_refusal import (
     written_capacity_refusal as _written_capacity_refusal,
 )
 from ngraph.frontend._evidence import capacity_row, search_evidence, static_evidence
+from ngraph.frontend._lsp_cases import placement_result
 from ngraph.frontend._outputs import (
     _capacity_readings,
     _Edges,
@@ -59,7 +60,6 @@ from ngraph.frontend._placement_reader import (
     ScopeLoads,
     _accounting,
     _conditions,
-    placement_result,
     scale_outputs,
 )
 from ngraph.frontend._table_replay import forwarding_place
