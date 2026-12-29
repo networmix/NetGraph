@@ -37,6 +37,7 @@ from ngraph.analysis.placement import (
     _placement_workers,
     _ScaleRosters,
 )
+from ngraph.analysis.placement_batch import ecmp_scale_hint
 from ngraph.analysis.workers import checked_workers, resolve_workers, schedule_cases
 from ngraph.model.demand import PinnedDAG, PinnedRoutes, ShortestPaths
 from ngraph.results import (
@@ -152,6 +153,7 @@ def _run_searches(
                 physical,
                 outputs,
                 excused,
+                job=case,
                 delivery=delivery,
                 monotone=monotone,
                 search_rosters=search_rosters,
@@ -336,6 +338,7 @@ def _search(
     outputs: Outputs,
     excused: tuple[bool, ...],
     *,
+    job: _ResolvedCase,
     delivery: Case | None,
     monotone: bool,
     search_rosters: _ScaleRosters,
@@ -454,6 +457,27 @@ def _search(
     assert upper is not None
     if last is not None:
         upper = min(upper, last)
+    if (
+        delivery is None
+        and prepared._case_solver is None
+        and _MAX_PROBES >= 2
+        and upper > 2
+        and physical is not None
+    ):
+        hint = ecmp_scale_hint(
+            search_rosters.roster, job, excused, step, prepared.q, upper
+        )
+        if hint is not None and 0 <= hint < upper - 1:
+            # Only ordinary placements establish the adjacent witnesses. A
+            # miss must not spend any of the original search's probe budget.
+            if probe(hint + 1) == "infeasible" and (
+                not hint or probe(hint) == "feasible"
+            ):
+                upper = hint + 1
+            else:
+                history.clear()
+                by_index.clear()
+                best = None
     bound = None if upper == last else upper * step
     outcome = probe(upper)
     if outcome == "failed":

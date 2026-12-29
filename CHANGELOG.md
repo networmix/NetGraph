@@ -10,7 +10,11 @@ Placement questions can cover uncertain demand. A controller now lays the LSPs o
 ### Changed
 
 - Placement studies with single-ended ECMP and no admission can solve failures together in NetGraph-Core.
-- The same ECMP kernel can now evaluate individual trials in a `max_scale` search.
+- For single-source, single-destination ECMP with equal shares and no admission,
+  `max_scale` can estimate the limit from full loads and confirm it with ordinary
+  placements. The probe history, `best_probe` and the reported upper bound can
+  change. Seven node failures in a sample of 2,113 searches now return a
+  maximum where the previous search exhausted its 1,024 probes.
 
 - `workers` and `--workers` set an upper bound, including when you give a
   number. The default limit is still the CPU count. Compared with 0.29, placement and

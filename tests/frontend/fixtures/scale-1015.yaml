@@ -1,0 +1,75 @@
+units: {rate: Gb/s, resolution: 0.5}
+network:
+  nodes:
+    n0: {}
+    n1: {}
+    n2: {}
+    n3: {}
+    n4: {}
+    n5: {}
+  links:
+    l0: {ends: [n0, n1], capacity: 100, metric: 1}
+    l1: {ends: [n1, n2], capacity: 400, metric: 1}
+    l2: {ends: [n2, n3], capacity: 400, metric: 1}
+    l3: {ends: [n3, n4], capacity: 400, metric: 1}
+    l4: {ends: [n4, n5], capacity: 400, metric: 1}
+    l5: {ends: [n5, n0], capacity: 100, metric: 1}
+    l6: {ends: [n2, n3], capacity: 100, metric: 1}
+    l7: {ends: [n4, n3], capacity: 400, metric: 1}
+    l8: {ends: [n2, n3], capacity: 100, metric: 1}
+    l9: {ends: [n4, n2], capacity: 100, metric: 1}
+    l10: {ends: [n3, n4], capacity: 100, metric: 1}
+    l11: {ends: [n0, n4], capacity: 400, metric: 1}
+    l12: {ends: [n5, n0], capacity: 100, metric: 1}
+    l13: {ends: [n3, n5], capacity: 100, metric: 1}
+    l14: {ends: [n3, n4], capacity: 400, metric: 1}
+    l15: {ends: [n2, n1], capacity: 400, metric: 1}
+    l16: {ends: [n5, n1], capacity: 400, metric: 1}
+    l17: {ends: [n2, n0], capacity: 400, metric: 1}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  d0: {source: n3, destination: n0, rate: 6.62, priority: 0}
+  d1: {source: n0, destination: n4, rate: 7.35, priority: 1}
+  d2: {source: n0, destination: n4, rate: 3.8, priority: 0}
+  d3: {source: n3, destination: n2, rate: 14.43, priority: 1}
+  d4: {source: n3, destination: n4, rate: 6.06, priority: 0}
+  d5: {source: n0, destination: n3, rate: 16.23, priority: 0}
+  d6: {source: n5, destination: n1, rate: 20.22, priority: 0}
+  d7: {source: n5, destination: n2, rate: 22.5, priority: 1}
+  d8: {source: n0, destination: n2, rate: 1.94, priority: 0}
+  d9: {source: n4, destination: n5, rate: 9.02, priority: 0}
+  d10: {source: n5, destination: n1, rate: 14.17, priority: 0}
+  d11: {source: n5, destination: n4, rate: 5.61, priority: 1}
+  d12: {source: n2, destination: n5, rate: 17.14, priority: 1}
+  d13: {source: n1, destination: n4, rate: 1.65, priority: 0}
+  d14: {source: n4, destination: n1, rate: 13.76, priority: 1}
+  d15: {source: n0, destination: n5, rate: 5.05, priority: 1}
+  d16: {source: n1, destination: n3, rate: 21.65, priority: 1}
+  d17: {source: n4, destination: n5, rate: 12.95, priority: 1}
+  d18: {source: n5, destination: n1, rate: 20.45, priority: 1}
+  d19: {source: n5, destination: n2, rate: 12.36, priority: 0}
+  d20: {source: n0, destination: n5, rate: 13.41, priority: 1}
+  d21: {source: n3, destination: n1, rate: 3.09, priority: 1}
+  d22: {source: n1, destination: n4, rate: 4.43, priority: 0}
+  d23: {source: n1, destination: n5, rate: 13.39, priority: 1}
+  d24: {source: n2, destination: n4, rate: 19.13, priority: 0}
+  d25: {source: n1, destination: n4, rate: 1.51, priority: 1}
+  d26: {source: n0, destination: n2, rate: 7.22, priority: 0}
+  d27: {source: n3, destination: n2, rate: 19.31, priority: 1}
+  d28: {source: n4, destination: n0, rate: 13.04, priority: 0}
+  d29: {source: n0, destination: n2, rate: 6.08, priority: 0}
+  d30: {source: n4, destination: n1, rate: 14.82, priority: 1}
+  d31: {source: n3, destination: n5, rate: 1.1, priority: 0}
+  d32: {source: n5, destination: n3, rate: 4.11, priority: 0}
+  d33: {source: n3, destination: n5, rate: 15.88, priority: 0}
+  d34: {source: n4, destination: n2, rate: 7.98, priority: 0}
+  d35: {source: n2, destination: n1, rate: 7.95, priority: 1}
+  d36: {source: n5, destination: n4, rate: 0.95, priority: 0}
+  d37: {source: n5, destination: n0, rate: 13.08, priority: 1}
+  d38: {source: n4, destination: n3, rate: 12.26, priority: 1}
+  d39: {source: n1, destination: n4, rate: 9.81, priority: 0}
+failures:
+  nod: {any: 1, nodes: [n5]}
+questions:
+  z: {type: max_scale, resolution: 0.01, demands: '**', failures: nod}

@@ -269,10 +269,14 @@ unit, and finds the largest factor at which they still fit. An optional
 `up_to`, a whole multiple of the step, limits the search. So does the numeric
 range of the engine. With fixed routes and forwarding splits, the search
 can bisect the grid because the full-offer load on each direction cannot
-decrease as the factor grows. With load-dependent route selection, a smaller
+decrease as the factor grows. For equal-share ECMP between single endpoints
+without admission, NetGraph can estimate the limit from full loads. It uses
+ordinary placements to confirm the largest fit and the next refusal, or just
+the fit at `up_to`. If the estimate misses, the original search continues.
+With load-dependent route selection, a smaller
 factor can fail where a larger one fits. The
 [search history](answers.md#check-a-scale-result) shows the factors actually
-tried, including the step immediately above the largest one that fits.
+tried by placement, including the step above the largest fit unless it reached `up_to`.
 
 `answer.scalar` is the smallest result of the cases that count: case 0 of each
 study and every case with a positive probability or a positive number of
