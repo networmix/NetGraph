@@ -301,7 +301,7 @@ def main(argv: list[str] | None = None) -> None:
         "--workers",
         type=_positive_workers,
         metavar="N",
-        help="Compute cases in N threads (default: CPU count)",
+        help="Compute cases in at most N threads (default: CPU count)",
     )
     run.add_argument(
         "--profile",

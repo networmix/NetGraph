@@ -327,6 +327,23 @@ def _run_options(outputs, workers):
     return resolve_workers(checked_workers(workers))
 
 
+def _placement_workers(prepared: Prepared, roster: Roster, budget: int) -> int:
+    # In _compute_case a priority without admission control or meshes builds,
+    # evaluates and removes a native policy per leaf. Each short call releases
+    # the GIL. Keep those loops together when they are the only work in a case.
+    # A custom case solver and whole-priority calls can use the full budget.
+    if (
+        budget > 1
+        and prepared._case_solver is None
+        and all(
+            row.forwarding.admission == "none" and not isinstance(row.forwarding, Mesh)
+            for row in roster.leaves
+        )
+    ):
+        return 1
+    return budget
+
+
 def _check_delay_column(prepared: Prepared, requested: bool) -> None:
     if requested and prepared.network.link_delay is None:
         raise InputError(
@@ -443,9 +460,10 @@ def _place(
     Pass one `case_offers` to all calls that place the same query, so that they
     share graphs and the paths laid for the forecast.
     """
-    workers = _run_options(outputs, workers)
+    budget = _run_options(outputs, workers)
     check_case_sequence(cases)
     roster = query_roster(prepared, query.demands)
+    workers = _placement_workers(prepared, roster, budget)
     _check_delay_column(
         prepared, outputs.delay_distribution or delay_groups is not None
     )
@@ -547,7 +565,7 @@ def _place(
         )
         return publish(
             work,
-            workers,
+            budget,
             outputs,
             tuple(job.record.pattern for job in jobs),
             evaluated(executor),

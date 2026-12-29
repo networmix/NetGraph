@@ -34,6 +34,7 @@ from ngraph.analysis.placement import (
     _excused_leaves,
     _place,
     _placement_cases,
+    _placement_workers,
 )
 from ngraph.analysis.workers import checked_workers, resolve_workers, schedule_cases
 from ngraph.model.demand import PinnedDAG, PinnedRoutes, ShortestPaths
@@ -101,7 +102,9 @@ def _run_searches(
     if not jobs:
         return ()
     check_next_hops(topology, jobs, roster_flows(roster))
-    workers = resolve_workers(checked_workers(workers))
+    workers = _placement_workers(
+        prepared, roster, resolve_workers(checked_workers(workers))
+    )
     search_rosters = _SearchRosters(prepared, roster)
     step = Fraction(resolution)
     last = None if up_to is None else int(Fraction(up_to) / step)
