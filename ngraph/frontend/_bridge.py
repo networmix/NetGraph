@@ -865,8 +865,9 @@ def run(
     required cases and every candidate tied at its group's largest positive loss.
     Requesting all loads with `outputs.loads` keeps those too. Use
     `frontend.LoadSelection` to name these three inputs. The return type is
-    `frontend.SelectedResult`. Outside the controller batch the calculation
-    still materializes all loads before selecting the cases to retain.
+    `frontend.SelectedResult`. Outside the controller batch, NetGraph computes
+    loads for every case and selects readings as each batch of results becomes
+    available. A large batch can need memory for many more cases than you keep.
 
     **Raises**
 

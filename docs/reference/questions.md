@@ -430,7 +430,7 @@ The returned `frontend.SelectedResult` has one mapping in `selected_loads`
 per study. A key is the zero-based case number in that study. Its value is
 a read-only int64 array of units, in the order of `request.scope_keys`, then
 `request.network.link_rows`, then the sending end A or B. A retained case
-with no traffic has an array of zeros. The usual `outputs.loads=True` also
-keeps all loads. Outside the controller batch, NetGraph builds the full
-load arrays before it selects the cases, so peak memory can still include
-all cases.
+with no traffic has an array of zeros. The usual `outputs.loads=True` keeps
+all loads. Outside the controller batch, NetGraph computes loads for every
+case and selects readings as each batch of results becomes available. A
+large batch can need memory for many more cases than the final selection.
