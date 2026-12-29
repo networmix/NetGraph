@@ -150,7 +150,9 @@ def _cases(request, work):
                 if capacity > t.graph.edge_capacity_units()[e] or (
                     capacity
                     and any(
-                        isinstance(s, Mesh) and s.routing.prefer_headroom
+                        isinstance(s, Mesh)
+                        and isinstance(s.routing, CentralizedTE)
+                        and s.routing.prefer_headroom
                         for s in work.scopes
                     )
                 ):
