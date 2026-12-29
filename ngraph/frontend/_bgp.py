@@ -471,7 +471,7 @@ class Bgp:
         external = (
             (a, b) for _, a, b, *_ in self.wires if self.plan.asn[a] != self.plan.asn[b]
         )
-        self.pairs = tunnel_pairs(self.plan.asn, external, ends)
+        self.pairs = tunnel_pairs(self.plan.part, external, ends)
         self.priorities = [leaf.priority for leaf in roster.leaves]
         self.youngest = max((p for _, p in meshes.values()), default=0)
         self.igp = lru_cache(256)(_igp)

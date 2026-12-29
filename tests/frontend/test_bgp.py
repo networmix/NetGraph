@@ -6,6 +6,7 @@ import random
 import netlab_model as nm
 import pytest
 from netlab_sim import frontend as sim
+from netlab_sim.bgp import tunnel_pairs
 
 import ngraph as ng
 from ngraph import frontend
@@ -152,6 +153,29 @@ def test_meshes_follow_each_as_and_match_the_converged_agent(igp):
     assert study.delivered.tolist() == [[24, 36, 48], [24, 36, 20]]
     assert _result(model, "scale").scale == (1,)
     assert [_settled(study, case) for case in (0, 1)] == list(_runs(model))
+
+
+def test_planes_with_one_as_number_have_no_lsps_between_them(monkeypatch):
+    listed = []
+
+    def pairs(*args):
+        listed.append(tunnel_pairs(*args))
+        return listed[-1]
+
+    monkeypatch.setattr(_bgp, "tunnel_pairs", pairs)
+    doc = _planes()
+    expected = _result(nm.build_model(doc))
+    for name, node in doc["network"]["nodes"].items():
+        if name[0] in "abc":
+            node["asn"] = 10
+    model = nm.build_model(doc)
+    study = _result(model)
+    assert [_settled(study, i) for i in (0, 1)] == [
+        _settled(expected, i) for i in (0, 1)
+    ]
+    assert [_settled(study, i) for i in (0, 1)] == list(_runs(model))
+    # Three meshes in three planes with three borders each.
+    assert len(listed) == 2 and listed[0] == listed[1] and len(listed[0]) == 3 * 3 * 6
 
 
 def test_a_withdrawal_only_changes_routes_using_that_exit():
