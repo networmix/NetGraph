@@ -1,5 +1,6 @@
 """Settled BGP, with and without a controller in each AS."""
 
+import itertools
 import random
 
 import netlab_model as nm
@@ -9,6 +10,7 @@ from netlab_sim import frontend as sim
 import ngraph as ng
 from ngraph import frontend
 from ngraph.frontend import _bgp
+from ngraph.frontend._bgp_history import _Blocks
 
 
 def _planes(igp="shortest_paths", meshes=True):
@@ -695,6 +697,66 @@ def _family(planes, rate=160, cap=100):
     for question in doc["questions"].values():
         question.pop("failures", None)
     return doc
+
+
+@pytest.mark.parametrize(("rate", "status"), [(100, "ok"), (101, "failed")])
+def test_opposite_demands_over_two_planes_do_not_share_a_direction(rate, status):
+    # Plane 1 has lost T and plane 2 has lost S, so both demands cross both planes
+    # through U, in opposite order.
+    doc = _family(2, rate)
+    del doc["demands"]["UT"]
+    cut = ["t1", "s2"]
+    doc["failures"] = {link: {"links": link} for link in cut}
+    doc["failures"]["out"] = {"modes": [{"weight": 1, "failures": cut}]}
+    for question in "static", "timed":
+        doc["questions"][question]["failures"] = "out"
+    # Over time the change itself passes a loop, which the simulator refuses. So
+    # both links are down from the start of the run, before the traffic moves.
+    model = nm.build_model(doc)
+    request = nm.ask(model, "static")
+    result = frontend.run(request, workers=1, evidence=True)
+    assert result.studies[0].status == ("ok", status)
+    if status == "failed":
+        return
+    study = _result(model)
+    assert study.delivered.tolist() == [[100, 100], [100, 100]]
+    for link in cut:
+        del doc["network"]["links"][link]
+    for question in "static", "timed":
+        del doc["questions"][question]["failures"]
+    doc["failures"] = {}
+    model = nm.build_model(doc)
+    assert [_settled(_result(model), 0)] == list(_runs(model))
+
+
+def test_paths_between_two_routers_use_only_the_directions_of_their_blocks():
+    rng = random.Random(3)
+    for _ in range(200):
+        nodes = rng.sample(range(50), rng.randint(2, 6))
+        links = [(nodes[rng.randrange(i)], nodes[i]) for i in range(1, len(nodes))]
+        links += [tuple(rng.sample(nodes, 2)) for _ in range(rng.randint(0, 4))]
+        blocks = _Blocks(links)
+        steps = links + [(b, a) for a, b in links]
+
+        def walk(path, tail, used, steps=steps):
+            if path[-1] == tail:
+                used.update(itertools.pairwise(path))
+                return
+            for a, b in steps:
+                if a == path[-1] and b not in path:
+                    walk([*path, b], tail, used)
+
+        for head, tail in itertools.permutations(nodes, 2):
+            used = set()
+            walk([head], tail, used)
+            crossed = {block: ends for block, *ends in blocks.crossed(head, tail)}
+            allowed = set()
+            for a, b in steps:
+                enter, leave = crossed.get(blocks.of(a, b), (b, a))
+                if b != enter and a != leave:
+                    allowed.add((a, b))
+            assert used <= allowed
+            assert {frozenset(e) for e in used} == {frozenset(e) for e in allowed}
 
 
 _EVENTS = {
