@@ -256,17 +256,19 @@ def _evidence(rows, totals, scopes):
 
 def _distributions(data, order):
     """The batch reports only delivered traffic, in priority order."""
-    rows = {}
-    for case, row, cost, units in data.costs.tolist():
-        bins = rows.setdefault((case, row), {})
-        bins[cost] = bins.get(cost, 0) + units
+    bounds = np.searchsorted(data.costs[:, 0], np.arange(len(data.index) + 1))
 
-    def readings(case):
-        return tuple(
-            path_cost_report(rows.pop((case, row), {}), pooled=False) for row in order
-        )
+    def column(case):
+        return data.costs[bounds[case] : bounds[case + 1], 1:]
 
-    return readings
+    def readings(cells):
+        rows = {}
+        for row, cost, units in cells.tolist():
+            bins = rows.setdefault(row, {})
+            bins[cost] = bins.get(cost, 0) + units
+        return tuple(path_cost_report(rows.get(row, {}), pooled=False) for row in order)
+
+    return column, readings
 
 
 def _result(
@@ -278,6 +280,8 @@ def _result(
     demands = np.array([i for i, _ in positions])
     leaf = {(x.demand, x.expansion): i for i, x in enumerate(request.leaves)}
     leaves = np.array([leaf[p] for p in positions])
+    in_leaf_order = np.argsort(leaves)
+    ordered_positions = tuple(positions[k] for k in in_leaf_order.tolist())
     account = reader._accounting(request, work.accounting)
     failures = {
         i: _LossIteration(message, tuple(edges), reason).at(t, work.priorities[k])
@@ -301,13 +305,13 @@ def _result(
         failures,
         None if loads is None else loads[:1],
     )
-    distributions = None
+    column = distributions = None
     grid = None
     if outputs.cost_distribution:
-        distributions = _distributions(data, order)
+        column, distributions = _distributions(data, order)
         grid = _cells((1, len(order)))
         if 0 not in failures:
-            grid[0] = distributions(0)
+            grid[0] = distributions(column(0))
         healthy = replace(
             healthy,
             outputs=replace(healthy.outputs, cost_distribution=_readonly_cells(grid)),
@@ -328,12 +332,15 @@ def _result(
     studies = []
     start = extra
     asks = np.asarray(work.reference)
+    ordered_asks = asks[in_leaf_order]
     for study, count in zip(request.studies, counts, strict=True):
         failed = {}
         costs = {}
         fullest = []
         cases = []
         control = None
+        control_costs = None
+        control_cost_column = None
         amounts = np.zeros((5, count, len(request.leaves)), np.int64)
         by_demand = np.zeros((5, count, len(request.demands.rows)), np.int64)
         for j in range(count):
@@ -348,12 +355,23 @@ def _result(
                 None if e < 0 else nm.Fullest(reader_edges[public[e]], used, cap, ties)
             )
             if distributions is not None:
-                assert grid is not None
-                bins = grid[0] if i == 0 else distributions(i)
-                costs[j] = tuple(
-                    nm.OutputRow(demand, expansion, value)
-                    for (demand, expansion), value in zip(positions, bins, strict=True)
-                )
+                assert grid is not None and column is not None
+                cells = column(i)
+                if control_costs is not None and np.array_equal(
+                    cells, control_cost_column
+                ):
+                    costs[j] = control_costs
+                else:
+                    bins = grid[0] if i == 0 else distributions(cells)
+                    costs[j] = tuple(
+                        nm.OutputRow(demand, expansion, bins[k])
+                        for k, (demand, expansion) in zip(
+                            in_leaf_order, ordered_positions, strict=True
+                        )
+                    )
+                if j == 0:
+                    control_costs = costs[j]
+                    control_cost_column = cells
             index = data.index[i]
             if np.all(index == -2):
                 amounts[:, j] = amounts[:, 0]
@@ -370,7 +388,9 @@ def _result(
             amounts[:, j, leaves] = values
             np.add.at(by_demand[:, j].T, demands, values.T)
             if evidence:
-                rows = _columns(asks, readings, index, control)
+                rows = _columns(
+                    ordered_asks, readings[:, in_leaf_order], index, control
+                )
                 if j == 0:
                     control = rows
                 cases.append(_evidence(rows, totals[i], tuple(scope_totals[i])))
@@ -501,7 +521,7 @@ def placement(request, bound, query, outputs, workers, evidence, selection):
     if selection is None:
         return answer
     if outputs.loads:
-        return _load_selection.from_dense(answer, selection, outputs)
+        return _load_selection.from_full(answer, selection)
     return _load_selection.from_batch(
         request,
         answer,
@@ -518,17 +538,23 @@ def placement_result(
     batch = placement(request, bound, query, outputs, workers, evidence, selection)
     if batch is not None:
         return batch
+    retained = (
+        None
+        if selection is None
+        else _load_selection.Retained(selection, len(request.studies))
+    )
     result = reader.placement_result(
         request,
         bound,
         query,
-        outputs if selection is None else replace(outputs, loads=True),
+        outputs,
         workers,
         evidence=evidence,
+        selected=retained,
     )
-    if selection is None:
+    if retained is None:
         return result
-    return _load_selection.from_dense(result, selection, outputs)
+    return _load_selection.selected(result, retained.maps)
 
 
 def _round_part(columns, settings, demands, unknown, loads):

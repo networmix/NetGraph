@@ -3,6 +3,7 @@
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from fractions import Fraction
+from itertools import chain
 
 import netgraph_core as ngc
 import numpy as np
@@ -317,8 +318,8 @@ def _projection(request, bound, query, outputs, workers):
     before = isinstance(request.forwarding, InstalledBefore)
     delivery_options = replace(options, forwarding=False)
 
-    for study_index, study in enumerate(request.studies):
-        cases = tuple(_conditions(request, bound, study))
+    def batches(study_index, study, cases):
+        nonlocal first, native
         chunk = _PLACEMENT_CHUNK
         if any(study.cases.circuits):
             chunk = 16
@@ -326,7 +327,6 @@ def _projection(request, bound, query, outputs, workers):
             # The threads wait for the slowest case of a batch, and draws of demand
             # differ much in the time they take.
             chunk = len(cases)
-        batches = []
         i = 0
         while i < len(cases):
             plan, delivery, _ = cases[i]
@@ -368,7 +368,6 @@ def _projection(request, bound, query, outputs, workers):
                         )
                     except _PlacementDelayRefusal as error:
                         raise error.located(offset=i, study=study_index) from error
-                batches.append((i, j, result, source))
                 if first is None:
                     first = source
                 if (
@@ -378,6 +377,7 @@ def _projection(request, bound, query, outputs, workers):
                     and not request.delay_bounds
                 ):
                     native = source
+                yield i, j, result, source
             else:
                 j = i + 1
                 # Isolate a healthy case so it can also be the native result.
@@ -399,13 +399,18 @@ def _projection(request, bound, query, outputs, workers):
                         _PlacementDelayRefusal,
                     ) as error:
                         raise error.located(offset=i, study=study_index) from error
-                batches.append((i, j, result, None))
                 if first is None:
                     first = result
                 if native is None and nominal:
                     native = result
+                yield i, j, result, None
             i = j
-        yield study, cases, batches, first
+
+    for study_index, study in enumerate(request.studies):
+        cases = tuple(_conditions(request, bound, study))
+        pending = batches(study_index, study, cases)
+        head = next(pending)
+        yield study, cases, chain((head,), pending), first
 
 
 def _scope_key(forwarding):
@@ -445,7 +450,7 @@ def _accounting(request, accounting):
     return declared, resolved, discarded, discard_reasons
 
 
-def _reading_values(bound, request, native, case_count, positions, first):
+def _reading_values(bound, request, native, case_count, positions, first, *, drops):
     """Yield optional case readings in module coordinates."""
     edge_map = _Edges(bound, request)
     nodes, _ = edge_map.case_rows
@@ -515,6 +520,8 @@ def _reading_values(bound, request, native, case_count, positions, first):
         ),
     }
     for name in (*convert, "cost_distribution", "delay_distribution"):
+        if name == "drops_by_edge" and not drops:
+            continue
         projector = convert.get(name)
         grid = getattr(native.outputs, name)
         if grid is None:
@@ -605,6 +612,9 @@ class ScopeLoads:
             "load_scopes": self._scopes,
         }
 
+    def case(self, index):
+        return _read_only(self._units[index].copy())
+
 
 def scale_outputs(request, bound, analyses, outputs, failures):
     best = next((value.best for value in analyses if value.best is not None), None)
@@ -615,10 +625,9 @@ def scale_outputs(request, bound, analyses, outputs, failures):
     for i, value in enumerate(analyses):
         if value.best is not None:
             for name, cells in _reading_values(
-                bound, request, value.best, 1, positions, i
+                bound, request, value.best, 1, positions, i, drops=outputs.drops_by_edge
             ):
-                if name != "drops_by_edge" or outputs.drops_by_edge:
-                    readings[name].update(cells)
+                readings[name].update(cells)
     if not readings and not failures:
         return None
     return _case_outputs(
@@ -651,15 +660,17 @@ def _reference_costs(roster):
     return tuple(costs)
 
 
-def placement_result(request, bound, query, outputs, workers, *, evidence=False):
+def placement_result(
+    request, bound, query, outputs, workers, *, evidence=False, selected=None
+):
     edge_map = _Edges(bound, request) if evidence else None
     studies = []
     healthy = None
     replay_delay = _unsupported_delay(request, _INSTALLED_DELAY_REASON)
 
-    for study, cases, batches, first in _projection(
-        request, bound, query, outputs, workers
-    ):
+    offset = 0
+    projected = _projection(request, bound, query, outputs, workers)
+    for study_index, (study, cases, batches, first) in enumerate(projected):
         assert first is not None
         rows = first.rows
         positions = _positions(request, rows)
@@ -778,22 +789,38 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
                         values = reference, arrived, lost - path, path, 0
                     leaf_values[:, i, leaf_positions[pos]] = values
                     totals[:, i, pos[0]] += values
-                if case_evidence is not None:
+                if case_evidence is not None or selected is not None:
                     scope_totals = tuple(
                         tuple(
                             map(int, totals[:4, i, members].sum(axis=1, dtype=object))
                         )
                         for members in scope_positions
                     )
-                    case_evidence[i] = replace(
-                        case_evidence[i], scope_totals=scope_totals
-                    )
+                    if case_evidence is not None:
+                        case_evidence[i] = replace(
+                            case_evidence[i], scope_totals=scope_totals
+                        )
+                    if selected is not None:
+                        loss = sum(a - b for a, b, _, _ in scope_totals)
+                        if selected.considers(study_index, i, offset + i, loss):
+                            if scoped is not None:
+                                values = scoped.case(i)
+                            else:
+                                loads_here = ScopeLoads(request, 1)
+                                loads_here.add(0, result, local)
+                                values = loads_here.case(0)
+                            selected.keep(study_index, i, values)
             if result is not None:
                 for name, cells in _reading_values(
-                    bound, request, result, end - start, positions, start
+                    bound,
+                    request,
+                    result,
+                    end - start,
+                    positions,
+                    start,
+                    drops=outputs.drops_by_edge,
                 ):
-                    if name != "drops_by_edge" or outputs.drops_by_edge:
-                        readings[name].update(cells)
+                    readings[name].update(cells)
         declared, resolved, discarded, discard_reasons = _accounting(
             request, first.accounting
         )
@@ -830,6 +857,7 @@ def placement_result(request, bound, query, outputs, workers, *, evidence=False)
                 **({} if scoped is None else scoped.fields()),
             )
         )
+        offset += len(cases)
     if healthy is None:
         # The question has no healthy case, so its weights need not cover one.
         healthy = _place(

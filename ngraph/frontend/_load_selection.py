@@ -1,7 +1,7 @@
 """One placement's load coverage, chosen across studies after loss accounting."""
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import NamedTuple
 
@@ -45,6 +45,7 @@ def checked(request, selection):
     for i, values in enumerate(selection):
         if (
             not isinstance(values, (Sequence, np.ndarray))
+            or isinstance(values, (str, bytes))
             or (isinstance(values, np.ndarray) and values.ndim != 1)
             or len(values) != count
         ):
@@ -99,51 +100,51 @@ def from_batch(request, result, data, public, scopes, extra):
     return selected(result, maps)
 
 
-def from_dense(result, selection, outputs):
-    """Use loads already computed on the ordinary path, including every tied maximum."""
-    required, groups, candidates = selection
-    losses = []
-    maxima = {}
-    for s in result.studies:
-        for i, status in enumerate(s.status):
-            j = len(losses)
-            loss = (
-                sum(map(int, s.offered[i])) - sum(map(int, s.delivered[i]))
-                if status == "ok"
-                else 0
-            )
-            losses.append(loss)
-            if candidates[j]:
-                maxima[groups[j]] = max(maxima.get(groups[j], 0), loss)
-    maps = []
-    studies = []
+class Retained:
+    """Keep the required readings and every tie at each group's positive maximum."""
+
+    def __init__(self, selection, study_count):
+        self._required, self._groups, self._candidates = selection
+        self._maximum = {}
+        self._winners = {}
+        self.maps = tuple({} for _ in range(study_count))
+
+    def considers(self, study, case, index, loss):
+        group = self._groups[index]
+        largest = self._maximum.get(group, 0)
+        if self._candidates[index] and loss > 0 and loss >= largest:
+            if loss > largest:
+                for previous_study, previous_case, previous in self._winners.get(
+                    group, ()
+                ):
+                    if not self._required[previous]:
+                        del self.maps[previous_study][previous_case]
+                self._winners[group] = []
+                self._maximum[group] = loss
+            self._winners[group].append((study, case, index))
+            return True
+        return bool(self._required[index])
+
+    def keep(self, study, case, values):
+        self.maps[study][case] = values
+
+
+def from_full(result, selection):
+    """Select from the already requested whole load arrays."""
+    retained = Retained(selection, len(result.studies))
     offset = 0
-    for s in result.studies:
-        kept = {}
-        for i, status in enumerate(s.status):
-            j = i + offset
-            if status == "ok" and (
-                required[j]
-                or (candidates[j] and losses[j] > 0 and losses[j] == maxima[groups[j]])
-            ):
-                kept[i] = _read_only(
-                    np.stack((s.scope_from_a[i], s.scope_from_b[i]), axis=-1)
+    for study_index, study in enumerate(result.studies):
+        for i, status in enumerate(study.status):
+            if status == "ok":
+                loss = sum(map(int, study.offered[i])) - sum(
+                    map(int, study.delivered[i])
                 )
-        maps.append(kept)
-        offset += len(s.status)
-        if not outputs.loads and not outputs.edge_flows:
-            s = replace(
-                s,
-                from_a=None,
-                from_b=None,
-                scope_from_a=None,
-                scope_from_b=None,
-                load_scopes=(),
-            )
-        studies.append(s)
-    native = result.native
-    if not outputs.loads:
-        native = replace(
-            native, outputs=replace(native.outputs, loads=None, scope_loads=None)
-        )
-    return selected(replace(result, studies=tuple(studies), native=native), maps)
+                if retained.considers(study_index, i, offset + i, loss):
+                    kept = _read_only(
+                        np.stack(
+                            (study.scope_from_a[i], study.scope_from_b[i]), axis=-1
+                        )
+                    )
+                    retained.keep(study_index, i, kept)
+        offset += len(study.status)
+    return selected(result, retained.maps)
