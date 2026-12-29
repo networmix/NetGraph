@@ -448,7 +448,7 @@ def _prepare(request: _Request, *, delay_distribution: bool = False):
     name = request.question
     demand_columns = request.demands
     exclusions = demand_columns.exclude
-    demand_names = request.model.demands.address(demand_columns.rows)
+    demand_names = request.demand_names
     columns = _columns(
         request, names, delay=delay_distribution or bool(request.delay_bounds)
     )
@@ -573,7 +573,7 @@ def _placement_failure_error(request: _Request, error: _InputError) -> Exception
     elif path[:1] == ("demands",) and path[-1:] == ("destinations",) and len(path) >= 3:
         # Mesh leaf errors name the demand itself, not the roster. Search only
         # the selected rows, without turning a failed lookup into a new refusal.
-        matches = request.model.demands.address(request.demands.rows)
+        matches = request.demand_names
         if path[1] in matches:
             row = int(request.demands.rows[matches.index(path[1])])
             mark = _cast(_NumericColumn, request.model.demands.column("place")).ints[
