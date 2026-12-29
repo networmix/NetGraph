@@ -697,7 +697,7 @@ Placement with loads by study and local case number, in scope, link and directio
 - `native` (object)
 - `evidence` (StaticEvidence | None)
 - `load_size_limit` (LoadSizeLimit | None)
-- `selected_loads` (tuple[collections.abc.Mapping[int, NDArray[numpy.int64]], ...]) = ()
+- `selected_loads` (tuple[Mapping[int, NDArray[np.int64]], ...]) = ()
 
 ### ngraph.frontend.place_tunnels
 
