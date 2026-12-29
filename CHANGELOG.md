@@ -9,6 +9,8 @@ Placement questions can cover uncertain demand. A controller now lays the LSPs o
 
 ### Changed
 
+- Placement studies with single-ended ECMP and no admission can solve failures together in NetGraph-Core.
+
 - `workers` and `--workers` set an upper bound, including when you give a
   number. The default limit is still the CPU count. Compared with 0.29, placement and
   maximum scale can run cases in one thread when every priority makes short

@@ -1,4 +1,4 @@
-"""Pack measured, single-ended controller meshes into one native failure batch."""
+"""Pack measured, single-ended ECMP or controller priorities into one native failure batch."""
 
 from collections import OrderedDict
 from contextvars import ContextVar
@@ -50,6 +50,25 @@ def _priorities(work):
     priorities = []
     for group in work.groups:
         demands = [roster._demands[i] for i in group]
+        if any(not isinstance(roster.leaves[i].forwarding, Mesh) for i in group):
+            rows = []
+            for i, d in zip(group, demands, strict=True):
+                routing = d.config.routing
+                if (
+                    not isinstance(routing, ngc.ShortestPaths)
+                    or routing.allocation != ngc.RouteAllocation.EQUAL
+                    or not routing.multipath
+                    or not routing.parallel_edges
+                    or d.pool is not None
+                    or any(d._restrictions)
+                ):
+                    return None
+                (a,), (b,) = d._native_endpoints
+                if a == b:
+                    return None
+                rows.extend((a, b, work.scope_of[i], work.reference[i]))
+            priorities.append((None, rows))
+            continue
         sets, choices = _sets(t, [roster.leaves[i] for i in group], demands, None)
         if any(len(row) != 1 or len(row[0]) != 1 for row in choices.values()):
             return None
@@ -147,7 +166,11 @@ def _cases(request, work):
                     column.extend((i, value))
             for e, capacity in job.changes:
                 if capacity > t.graph.edge_capacity_units()[e] or (
-                    capacity and any(s.routing.prefer_headroom for s in work.scopes)
+                    capacity
+                    and any(
+                        isinstance(s, Mesh) and s.routing.prefer_headroom
+                        for s in work.scopes
+                    )
                 ):
                     return None
                 changes[4].extend((i, e, capacity))
@@ -178,7 +201,12 @@ def _healthy(work, outputs, workers, data, order, failures, loads):
                 _Draw(
                     ask,
                     ask,
-                    int(Termination.COMPLETE),
+                    int(
+                        Termination.NO_ROUTE
+                        if amounts[1][i]
+                        and not isinstance(work.roster.leaves[i].forwarding, Mesh)
+                        else Termination.COMPLETE
+                    ),
                     None,
                     delivery,
                     0,
@@ -206,7 +234,7 @@ def _healthy(work, outputs, workers, data, order, failures, loads):
     return result
 
 
-def _columns(asks, readings, index, control):
+def _columns(asks, readings, index, control, ecmp):
     """Expose the native whole-column comparison in the Model leaf registry."""
     if control is None:
         request = _read_only(asks.copy())
@@ -228,6 +256,16 @@ def _columns(asks, readings, index, control):
     ):
         if index[j] != -2:
             values[key] = _read_only(readings[j].copy())
+    # Equal splitting loses at the source only when no route exists.
+    # A controller mesh without a live tunnel still completed its setup.
+    if ecmp is not None and index[1] != -2:
+        missing = ecmp & (values["source_drop_units"] != 0)
+        if control is None or not np.array_equal(
+            missing, control.delivery["termination"] == "no_route"
+        ):
+            values["termination"] = _read_only(
+                np.where(missing, "no_route", "complete").astype(object)
+            )
     shortfall = (
         control.shortfall
         if index[0] == -2
@@ -282,6 +320,8 @@ def _result(
     leaf = {(x.demand, x.expansion): i for i, x in enumerate(request.leaves)}
     leaves = np.array([leaf[p] for p in positions])
     in_leaf_order = np.argsort(leaves)
+    ecmp = np.array([not isinstance(row.forwarding, Mesh) for row in roster.leaves])
+    ecmp = ecmp[in_leaf_order] if ecmp.any() else None
     ordered_positions = tuple(positions[k] for k in in_leaf_order.tolist())
     account = reader._accounting(request, work.accounting)
     failures = {
@@ -391,7 +431,7 @@ def _result(
             np.add.at(by_demand[:, j].T, demands, values.T)
             if evidence:
                 rows = _columns(
-                    ordered_asks, readings[:, in_leaf_order], index, control
+                    ordered_asks, readings[:, in_leaf_order], index, control, ecmp
                 )
                 if j == 0:
                     control = rows
@@ -458,8 +498,7 @@ def placement(request, bound, query, outputs, workers, evidence, selection):
         return None
     roster = bound.rosters[query.demands]
     if not roster.leaves or any(
-        not isinstance(row.forwarding, Mesh)
-        or row.forwarding.admission != "none"
+        row.forwarding.admission != "none"
         or row.forwarding.traffic_matrix != "measured"
         or len(row.flow.sources) != 1
         or len(row.flow.destinations) != 1
@@ -491,6 +530,10 @@ def placement(request, bound, query, outputs, workers, evidence, selection):
     if packed is None:
         return None
     jobs, counts, extra = packed
+    if any(sets is None for sets, _ in priorities):
+        # Plain ECMP has no last-resort policy or per-row eligibility.
+        if jobs[3] or np.any(~t.disabled.edge_allowed()):
+            return None
     n = len(jobs[0])
     fullest = reader._FullestReader(request, bound)
     order = np.empty_like(fullest.order)
@@ -499,7 +542,7 @@ def placement(request, bound, query, outputs, workers, evidence, selection):
     if selection is not None and not outputs.loads:
         loads = tuple([0] * extra + column for column in selection)
     budget = _run_options(outputs, workers)
-    result = ngc.place_lsp_cases(
+    result = ngc.place_cases(
         t.graph,
         priorities,
         jobs,
