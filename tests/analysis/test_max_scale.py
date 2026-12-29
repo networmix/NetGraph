@@ -390,3 +390,45 @@ def test_shared_cut_lower_bound_preserves_split_remainders():
     assert answer.scale == 3 and answer.bound == F(13, 4)
     assert answer.best.reference.tolist() == [2, 1]
     assert answer.history[0].totals.reference_request_units == 4
+
+
+def test_search_shares_only_the_order_and_exact_offers_across_cases():
+    from ngraph.analysis import placement
+
+    graph = _line(8, 3)
+    cases = (ng.Case(), ng.Case(capacities={0: 7}))
+    with (
+        patch.object(
+            placement, "_priority_order", wraps=placement._priority_order
+        ) as order,
+        patch.object(
+            placement, "scaled_expansion", wraps=placement.scaled_expansion
+        ) as expand,
+    ):
+        answers = run_scale(QUERY, graph, cases=cases, resolution=F(1, 2), workers=1)
+    assert [a.scale for a in answers] == [F(5, 2), 2]
+    assert [a.best.cases for a in answers] == [(case,) for case in cases]
+    assert order.call_count == 1
+    scales = [call.args[1] for call in expand.call_args_list]
+    assert len(set(scales)) == len(scales)
+    assert len(scales) < sum(len(a.history) for a in answers)
+
+
+def test_scale_cache_evicts_and_never_reuses_a_range_refusal():
+    from ngraph.analysis.placement import _ScaleRosters
+
+    graph = _line(8, 3)
+    rosters = _ScaleRosters(graph, graph.rosters["d"])
+    first = rosters.expand(F(1, 3))
+    assert rosters.expand(F(2, 6)) is first
+    assert rosters.expand(F(1, 3) + F(1, 2**100)) != first
+    for scale in range(1, 40):
+        rosters.expand(F(scale))
+    assert rosters.expand.cache_info().currsize == 32
+    again = rosters.expand(F(1, 3))
+    assert again is not first and again == first
+    for _ in range(2):
+        with pytest.raises(ng.UnitRangeError) as error:
+            rosters.expand(F(2**61))
+        assert error.value.units == 3 * 2**61
+    assert rosters.expand.cache_info().hits == 1

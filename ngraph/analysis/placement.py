@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
-from functools import cached_property, partial
+from functools import cached_property, lru_cache, partial
 from itertools import groupby
 from typing import TYPE_CHECKING, NamedTuple, cast
 
@@ -351,7 +351,50 @@ def _check_delay_column(prepared: Prepared, requested: bool) -> None:
         )
 
 
-def _describe(prepared, roster, scale, reference, accounting):
+class _PriorityOrder(NamedTuple):
+    priorities: tuple[int, ...]
+    groups: tuple[tuple[int, ...], ...]
+    rank: tuple[int, ...]
+    scopes: tuple[ForwardingModel | Mesh, ...]
+    scope_of: tuple[int, ...]
+
+
+class _ScaleRosters(_SearchRosters):
+    """One search across cases, with fixed parent rates and quantum."""
+
+    def __init__(self, prepared: Prepared, roster: Roster):
+        super().__init__(prepared, roster)
+        # Bound both the number of scales and the total retained rows. A large
+        # expansion can bypass the cache. Only successful calls are retained.
+        rows = len(roster._demands) + sum(
+            1 + len(a.discards) for a in roster.accounting
+        )
+        self.expand = lru_cache(maxsize=min(32, 65536 // max(1, rows)))(
+            partial(scaled_expansion, roster, q=prepared.q)
+        )
+
+    @cached_property
+    def order(self):
+        # Binding to a different graph preserves the physical plans and their
+        # row order. Compute this lazily, after the first expansion and binding.
+        return _priority_order(self.roster)
+
+
+def _describe(
+    prepared,
+    roster,
+    scale,
+    reference,
+    accounting,
+    *,
+    order: _PriorityOrder | None = None,
+):
+    if order is None:
+        order = _priority_order(roster)
+    return _Roster(prepared, roster, scale, reference, accounting, *order)
+
+
+def _priority_order(roster) -> _PriorityOrder:
     rows = roster.leaves
     ranks = sorted(
         range(len(rows)), key=lambda i: (address_order(rows[i].demand), rows[i].branch)
@@ -388,12 +431,7 @@ def _describe(prepared, roster, scale, reference, accounting):
         if forwarding not in scopes:
             scopes.append(forwarding)
         scope_of.append(scopes.index(forwarding))
-    return _Roster(
-        prepared,
-        roster,
-        scale,
-        reference,
-        accounting,
+    return _PriorityOrder(
         tuple(priorities),
         tuple(groups),
         tuple(rank),
@@ -476,10 +514,11 @@ def _place(
                     True,
                 )
     try:
-        amounts, accounting = scaled_expansion(roster, query.scale, prepared.q)
         if search_rosters is None:
+            amounts, accounting = scaled_expansion(roster, query.scale, prepared.q)
             topology = roster_topology(prepared, roster, query.scale)
         else:
+            amounts, accounting = search_rosters.expand(query.scale)
             roster = search_rosters.at_scale(query.scale)
             topology = roster._topology
             assert topology is not None
@@ -497,6 +536,7 @@ def _place(
         query.scale,
         tuple(amounts[row.id] for row in roster._demands),
         accounting,
+        order=None if search_rosters is None else search_rosters.order,
     )
     if taken is not None:
         work = replace(work, taken=taken)
