@@ -6,7 +6,7 @@ from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from fractions import Fraction
-from functools import cached_property
+from functools import cache, cached_property
 from heapq import heapify, heappop, heappush
 from types import MappingProxyType
 from typing import NamedTuple
@@ -1192,13 +1192,25 @@ def _share_by_cost(units, offers):
     return shares
 
 
+def _between(steps, start, stop):
+    """Return the part of the steps from one unit to another, as (cost, size)."""
+    part, at = [], 0
+    for cost, size in steps:
+        taken = min(at + size, stop) - max(at, start)
+        at += size
+        if taken > 0:
+            part.append((cost, taken))
+    return part
+
+
 def _allocations(
     topology, sets, choices, asks, set_masks, capacities, marks, marked_nodes
 ):
     """Divide what is asked among the LSP sets, as units by set and row.
 
-    A row with a choice of tails sends its units where the paths cost least. Tails at one
-    cost share them equally, and capacity only bounds what a tail gets.
+    A row with a choice of tails fills the paths to all of them in one order: first those
+    that cross the fewest marks, then those that cost least. Tails with paths of one rank
+    share it equally, and capacity only bounds what a tail gets.
     `capacities` are those for traffic, for reservations and for the plans of controllers.
     """
     graph = topology.graph
@@ -1210,88 +1222,17 @@ def _allocations(
     }
     marked_tails = {topology._public_nodes[node] for node in marked_nodes}
     marked_edges = None if marks is None else ~marks.edge_allowed()
-    clear_masks = {}
-    probes = {}
-    clear_caps = {}
 
-    def probe(key, amount, *, clear=False):
-        """Return carried units and crossings for a candidate set."""
-        if not amount:
-            return (0, 0)
-        cache_key = key, amount, clear
-        if cache_key not in probes:
-            eligible = set_masks[key] if not clear else clear_masks[key]
-            (service, reservable), _ = planning[sets[key].reserving]
-            entry = ngc.FlowLedger(graph, service, reservation_baseline=reservable)
-            _, result = _native_setup(sets[key], entry, eligible, amount, False)
-            # A set already has one absorbing tail. Its address contributes
-            # exactly one mark per delivered unit, without changing its layout.
-            crossings = result.delivered if key[2] in marked_tails else 0
-            for tunnel, traffic in zip(
-                result.program.tunnels, result.by_tunnel, strict=True
-            ):
-                if tunnel.edges and traffic.delivered and marked_edges is not None:
-                    crossings += traffic.delivered * sum(
-                        int(marked_edges[e]) for e in tunnel.edges
-                    )
-            probes[cache_key] = result.delivered, crossings
-        return probes[cache_key]
+    def ledger(spec):
+        (service, reservable), _ = planning[spec.reserving]
+        return ngc.FlowLedger(graph, service, reservation_baseline=reservable)
 
-    def clear_capacity(key):
-        if key not in clear_caps:
-            if key[2] in marked_tails:
-                clear_caps[key] = 0
-                return 0
-            assert limits is not None
-            if marks is None:
-                clear_masks[key] = set_masks[key]
-                clear_caps[key] = limits[key]
-                return limits[key]
-            spec = sets[key]
-            eligible = ngc.Eligibility.intersect(set_masks[key], marks)
-            clear_masks[key] = eligible
-            high = min(
-                limits[key],
-                spec.config.routing.tunnel_count.per_head
-                * _widest(
-                    graph,
-                    eligible,
-                    planning[spec.reserving][1],
-                    (spec.head,),
-                    {spec.tail},
-                ),
-            )
-            # Find the largest design that the clear set carries whole.
-            low = 0
-            while low < high:
-                amount = (low + high + 1) // 2
-                if probe(key, amount, clear=True)[0] == amount:
-                    low = amount
-                else:
-                    high = amount - 1
-            clear_caps[key] = low
-        return clear_caps[key]
-
-    limits = (
-        {}
-        if any(len(group) > 1 for value in choices.values() for group in value)
-        else None
-    )
-
-    allocations = {key: {} for key in sets}
-    entries = {}
-
-    def path_steps(key, eligible):
-        """Return the paths to a tail for all it can take, as ((crossings, metric), size)."""
+    def paths(key, eligible):
+        """Return the paths to a tail for all it can take, as ((marks, metric), size)."""
         spec = sets[key]
-        if spec.reserving not in entries:
-            (service, reservable), _ = planning[spec.reserving]
-            entries[spec.reserving] = ngc.FlowLedger(
-                graph, service, reservation_baseline=reservable
-            )
         routing = spec.config.routing
         owner = ngc.FlowPolicy(
-            entries[spec.reserving],
+            ledger(spec),
             (spec.head,),
             (spec.tail,),
             ngc.FlowPolicyConfig(
@@ -1306,47 +1247,56 @@ def _allocations(
         )
         result = owner.evaluate(float("inf"), outputs=_SETUP)
         owner.remove()
-        steps = []
+        found = []
         for tunnel, traffic in zip(
             result.program.tunnels, result.by_tunnel, strict=True
         ):
-            crossings = int(key[2] in marked_tails)
+            crossed = int(key[2] in marked_tails)
             if marked_edges is not None:
-                crossings += sum(int(marked_edges[e]) for e in tunnel.edges or ())
-            steps.append(((crossings, tunnel.path_cost), traffic.delivered))
-        return sorted(steps)
+                crossed += sum(int(marked_edges[e]) for e in tunnel.edges or ())
+            found.append(((crossed, tunnel.path_cost), traffic.delivered))
+        return sorted(found)
 
-    paths = {}
-    if limits is not None:
-        # Combined destinations remain one claim, divided among their tails.
-        for key, spec in sets.items():
-            limit = spec.config.routing.tunnel_count.per_head * _widest(
-                graph,
-                set_masks[key],
-                planning[spec.reserving][1],
-                (spec.head,),
-                {spec.tail},
-            )
-            if limit:
-                paths[key] = path_steps(key, set_masks[key])
-                limit = min(limit, sum(size for _, size in paths[key]))
-            limits[key] = limit
-    free = None if limits is None else limits.copy()
+    def bound(key, eligible):
+        """Return the most that the LSPs of a set can carry if each has a path alone."""
+        spec = sets[key]
+        return spec.config.routing.tunnel_count.per_head * _widest(
+            graph, eligible, planning[spec.reserving][1], (spec.head,), {spec.tail}
+        )
 
-    def remaining(key, steps, limit):
-        """Return what earlier grants leave of the steps to a tail, up to a limit."""
-        booked = limits[key] - free[key]
-        left = max(0, limit - booked)
-        result = []
-        for cost, size in steps:
-            skipped = min(size, booked)
-            booked -= skipped
-            taken = min(size - skipped, left)
-            left -= taken
-            if taken:
-                result.append((cost, taken))
-        return result
+    def carried_whole(key, eligible, most):
+        """Return the largest design, up to `most`, that the LSPs of a set carry whole."""
+        least, amount = 0, most
+        while least < most:
+            spec = sets[key]
+            _, result = _native_setup(spec, ledger(spec), eligible, amount, False)
+            if result.delivered == amount:
+                least = amount
+            else:
+                most = amount - 1
+            amount = (least + most + 1) // 2
+        return least
 
+    @cache
+    def steps(key):
+        """Return what a tail can take, as ((marks, metric), size) in the order of use."""
+        limit = bound(key, set_masks[key])
+        if not limit:
+            return []
+        found = paths(key, set_masks[key])
+        if marks is not None:
+            # Few LSPs cannot use all paths around the marks at once. What these LSPs
+            # do not carry there has to cross marks.
+            clear = ngc.Eligibility.intersect(set_masks[key], marks)
+            around = carried_whole(key, clear, min(limit, bound(key, clear)))
+            crossing = [step for step in found if step[0][0] > (key[2] in marked_tails)]
+            found = crossing
+            if around:
+                found = _between(paths(key, clear), 0, around) + crossing
+        return _between(found, 0, limit)
+
+    allocations = {key: {} for key in sets}
+    booked = dict.fromkeys(sets, 0)
     requests = [
         (i, group, units)
         for i, asked in enumerate(asks)
@@ -1355,43 +1305,21 @@ def _allocations(
             choices[i], split_units(asked, len(choices[i])), strict=True
         )
     ]
-    for i, group, rest in sorted(requests, key=lambda row: len(row[1])):
+    for i, group, asked in sorted(requests, key=lambda row: len(row[1])):
         if len(group) == 1:
-            allocations[group[0]][i] = rest
-            if free is not None:
-                free[group[0]] -= rest
-            continue
-        assert free is not None and limits is not None
-        granted = dict.fromkeys(group, 0)
-
-        def grant(shares, granted=granted):
-            for key, units in shares.items():
-                granted[key] += units
-                free[key] -= units
-
-        if marks is not None or any(key[2] in marked_tails for key in group):
-            samples = [probe(key, min(rest, max(0, free[key]))) for key in group]
-            if any(crossings for _, crossings in samples):
-                # The paths that avoid the marks come first, and the rest crosses them.
-                clear = {key: clear_capacity(key) for key in group}
-                offers = {
-                    key: remaining(key, path_steps(key, clear_masks[key]), clear[key])
-                    if clear[key]
-                    else ()
-                    for key in group
-                }
-                grant(_share_by_cost(rest, offers))
-                rest -= sum(granted.values())
-        offers = {key: remaining(key, paths.get(key, ()), limits[key]) for key in group}
-        shares = _share_by_cost(rest, offers)
-        grant(shares)
-        rest -= sum(shares.values())
-        if rest:
-            # Every tail is full. What fits nowhere is lost on the way to all of them.
-            full = [key for key in group if limits[key]] or group
-            grant(dict(zip(full, split_units(rest, len(full)), strict=True)))
-        for key, units in granted.items():
+            shares = {group[0]: asked}
+        else:
+            # Combined destinations remain one claim, divided among their tails.
+            offers = {key: _between(steps(key), booked[key], LIMIT) for key in group}
+            shares = _share_by_cost(asked, offers)
+            if rest := asked - sum(shares.values()):
+                # Every tail is full. What fits nowhere is lost on the way to all of them.
+                full = [key for key in group if steps(key)] or group
+                for key, units in zip(full, split_units(rest, len(full)), strict=True):
+                    shares[key] += units
+        for key, units in shares.items():
             allocations[key][i] = units
+            booked[key] += units
     return allocations
 
 
