@@ -1223,8 +1223,10 @@ def _allocations(
     marked_tails = {topology._public_nodes[node] for node in marked_nodes}
     marked_edges = None if marks is None else ~marks.edge_allowed()
 
-    def ledger(spec):
-        (service, reservable), _ = planning[spec.reserving]
+    @cache
+    def ledger(reserving):
+        """Return the free capacities. Paths are only measured on them, never installed."""
+        (service, reservable), _ = planning[reserving]
         return ngc.FlowLedger(graph, service, reservation_baseline=reservable)
 
     def paths(key, eligible):
@@ -1232,7 +1234,7 @@ def _allocations(
         spec = sets[key]
         routing = spec.config.routing
         owner = ngc.FlowPolicy(
-            ledger(spec),
+            ledger(spec.reserving),
             (spec.head,),
             (spec.tail,),
             ngc.FlowPolicyConfig(
@@ -1266,10 +1268,10 @@ def _allocations(
 
     def carried_whole(key, eligible, most):
         """Return the largest design, up to `most`, that the LSPs of a set carry whole."""
+        spec, entry = sets[key], ledger(sets[key].reserving)
         least, amount = 0, most
         while least < most:
-            spec = sets[key]
-            _, result = _native_setup(spec, ledger(spec), eligible, amount, False)
+            _, result = _native_setup(spec, entry, eligible, amount, False)
             if result.delivered == amount:
                 least = amount
             else:
@@ -1284,12 +1286,12 @@ def _allocations(
         if not limit:
             return []
         found = paths(key, set_masks[key])
-        if marks is not None:
+        crossing = [step for step in found if step[0][0] > (key[2] in marked_tails)]
+        if crossing:
             # Few LSPs cannot use all paths around the marks at once. What these LSPs
             # do not carry there has to cross marks.
             clear = ngc.Eligibility.intersect(set_masks[key], marks)
             around = carried_whole(key, clear, min(limit, bound(key, clear)))
-            crossing = [step for step in found if step[0][0] > (key[2] in marked_tails)]
             found = crossing
             if around:
                 found = _between(paths(key, clear), 0, around) + crossing
