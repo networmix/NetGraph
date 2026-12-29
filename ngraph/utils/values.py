@@ -15,6 +15,8 @@ from ngraph._errors import InputError, InputPath, InputTypeError
 Number: TypeAlias = int | Fraction | float
 """An amount, ratio or factor. A float counts at its exact binary value."""
 
+_NumPyFloat: TypeAlias = np.float16 | np.float32 | np.float64 | np.longdouble
+
 LIMIT = 1 << 62
 """Capacities, offers, costs and weights stay below this bound of NetGraph-Core."""
 
@@ -99,7 +101,7 @@ def as_fraction(value: Number | np.floating | np.integer) -> Fraction:
         return value
     if isinstance(value, (int, np.integer)):
         return Fraction(int(value))
-    return Fraction(*value.as_integer_ratio())
+    return Fraction(*cast(float | Fraction | _NumPyFloat, value).as_integer_ratio())
 
 
 def physical_amount(
@@ -156,7 +158,7 @@ def integer(
     elif isinstance(value, float) and value.is_integer():
         number = int(value)
     elif isinstance(value, np.floating) and np.isfinite(value):
-        number, denominator = value.as_integer_ratio()
+        number, denominator = cast(_NumPyFloat, value).as_integer_ratio()
         if denominator != 1:
             raise InputTypeError(path, "expected an integer", value)
     else:

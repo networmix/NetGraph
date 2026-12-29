@@ -358,9 +358,10 @@ def _result(
             if distributions is not None:
                 assert grid is not None and column is not None
                 cells = column(i)
-                if control_costs is not None and np.array_equal(
+                if control_cost_column is not None and np.array_equal(
                     cells, control_cost_column
                 ):
+                    assert control_costs is not None
                     costs[j] = control_costs
                 else:
                     bins = grid[0] if i == 0 else distributions(cells)
