@@ -315,22 +315,36 @@ last link to it more expensive, with no further cost for its address.
 
 ## Controller placements under failures
 
-For measured controller meshes with admission disabled, NetGraph sends the
-failures of a placement together to Core. Each demand must have one physical
-head and one tail. This includes failed nodes with excused traffic, disabled
-zero-capacity links, drains that only exclude or mark links, and several
-priorities. The usual totals, link loads, healthy reference costs and delivery
-by path cost all use this calculation. A declared link metric is part of the
-graph. Changing the metric between cases requires separate graphs.
+NetGraph can send the failure cases of a computed placement to Core in one
+call. The answer is the same as solving the cases separately, including
+whole-unit ties, refusal reasons, link loads and delivery by path cost.
+Traffic must be measured. Each demand must have one physical source and one
+distinct destination. All priorities must use the same admission rule.
 
-NetGraph uses the slower per-case calculation for recorded forwarding,
-uncertain offers, delay bounds, pools, traffic outside these meshes, forecast
-or controlled admission, explicit supports, weighted sources and routing
-policies with their own last-resort sets. The same applies to a silent drop,
-a metric change, a partial capacity change with headroom pricing, a total
-offer of at least 2^62 units, and extra diagnostics such as plans, edge flows
-by demand, forwarding programs and delay distributions. The choice is made
-before the calculation. An error in the batch is reported to the caller.
+- With `admission: controlled`, every demand must use centralized TE with
+  optimized source allocation and unrestricted routes, without a mesh,
+  tunnel count or headroom pricing. Only admitted traffic consumes capacity.
+  A demand can be refused for lack of a route or lack of remaining capacity.
+  Controlled `max_scale` probes still use the per-case calculation.
+- With `admission: none`, each priority can use controller LSP meshes or
+  plain shortest-path ECMP. A demand on a mesh must use one LSP set. ECMP
+  splits equally and includes parallel links. The two kinds of routing can
+  occur at different priorities.
+
+The batch handles failed nodes, excused traffic at failed ends, link failures
+and exclusions. Only an all-LSP batch can also carry last-resort edge marks
+or start with disabled zero-capacity links. A partial capacity reduction with
+headroom pricing, a silent drop or a change to a metric between cases needs
+the per-case calculation. Fixed link metrics are part of the graph.
+
+NetGraph also solves cases separately for other admission or routing
+combinations, forecasts, uncertain offers, recorded forwarding, delay bounds,
+pools, explicit supports, weighted sources, policy-specific last-resort sets
+or a total offer of at least 2^62 units. The batch supports totals, loads,
+costs, healthy reference costs and cost distributions. Requests for plans,
+edge flows by demand, forwarding programs or delay distributions use the
+per-case calculation. NetGraph chooses before solving and reports any batch
+error to the caller.
 
 The question must have a single routing domain. For convergence over time, use
 NetLab-Sim.
@@ -426,12 +440,12 @@ what a new name can change.
 
 ## Retain loads of selected cases
 
-NetGraph can send cases of a computed controller placement to Core in one
-call. This path requires measured traffic on meshes with admission disabled
-and one source and one destination per leaf. Forecasts, mixed forwarding, and
-requests for a plan or individual edge flows use the per-case calculation.
-In the Core batch, the worker count is the least of the number of cases in
-the batch, the solver's worker budget and eight.
+For [eligible placements](#controller-placements-under-failures), NetGraph
+asks Core for at most eight workers, subject to the case count and the
+solver's worker budget. For controlled TE, Core can use fewer workers to
+limit memory for simultaneous flows. It processes cases in windows of up
+to four times the worker count. Memory for the answers grows with the
+number of distinct readings and the loads retained.
 
 For a computed placement, pass `load_selection=frontend.LoadSelection(required,
 groups, candidates)` to `frontend.run`. A three-tuple works too. Each column
@@ -447,6 +461,6 @@ per study. A key is the zero-based case number in that study. Its value is
 a read-only int64 array of units, in the order of `request.scope_keys`, then
 `request.network.link_rows`, then the sending end A or B. A retained case
 with no traffic has an array of zeros. The usual `outputs.loads=True` keeps
-all loads. Outside the controller batch, NetGraph computes loads for every
+all loads. Outside the Core batch, NetGraph computes loads for every
 case and selects readings as each batch of results becomes available. A
 large batch can need memory for many more cases than the final selection.

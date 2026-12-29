@@ -9,7 +9,6 @@ Placement questions can cover uncertain demand. A controller now lays the LSPs o
 
 ### Changed
 
-- Placement studies with single-ended ECMP and no admission can solve failures together in NetGraph-Core.
 - For single-source, single-destination ECMP with equal shares and no admission,
   `max_scale` can estimate the limit from full loads and confirm it with ordinary
   placements. The probe history, `best_probe` and the reported upper bound can
@@ -35,8 +34,11 @@ Placement questions can cover uncertain demand. A controller now lays the LSPs o
 - **`TunnelPlan`**: **BREAKING** `pairs` has a `PairPlan` for each head and tail, with what its LSPs were asked for and planned with and how many are up. It replaces `tunnels_per_head`, `design_by_head`, `heads_with_capacity`, `insufficient_resolution` and the sizes per tunnel, because LSPs no longer have a common size.
 - **Demands on shared LSPs**: **BREAKING** the units of all demands that share the LSPs of a mesh from one node to another are now numbered in one sequence, as in NetLab-Sim. This holds for `admission: none` and `controlled`, for LSPs laid for a forecast, and when a question replays another one with `forwarding: {from: ...}`. After a failure, delivery for each demand can change by a unit for each LSP, and so can a verdict on it. See [how demands share the LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-demands-share-the-lsps).
 - **`place_tunnels`**: **BREAKING** pass in `TopologyEdge.loads` what each direction carries beside the meshes, by priority. Each `Tunnel` of the answer has the numbers of its LSPs in `lsps`, in place of `weight`.
-- **Failures of controller meshes**: for [eligible placements](docs/reference/questions.md#retain-loads-of-selected-cases),
-  NetGraph sends the cases to Core in one call and uses up to eight workers.
+- **Placement under failures** — NetGraph sends [eligible cases](docs/reference/questions.md#controller-placements-under-failures)
+  of measured, single-source, single-destination traffic to Core together.
+  This includes controlled centralized TE without tunnels, and LSP meshes
+  or ECMP without admission. Up to eight workers give the same answers as
+  solving each case separately.
 - **Placement and scale searches on LSP meshes**: with `admission: none`,
   NetGraph calculates per-LSP delivery details where the outputs or congestion
   require them.
