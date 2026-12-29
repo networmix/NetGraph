@@ -65,8 +65,10 @@ def test_public_module_exports_are_explicit_and_resolve_to_the_owned_types():
     }
     assert set(frontend.__all__) == {
         "LoadSelection",
+        "RefusedRoute",
         "SelectedResult",
         "place_tunnels",
+        "refused_routes",
         "run",
     }
     assert set(logging.__all__) == {

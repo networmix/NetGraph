@@ -687,9 +687,10 @@ Cases to keep, comparison groups and candidates for the largest loss.
 
 ### ngraph.frontend.RefusedRoute
 
-A router that traffic comes to and that has no route on, as it refused what it heard.
+A router that has no route to a destination of a demand, as it refused what it heard.
 
-The best of the routes that it refused stands for all of them.
+Traffic comes to it, or would have come if it had the route. The best of the routes that
+it refused stands for all of them.
 
 **Attributes:**
 

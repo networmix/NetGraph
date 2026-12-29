@@ -1,11 +1,12 @@
 """Find the routers that BGP leaves without a route because of their own AS number."""
 
 from collections import deque
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import netlab_model as nm
 import numpy as np
-from netlab_sim.bgp import select
+from netlab_sim.bgp import Path, select
 
 from ngraph.frontend._bgp import Wiring, _Routes, _Unsettled
 from ngraph.frontend._placement_reader import BgpCase, state_case
@@ -32,6 +33,10 @@ class RefusedRoute:
     """The planned work that goes on, if any. Nothing has failed."""
     others: int
     """How many more pairs of a router and a destination have this number and limit."""
+
+
+_Refusals = dict[tuple[int, int], tuple[int, Path]]
+"""By router and destination, the peer and the best route that the router refused."""
 
 
 class _Settled:
@@ -77,7 +82,7 @@ class _Settled:
                     met.add(peer)
                     pending.append(peer)
 
-    def refused(self, node, target):
+    def refused(self, node: int, target: int) -> Iterator[tuple[int, tuple[int, Path]]]:
         """Say which routers refused a route that would have reached a node without one.
 
         Yield each with the best route that it refused and the peer that announced it.
@@ -135,7 +140,7 @@ def refused_routes(model: nm.Model) -> tuple[RefusedRoute, ...]:
     that state. A question that the model cannot ask yet is left out.
     """
     states: dict[object, _Settled] = {}
-    found: dict[tuple[int, int], tuple[_Settled, dict]] = {}
+    found: dict[tuple[int, int], tuple[_Settled, _Refusals]] = {}
     for name in model.questions.addresses:
         try:
             request = nm.ask(model, name)
