@@ -5,7 +5,6 @@ from contextvars import ContextVar
 from dataclasses import replace
 from fractions import Fraction
 from functools import partial
-from itertools import chain
 from threading import Condition, Lock
 from types import MappingProxyType
 
@@ -16,21 +15,18 @@ import numpy as np
 from ngraph._errors import UnitRangeError
 from ngraph.analysis.cases import Case
 from ngraph.analysis.costs import path_cost_report
-from ngraph.analysis.meshes import MeshDelivery, _set_masks, _sets
+from ngraph.analysis.meshes import _set_masks, _sets
 from ngraph.analysis.placement import (
     _describe,
     _placement_cases,
     _run_options,
     scaled_expansion,
 )
+from ngraph.analysis.placement_batch import ecmp_rows, first_case, unpack
 from ngraph.analysis.placement_values import (
     _cells,
-    _Draw,
-    _Evaluation,
-    _publish,
     _readonly_cells,
 )
-from ngraph.analysis.states import _LossIteration
 from ngraph.analysis.units import required_units
 from ngraph.frontend import _load_selection
 from ngraph.frontend import _placement_reader as reader
@@ -38,7 +34,6 @@ from ngraph.frontend._controller import _prepare_round
 from ngraph.frontend._outputs import _Edges
 from ngraph.model._typed_network import _read_only
 from ngraph.model.demand import CentralizedTE, Mesh
-from ngraph.results import Termination
 
 # The reference can be exercised alongside the batch in the same process.
 _reference = ContextVar("reference_placement", default=False)
@@ -51,22 +46,9 @@ def _priorities(work):
     for group in work.groups:
         demands = [roster._demands[i] for i in group]
         if any(not isinstance(roster.leaves[i].forwarding, Mesh) for i in group):
-            rows = []
-            for i, d in zip(group, demands, strict=True):
-                routing = d.config.routing
-                if (
-                    not isinstance(routing, ngc.ShortestPaths)
-                    or routing.allocation != ngc.RouteAllocation.EQUAL
-                    or not routing.multipath
-                    or not routing.parallel_edges
-                    or d.pool is not None
-                    or any(d._restrictions)
-                ):
-                    return None
-                (a,), (b,) = d._native_endpoints
-                if a == b:
-                    return None
-                rows.extend((a, b, work.scope_of[i], work.reference[i]))
+            rows = ecmp_rows(work, group)
+            if rows is None:
+                return None
             priorities.append((None, rows))
             continue
         sets, choices = _sets(t, [roster.leaves[i] for i in group], demands, None)
@@ -184,56 +166,6 @@ def _cases(request, work):
     return (controls, *changes), counts, extra
 
 
-def _healthy(work, outputs, workers, data, order, failures, loads):
-    """Publish the one healthy PlacementAnalysis without a second placement."""
-    t = work.roster._topology
-    rows = []
-    if 0 not in failures:
-        amounts = data.values[data.index[0]][:, order].tolist()
-        drops = [[] for _ in order]
-        for j, e, n in data.drops.tolist():
-            drops[j].append((e, n))
-        for i, ask in enumerate(work.reference):
-            delivery = MeshDelivery(
-                amounts[0][i], amounts[1][i], tuple(drops[order[i]]), (), (), ()
-            )
-            rows.append(
-                _Draw(
-                    ask,
-                    ask,
-                    int(
-                        Termination.NO_ROUTE
-                        if amounts[1][i]
-                        and not isinstance(work.roster.leaves[i].forwarding, Mesh)
-                        else Termination.COMPLETE
-                    ),
-                    None,
-                    delivery,
-                    0,
-                    work.roster._demands[i],
-                )
-            )
-    value = _Evaluation(
-        t,
-        t.disabled,
-        t.graph.edge_capacity_units(),
-        tuple(rows),
-        failure=failures.get(0),
-    )
-    flags = replace(outputs, loads=False, drops_by_edge=True, cost_distribution=False)
-    result = _publish(work, workers, flags, (Case(),), [(0, value)])
-    if outputs.loads:
-        result = replace(
-            result,
-            outputs=replace(
-                result.outputs,
-                loads=_read_only(loads.sum(axis=1)),
-                scope_loads=_read_only(loads),
-            ),
-        )
-    return result
-
-
 def _columns(asks, readings, index, control, ecmp):
     """Expose the native whole-column comparison in the Model leaf registry."""
     if control is None:
@@ -314,7 +246,8 @@ def _result(
     request, work, outputs, workers, evidence, data, reader_edges, counts, extra
 ):
     roster, t = work.roster, work.roster._topology
-    order = np.argsort(list(chain.from_iterable(work.groups)))
+    order, failures, loads = unpack(work, data, outputs.loads)
+    public = np.argsort(t.link_edges.ravel())
     positions = reader._positions(request, roster.leaves)
     demands = np.array([i for i, _ in positions])
     leaf = {(x.demand, x.expansion): i for i, x in enumerate(request.leaves)}
@@ -324,27 +257,15 @@ def _result(
     ecmp = ecmp[in_leaf_order] if ecmp.any() else None
     ordered_positions = tuple(positions[k] for k in in_leaf_order.tolist())
     account = reader._accounting(request, work.accounting)
-    failures = {
-        i: _LossIteration(message, tuple(edges), reason).at(t, work.priorities[k])
-        for i, (k, message, edges, reason) in data.failures.items()
-    }
-    public = np.argsort(t.link_edges.ravel())
-    loads = None
-    if outputs.loads:
-        loads = np.zeros(
-            (len(data.index), len(work.scopes), t.graph.num_edges()), np.int64
-        )
-        case, scope, edge, units = data.loads.T
-        loads[case, scope, public[edge]] = units
-        loads = loads.reshape((*loads.shape[:2], -1, 2))
-    healthy = _healthy(
+    healthy = first_case(
         work,
-        outputs,
+        replace(outputs, drops_by_edge=True),
         workers,
         data,
         order,
         failures,
         None if loads is None else loads[:1],
+        Case(),
     )
     column = distributions = None
     grid = None
