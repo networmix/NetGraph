@@ -296,12 +296,22 @@ class _Routes:
         """The routes to a target that each router gets from its peers, also those it refuses."""
         return self._announced(target, self._price)[1]
 
+    def _inside(self, node, target):
+        """Whether the IGP has a path from a router to a target."""
+        if node not in self.parts or target not in self.parts[node][1]:
+            return False
+        return self.parts[node][1][target] in self.tables[node][0]
+
     def branches(self, node, target, mesh):
         if target not in self.routes:
             self.routes[target] = (
                 self._settle(target) if target not in self.down else {}
             )
         exits = self.routes[target].get(node, ())
+        if not mesh and not (exits and exits[0][1] >= 0) and self._inside(node, target):
+            # The IGP has the addresses of the routers of its AS, also where no session
+            # of iBGP stands. A router prefers it to iBGP, but not to a route over eBGP.
+            exits = ((target, -1),)
         if not exits:
             return ()
         if exits[0][1] >= 0 or mesh:
