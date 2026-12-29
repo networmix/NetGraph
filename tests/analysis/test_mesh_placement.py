@@ -149,12 +149,64 @@ def test_combine_keeps_one_claim_and_installs_each_tail(admission, pooled):
         assert {(edge.owner, edge.source, edge.tail) for edge in result.ingress} == {
             (0, source, tail) for source in (0, 3) for tail in (1, 2)
         }
-    # At equal metrics the controlled turn uses the earlier one-unit set,
-    # then its other nine units use the larger set. None binds by full offer.
-    expected = [1, 9] if admission == "controlled" else [0, 10]
+    # The metrics are equal. T0 can take one unit, and the other nine go to T1.
+    expected = [1, 9]
     assert [t.delivered for t in result.outputs.by_tunnel[0, 0]] == expected
     assert result.delivered.tolist() == [[10]]
     assert result.outputs.loads.tolist() == [[[units, 0] for units in expected]]
+
+
+def _tail_loads(names, capacities, metrics, rate, *, count=1, routing=None):
+    """What a combined demand from S sends over a link to each of the named tails."""
+    tails = len(names)
+    net = Network(
+        ("S", *names), (0,) * tails, tuple(range(1, tails + 1)), capacities, metrics
+    )
+    routing = routing or ng.CentralizedTE("optimized")
+    mesh = ng.Mesh("gold", count, routing, admission="none")
+    row = Demand("web", rate, ng.Flow((0,), tuple(range(1, tails + 1))), mesh)
+    result = _place(net, (row,))
+    return [out for out, _ in result.outputs.loads[0].tolist()]
+
+
+@pytest.mark.parametrize("routing", [ng.CentralizedTE("optimized"), ng.DistributedTE()])
+@pytest.mark.parametrize("names", [("B", "M"), ("Z", "M")])
+@pytest.mark.parametrize("far", [99, 100, 101, 1000])
+def test_the_cheapest_tail_comes_first(names, far, routing):
+    # Neither a name nor more capacity on the far link moves the traffic there.
+    assert _tail_loads(names, (far, 100), (1000, 1), 80, routing=routing) == [0, 80]
+    assert _tail_loads(names, (far, 100), (1000, 1), 150, routing=routing) == [50, 100]
+
+
+def test_tails_at_one_cost_share_equally_up_to_their_capacity():
+    names = ("A", "B", "C")
+    assert _tail_loads(names, (100, 100, 100), (1, 1, 1), 90) == [30, 30, 30]
+    assert _tail_loads(names, (100, 100, 100), (1, 1, 1), 92) == [31, 31, 30]
+    assert _tail_loads(names, (10, 100, 100), (1, 1, 1), 90) == [10, 40, 40]
+    assert _tail_loads(names, (100, 100, 100), (1, 1, 2), 90) == [45, 45, 0]
+    assert _tail_loads(names, (100, 100, 100), (1, 1, 2), 250) == [100, 100, 50]
+    # What fits nowhere is lost, and each tail still gets what it can take.
+    assert _tail_loads(names, (100, 50, 100), (1, 1, 2), 400) == [100, 50, 100]
+
+
+def test_a_detour_to_one_tail_waits_for_a_cheaper_path_to_another():
+    # T0 has a link of 50 at metric 1 and one of 100 at metric 1000. T1 has metric 2.
+    net = Network(("S", "T0", "T1"), (0, 0, 0), (1, 1, 2), (50, 100, 100), (1, 1000, 2))
+    mesh = ng.Mesh("gold", 1, ng.CentralizedTE("optimized"), admission="none")
+    result = _place(net, (Demand("web", 80, ng.Flow((0,), (1, 2)), mesh),))
+    assert result.delivered.tolist() == [[80]]
+    assert result.outputs.loads.tolist() == [[[50, 0], [0, 0], [30, 0]]]
+
+
+def test_a_second_demand_sees_what_the_first_takes_from_a_tail():
+    net = Network(("S", "T0", "T1"), (0, 0), (1, 2), (100, 100), (1, 2))
+    mesh = ng.Mesh("gold", 1, ng.CentralizedTE("optimized"), admission="none")
+    rows = tuple(
+        Demand(name, 80, ng.Flow((0,), (1, 2)), mesh) for name in ("first", "second")
+    )
+    result = _place(net, rows)
+    assert result.delivered.tolist() == [[80, 80]]
+    assert result.outputs.loads.tolist() == [[[100, 0], [60, 0]]]
 
 
 @pytest.mark.parametrize("reverse", [False, True])

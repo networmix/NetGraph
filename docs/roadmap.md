@@ -108,6 +108,12 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
 - **Combined mesh replay as one claim**: replay a combined demand whose LSP passes another of its tails after
   Core accepts an explicit tunnel path through another destination. Until then, replay refuses when the
   fragments must share a congested direction that carries traffic.
+- **Shared links between the tails of combined demands**: a mesh divides a combined demand by the room to each tail on its
+  own, and does not see that the ways to two tails can share a link. Three sites are joined in two empty planes with
+  links of 100, at metric 1 in the first plane and 2 in the second. Of A–B and A–C with 160 each, 260 of 320 arrive,
+  because each counts on the detour in plane 1 over the link that the other one fills. A tail that lies on the way to
+  another one is counted twice in the same manner. Dividing each demand on what the earlier ones leave would fix the
+  first case, at a cost for each failure case that has to be measured (`_allocations` in `ngraph/analysis/meshes.py`).
 - **Common route tie rule across engines**: define this only if engines must produce identical lower-priority
   outcomes. Equal earlier service can use different routes and leave different residual capacities.
 - **Offline NetGraph setup**: let `.superset/workspace.sh setup` prepare constrained dependency wheels so a worktree

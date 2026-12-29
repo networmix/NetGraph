@@ -1167,12 +1167,39 @@ def planned_loads(graph, programs):
     return loads
 
 
+def _share_by_cost(units, offers):
+    """Divide units among tails that each offer steps of (cost, room).
+
+    The cheapest steps fill first. Tails at one cost get equal shares up to their room,
+    and the first of them the units that are left over.
+    """
+    shares = dict.fromkeys(offers, 0)
+    for cost in sorted({cost for steps in offers.values() for cost, _ in steps}):
+        room = {
+            tail: free
+            for tail, steps in offers.items()
+            if (free := sum(size for price, size in steps if price == cost)) > 0
+        }
+        while units and room:
+            for tail, share in zip(
+                tuple(room), split_units(units, len(room)), strict=True
+            ):
+                taken = min(share, room[tail])
+                shares[tail] += taken
+                units -= taken
+                room[tail] -= taken
+                if not room[tail]:
+                    del room[tail]
+    return shares
+
+
 def _allocations(
     topology, sets, choices, asks, set_masks, capacities, marks, marked_nodes
 ):
     """Divide what is asked among the LSP sets, as units by set and row.
 
-    A row with a choice of tails gets the best one that can fit it, and others for the rest.
+    A row with a choice of tails sends its units where the paths cost least. Tails at one
+    cost share them equally, and capacity only bounds what a tail gets.
     `capacities` are those for traffic, for reservations and for the plans of controllers.
     """
     graph = topology.graph
@@ -1256,9 +1283,10 @@ def _allocations(
     )
 
     allocations = {key: {} for key in sets}
+    # The cost and the size of each path to a tail, for as much as it can take.
+    paths = {}
     if limits is not None:
-        # Combined destinations remain one claim. Prefer a tail that can
-        # fit the outstanding share, otherwise spill to the remaining tails.
+        # Combined destinations remain one claim, divided among their tails.
         entries = {
             kind: ngc.FlowLedger(graph, service, reservation_baseline=reservable)
             for kind, ((service, reservable), _) in planning.items()
@@ -1287,10 +1315,29 @@ def _allocations(
                     ),
                     set_masks[key],
                 )
-                limit = min(limit, owner.evaluate(float("inf")).delivered)
+                result = owner.evaluate(float("inf"), outputs=_SETUP)
                 owner.remove()
+                limit = min(limit, result.delivered)
+                paths[key] = [
+                    (tunnel.path_cost, traffic.delivered)
+                    for tunnel, traffic in zip(
+                        result.program.tunnels, result.by_tunnel, strict=True
+                    )
+                ]
             limits[key] = limit
     free = None if limits is None else limits.copy()
+
+    def steps(key):
+        """Return the cost and size of the paths that earlier rows leave to a tail."""
+        booked, left = limits[key] - free[key], max(0, free[key])
+        for cost, size in sorted(paths.get(key, ())):
+            skipped = min(size, booked)
+            booked -= skipped
+            taken = min(size - skipped, left)
+            left -= taken
+            if taken:
+                yield cost, taken
+
     requests = [
         (i, group, units)
         for i, asked in enumerate(asks)
@@ -1306,33 +1353,30 @@ def _allocations(
                 free[group[0]] -= rest
             continue
         assert free is not None and limits is not None
-        candidates = sorted(group, key=lambda key: -free[key])
+        granted = dict.fromkeys(group, 0)
+
+        def grant(shares, granted=granted):
+            for key, units in shares.items():
+                granted[key] += units
+                free[key] -= units
+
+        offers = {key: tuple(steps(key)) for key in group}
         if marks is not None or any(key[2] in marked_tails for key in group):
             samples = [probe(key, min(rest, max(0, free[key]))) for key in group]
             if any(crossings for _, crossings, _ in samples):
-                clear_offers = {}
-                protected = {}
-                for key in candidates:
+                clear_offers = {key: () for key in group}
+                for key in group:
                     booked = limits[key] - free[key]
                     units = min(rest, max(0, clear_capacity(key) - booked))
                     if units:
                         _, _, cost = probe(key, units, clear=True)
-                        clear_offers[key] = (Fraction(cost, units), units)
-                for key in sorted(
-                    clear_offers, key=lambda k, offers=clear_offers: offers[k][0]
-                ):
-                    _, maximum = clear_offers[key]
-                    units = min(rest, maximum)
-                    if not units:
-                        break
-                    allocations[key][i] = units
-                    free[key] -= units
-                    rest -= units
-                    _, _, cost = probe(key, units, clear=True)
-                    protected[key] = units, cost
+                        clear_offers[key] = ((Fraction(cost, units), units),)
+                grant(_share_by_cost(rest, clear_offers))
+                rest -= sum(granted.values())
 
-                def spill_score(key, protected=protected, rest=rest):
-                    clear_units, clear_cost = protected.get(key, (0, 0))
+                def spill_score(key, granted=granted, rest=rest):
+                    clear_units = granted[key]
+                    clear_cost = probe(key, clear_units, clear=True)[2]
                     units = min(rest, max(0, free[key]))
                     delivered, crossings, cost = probe(key, clear_units + units)
                     extra = delivered - clear_units
@@ -1344,14 +1388,18 @@ def _allocations(
                         Fraction(cost - clear_cost, extra),
                     )
 
-                candidates.sort(key=spill_score)
-        for key in candidates:
-            units = min(rest, max(0, free[key]))
-            allocations[key][i] = allocations[key].get(i, 0) + units
-            free[key] -= units
-            rest -= units
-        allocations[candidates[0]][i] += rest
-        free[candidates[0]] -= rest
+                offers = {
+                    key: ((spill_score(key), max(0, free[key])),) for key in group
+                }
+        shares = _share_by_cost(rest, offers)
+        grant(shares)
+        rest -= sum(shares.values())
+        if rest:
+            # Every tail is full. What fits nowhere is lost on the way to all of them.
+            full = [key for key in group if limits[key]] or group
+            grant(dict(zip(full, split_units(rest, len(full)), strict=True)))
+        for key, units in granted.items():
+            allocations[key][i] = units
     return allocations
 
 
