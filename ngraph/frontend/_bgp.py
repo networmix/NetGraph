@@ -22,7 +22,7 @@ from ngraph.analysis.units import UnitsSettings
 from ngraph.frontend._bgp_history import parts_with_a_way_back
 from ngraph.frontend._bgp_sharing import Row, Sharing, SharingDidNotSettle
 from ngraph.frontend._controller import _ControllerFailure, _paths, _programs
-from ngraph.frontend._lsp_cases import ControllerBatch
+from ngraph.frontend._placement_cases import ControllerBatch
 from ngraph.frontend._placement_reader import BgpCase, _capacity_grid
 from ngraph.model._typed_network import DirectedLink, Network, RoutingDomain
 from ngraph.model.demand import Demand, Flow, Mesh
@@ -164,9 +164,8 @@ class _Routes:
     even when their routers and parallel links have different global rows.
     """
 
-    def __init__(self, owner, case, capacities):
+    def __init__(self, owner, case, capacities, state=None):
         plan = owner.plan
-        state = owner.request.states[case.state] if isinstance(case, BgpCase) else None
         self.extra = {} if state is None else dict(state.as_path_prepend)
         self.port = (
             {}
@@ -297,12 +296,22 @@ class _Routes:
         """The routes to a target that each router gets from its peers, also those it refuses."""
         return self._announced(target, self._price)[1]
 
+    def _inside(self, node, target):
+        """Whether the IGP has a path from a router to a target."""
+        if node not in self.parts or target not in self.parts[node][1]:
+            return False
+        return self.parts[node][1][target] in self.tables[node][0]
+
     def branches(self, node, target, mesh):
         if target not in self.routes:
             self.routes[target] = (
                 self._settle(target) if target not in self.down else {}
             )
         exits = self.routes[target].get(node, ())
+        if not mesh and not (exits and exits[0][1] >= 0) and self._inside(node, target):
+            # The IGP has the addresses of the routers of its AS, also where no session
+            # of iBGP stands. A router prefers it to iBGP, but not to a route over eBGP.
+            exits = ((target, -1),)
         if not exits:
             return ()
         if exits[0][1] >= 0 or mesh:
@@ -528,7 +537,8 @@ class Bgp(Wiring):
 
     def evaluate(self, work, roster, topology, job, mask, outputs) -> _Evaluation:
         case = job.record.pattern
-        routes = _Routes(self, case, _capacity_grid(work.prepared, case))
+        state = self.request.states[case.state] if isinstance(case, BgpCase) else None
+        routes = _Routes(self, case, _capacity_grid(work.prepared, case), state)
         try:
             return self._run(work, roster, topology, routes, mask, outputs)
         except (_Unsettled, _ControllerFailure) as error:

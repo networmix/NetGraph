@@ -3,7 +3,7 @@
 import netgraph_core as ngc
 
 from ngraph.frontend import _bgp
-from ngraph.frontend._lsp_cases import ControllerBatch
+from ngraph.frontend._placement_cases import ControllerBatch
 from ngraph.model.demand import CentralizedTE, Mesh
 
 
@@ -52,7 +52,7 @@ def test_a_failure_within_one_as_does_not_relay_the_other_seven(monkeypatch):
 
 
 def test_reference_does_not_batch_a_round(monkeypatch):
-    from ngraph.frontend._lsp_cases import _reference
+    from ngraph.frontend._placement_cases import _reference
 
     def unexpected(*args):
         raise AssertionError("reference entered the batch")

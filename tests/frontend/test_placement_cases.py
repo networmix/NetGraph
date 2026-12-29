@@ -9,10 +9,10 @@ import pytest
 
 from ngraph import Outputs
 from ngraph.frontend import LoadSelection, SelectedResult, run
-from ngraph.frontend._lsp_cases import _reference
+from ngraph.frontend._placement_cases import _reference
 
 
-def question(tmp_path, seed):
+def question(tmp_path, seed, ecmp=False):
     rng = random.Random(seed)
     links = []
     for i in range(10):
@@ -47,19 +47,27 @@ failures:
 questions:
   q: {{type: placement, demands: '**', failures: [cut, ends]}}
 """)
+    if ecmp:
+        before, tail = source.read_text().split("    meshes:", 1)
+        source.write_text(
+            before
+            + "    forwarding: {routing: shortest_paths, admission: none}\ndemands:"
+            + tail.split("\ndemands:", 1)[1]
+        )
     model = nm.read_model(source)
     return model, nm.ask(model, "q")
 
 
 @pytest.mark.parametrize("seed", range(12))
 @pytest.mark.parametrize("stretch", [False, True])
-def test_question_matches_reference(tmp_path, seed, stretch, monkeypatch):
-    model, req = question(tmp_path, seed)
+@pytest.mark.parametrize("ecmp", [False, True])
+def test_question_matches_reference(tmp_path, seed, stretch, monkeypatch, ecmp):
+    model, req = question(tmp_path, seed, ecmp)
 
     def answer():
         return run(
             req,
-            workers=1,
+            workers=(1, 4, 8)[seed % 3] if ecmp else 1,
             outputs=Outputs(
                 loads=True, reference_cost=stretch, cost_distribution=stretch
             ),
@@ -72,13 +80,13 @@ def test_question_matches_reference(tmp_path, seed, stretch, monkeypatch):
     finally:
         _reference.reset(token)
     calls = []
-    original = ngc.place_lsp_cases
+    original = ngc.place_cases
 
     def track(*args, **kwargs):
         calls.append(len(args[2][0]))
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(ngc, "place_lsp_cases", track)
+    monkeypatch.setattr(ngc, "place_cases", track)
     actual = answer()
     assert calls == [sum(len(s.status) for s in expected.studies)]
 
@@ -132,7 +140,7 @@ def test_native_error_is_not_retried(tmp_path, monkeypatch):
     def broken(*args, **kwargs):
         raise RuntimeError("batch failed")
 
-    monkeypatch.setattr(ngc, "place_lsp_cases", broken)
+    monkeypatch.setattr(ngc, "place_cases", broken)
     with pytest.raises(RuntimeError, match="batch failed"):
         run(req, workers=1)
     run(req, workers=1, outputs=Outputs(plan=True))
@@ -213,12 +221,12 @@ def test_healthy_cost_and_disabled_link_keep_the_batch(tmp_path, monkeypatch, ze
     finally:
         _reference.reset(token)
     seen = []
-    native = ngc.place_lsp_cases
+    native = ngc.place_cases
 
     def track(*args, **kwargs):
         seen.append(1)
         return native(*args, **kwargs)
 
-    monkeypatch.setattr(ngc, "place_lsp_cases", track)
+    monkeypatch.setattr(ngc, "place_cases", track)
     assert answer() == expected
     assert seen == [1]

@@ -1,14 +1,17 @@
 """Find the routers that BGP leaves without a route because of their own AS number."""
 
 from collections import deque
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import netlab_model as nm
 import numpy as np
-from netlab_sim.bgp import select
+from netlab_sim.bgp import Path, select
 
+from ngraph.analysis.cases import Case
 from ngraph.frontend._bgp import Wiring, _Routes, _Unsettled
-from ngraph.frontend._placement_reader import BgpCase, state_case
+from ngraph.frontend._placement_reader import state_case
+from ngraph.model._typed_network import DirectedLink
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,16 +37,28 @@ class RefusedRoute:
     """How many more pairs of a router and a destination have this number and limit."""
 
 
+_Refusals = dict[tuple[int, int], tuple[int, Path]]
+"""By router and destination, the peer and the best route that the router refused."""
+
+
 class _Settled:
     """The routes of one domain in one maintenance state, without a failure."""
 
-    def __init__(self, request, number):
-        self.wiring = Wiring(request)
-        network, state = request.network, request.states[number]
+    def __init__(self, wiring, state, work):
+        self.wiring = wiring
+        network = wiring.request.network
         nodes = {row: i for i, row in enumerate(self.wiring.nodes)}
-        case = state_case(
-            state, nodes, {row: i for i, row in enumerate(self.wiring.links)}
+        links = {row: i for i, row in enumerate(self.wiring.links)}
+        out = Case(
+            nodes=tuple(nodes[row] for row in work.nodes if row in nodes),
+            links=tuple(links[row] for row in work.links if row in links),
+            edges=tuple(
+                DirectedLink(links[link], nodes[sender])
+                for link, sender in work.edges
+                if link in links
+            ),
         )
+        case = state_case(state, nodes, links, out)
         able = np.stack(
             [
                 np.fromiter((value > 0 for value in side.values()), np.int64)
@@ -59,10 +74,55 @@ class _Settled:
         for i, ends in enumerate(zip(network.a, network.b, strict=True)):
             if not down.isdisjoint(map(int, ends)):
                 able[i] = 0
-        self.routes = _Routes(self.wiring, BgpCase(**vars(case), state=number), able)
+        self.routes = _Routes(self.wiring, case, able, state)
         self.state = state
         self.seen: set[tuple[int, int, bool]] = set()
         self.heard: dict[int, dict] = {}
+        self.known: dict[tuple[int, int, bool], tuple] = {}
+        plan = self.wiring.plan
+        inside = set(plan.igp_links)
+        routers = {n for i, *ends in self.wiring.wires if i in inside for n in ends[:2]}
+        gone = {*state.exclude.nodes, *work.nodes}
+        self.links = {*state.exclude.links, *work.links}
+        self.links.update(link for link, _ in (*state.exclude.edges, *work.edges))
+        prepends = {node for node, _ in state.as_path_prepend}
+        self.speakers = gone | prepends
+        self.sent = {(node, link) for link, node, _ in state.link_as_path_prepend}
+        costs = gone | {node for node, _ in state.prefix_metric}
+        self.igp_changes = bool(
+            state.metric
+            or state.last_resort != nm.PlanState().last_resort
+            or self.links & inside
+            or costs & routers
+        )
+
+    def leaves_as_is(self, base, target):
+        """Whether all routers keep the routes to a target that they have without work.
+
+        Without a change of an IGP, work only lengthens or takes away paths. What no router
+        chose without it is then not chosen, and every choice stays.
+        """
+        if self.igp_changes:
+            return False
+        base.routes.branches(target, target, True)
+        return not any(
+            peer in self.speakers or link in self.links or (peer, link) in self.sent
+            for keys in base.routes.routes[target].values()
+            for peer, link in keys
+        )
+
+    def refusals(self, flow):
+        """The refused routes that leave a flow without a way, each with its router."""
+        if flow not in self.known:
+            source, target, mesh = flow
+            try:
+                ends = tuple(self.ends(source, target, mesh))
+            except _Unsettled:
+                ends = ()
+            self.known[flow] = tuple(
+                one for end in ends for one in self.refused(end, target)
+            )
+        return self.known[flow]
 
     def ends(self, source, target, mesh):
         """The routers other than the target at which traffic to it comes to an end."""
@@ -77,7 +137,7 @@ class _Settled:
                     met.add(peer)
                     pending.append(peer)
 
-    def refused(self, node, target):
+    def refused(self, node: int, target: int) -> Iterator[tuple[int, tuple[int, Path]]]:
         """Say which routers refused a route that would have reached a node without one.
 
         Yield each with the best route that it refused and the peer that announced it.
@@ -114,10 +174,42 @@ class _Settled:
                     pending.append(peer)
 
 
+def _states(request, resolver):
+    """Each state of the works without a failure, with what is down in it.
+
+    A question about time has the network without work, and each work alone in each of its
+    phases. Which works go on together depends on the run.
+    """
+    if request.time is None:
+        for study in {study.state: study for study in request.studies}.values():
+            cases = study.cases
+            nodes, links = (
+                tuple(map(int, relation.targets_at(0)))
+                for relation in (cases.nodes, cases.links)
+            )
+            edges = cases.edges[0] if cases.edges else ()
+            state = request.states[study.state]
+            yield state, nm.CaseRows(nodes=nodes, links=links, edges=edges)
+        return
+    yield nm.PlanState(), nm.CaseRows()
+    for task in (task for plan in request.time.maintenance for task in plan.tasks):
+        first = {phase.drain: i for i, phase in reversed([*enumerate(task.phases)])}
+        for i in sorted(first.values()):
+            case = resolver.resolve((), tasks=((task, i),))
+            yield case.drains, case.failures
+
+
 def _flows(request):
     """The source and the destination of each flow, and whether a mesh takes it."""
     demands = request.demands
-    for tree, position in zip(request.demand_trees, demands.forwarding, strict=True):
+    offers = [most for _, most in request.offer_range()]
+    for i, (tree, position) in enumerate(
+        zip(request.demand_trees, demands.forwarding, strict=True)
+    ):
+        # A demand that varies over time can offer nothing at the start and more later.
+        later = demands.profiles and demands.scale[i] and demands.rate.value_at(i)
+        if not (offers[i] or later):
+            continue
         mesh = request.forwarding_models[position].mesh is not None
         pending = [tree]
         while pending:
@@ -131,12 +223,26 @@ def _flows(request):
 def refused_routes(model: nm.Model) -> tuple[RefusedRoute, ...]:
     """One route for each AS number and limit that leave a demand without a way.
 
-    This reads the questions over BGP with nothing failed, those of a maintenance state in
-    that state. A question that the model cannot ask yet is left out.
+    This reads the questions over BGP with nothing failed, and with the works that they
+    name. A question about time has each work alone. A question that the model cannot ask
+    yet is left out.
     """
+    names = model.questions.addresses
+    divided = bool(nm.divided_systems(model))
+    if not divided:
+        # A path with the number of a router has passed a router of its AS. If the AS is
+        # in one part, that router tells all of it a route without the number. Only work
+        # can divide it.
+        works = model.questions.get_column("maintenance")
+        if works is None:
+            return ()
+        stated = works.state == nm.State.STATED
+        names = [name for name, asks in zip(names, stated, strict=True) if asks]
+    resolver = nm.TimeCaseResolver(model)
+    wirings: dict[object, Wiring] = {}
     states: dict[object, _Settled] = {}
-    found: dict[tuple[int, int], tuple[_Settled, dict]] = {}
-    for name in model.questions.addresses:
+    found: dict[tuple[int, int], tuple[_Settled, _Refusals]] = {}
+    for name in names:
         try:
             request = nm.ask(model, name)
         except (nm.Refused, ValueError):
@@ -144,29 +250,38 @@ def refused_routes(model: nm.Model) -> tuple[RefusedRoute, ...]:
         plan = request.bgp
         if plan is None:
             continue
-        repeated = len(set(plan.part.values())) > len(set(plan.asn.values()))
-        for number in dict.fromkeys(study.state for study in request.studies):
-            state = request.states[number]
-            # A path with the number of a router has passed a router of its AS. If the AS
-            # is in one part, that router tells all of it a route without the number.
-            if not (repeated or state.exclude != nm.PlanState().exclude):
+        options = tuple(sorted(plan.forwarding.options.items(), key=str))
+        if (plan.domain, options) not in wirings:
+            wirings[plan.domain, options] = Wiring(request)
+        wiring = wirings[plan.domain, options]
+        flows = dict.fromkeys(_flows(request))
+        for state, work in _states(request, resolver):
+            if not (
+                divided
+                or state.exclude != nm.PlanState().exclude
+                or work != nm.CaseRows()
+            ):
                 continue
-            options = tuple(sorted(plan.forwarding.options.items(), key=str))
-            key = plan.domain, options, state
+            key = plan.domain, options, state, work
             if key not in states:
-                states[key] = _Settled(request, number)
+                states[key] = _Settled(wiring, state, work)
             here = states[key]
-            for flow in _flows(request):
-                source, target, mesh = flow
+            key = plan.domain, options, nm.PlanState(), nm.CaseRows()
+            if key not in states:
+                states[key] = _Settled(wiring, *key[2:])
+            base = states[key]
+            kept: dict[int, bool] = {}
+            for flow in flows:
+                source, target, _ = flow
                 if flow in here.seen or here.routes.down & {source, target}:
                     continue
                 here.seen.add(flow)
-                try:
-                    ends = tuple(here.ends(source, target, mesh))
-                except _Unsettled:
-                    continue
-                refusals = (one for end in ends for one in here.refused(end, target))
-                for node, route in refusals:
+                if here is not base:
+                    if target not in kept:
+                        kept[target] = here.leaves_as_is(base, target)
+                    if kept[target] and not base.refusals(flow):
+                        continue
+                for node, route in here.refusals(flow):
                     cause = plan.asn[node], plan.allowas_in[node]
                     first, pairs = found.setdefault(cause, (here, {}))
                     if first is here:

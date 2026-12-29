@@ -432,3 +432,45 @@ def test_scale_cache_evicts_and_never_reuses_a_range_refusal():
             rosters.expand(F(2**61))
         assert error.value.units == 3 * 2**61
     assert rosters.expand.cache_info().hits == 1
+
+
+def test_ecmp_probe_preserves_complete_history_loads_and_next_refusal():
+    import netgraph_core as ngc
+    import numpy as np
+
+    graph = _line(7, 3, ng.ForwardingModel(ng.ShortestPaths(), admission="none"))
+    reduced = ng.Case(capacities={ng.DirectedLink(0, 0): 2})
+    cases = (ng.Case(), reduced, ng.Case(links=(0,)), reduced)
+
+    def answer():
+        return run_scale(
+            QUERY,
+            graph,
+            cases=cases,
+            resolution=F(1, 2),
+            outputs=ng.Outputs(loads=True),
+            workers=4,
+        )
+
+    with patch("ngraph.analysis.placement.ecmp_probe", return_value=None):
+        expected = answer()
+    with patch.object(ngc, "place_cases", wraps=ngc.place_cases) as native:
+        actual = answer()
+    assert native.call_count == sum(len(r.history) for r in expected)
+    for result, baseline in zip(actual, expected, strict=True):
+        assert result.history == baseline.history
+        assert result.scale == baseline.scale
+        assert result.best_probe == baseline.best_probe
+        assert result.stop_reason == baseline.stop_reason
+        assert result.bound == baseline.bound
+        if result.best is None:
+            assert baseline.best is None
+            continue
+        assert result.best.cases == baseline.best.cases
+        assert result.best.outputs.drops_by_edge is None
+        np.testing.assert_array_equal(
+            result.best.outputs.loads, baseline.best.outputs.loads
+        )
+        np.testing.assert_array_equal(
+            result.best.outputs.scope_loads, baseline.best.outputs.scope_loads
+        )

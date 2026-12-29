@@ -6,6 +6,7 @@ import netlab_model as nm
 import pytest
 
 from ngraph import frontend
+from ngraph.frontend import _refused_routes
 from tests.frontend.test_bgp import _result, _runs, _settled
 
 PLANES, SITES = (65001, 65002), (65101, 65102, 65103)
@@ -271,6 +272,217 @@ def test_a_source_that_hears_nothing_leads_to_the_router_that_refused(export, na
     assert _result(model).lost_path.tolist() == [[80]]
     found = frontend.refused_routes(model)
     assert [(one.node, one.neighbour, one.destination) for one in found] == names
+
+
+def _only(document, *names):
+    """The document with some of its questions, and the routes that its check refuses."""
+    kept = {name: document["questions"][name] for name in names}
+    return frontend.refused_routes(nm.build_model(document | {"questions": kept}))
+
+
+def test_a_work_of_a_question_about_time_is_read_like_one_of_a_placement():
+    document = _document(*MATRIX["one site AS, 1"][:-1], meshed=False)
+    # The sites reach each other until the drain of T makes its paths too long.
+    assert _only(document, "plane-timed", "plane-work-timed") == ()
+    (static,), (timed,) = (
+        _only(document, f"site-work-{kind}") for kind in ("static", "timed")
+    )
+    assert timed == static
+    assert (timed.node, timed.occurrences, timed.allowas_in) == ("S", 3, 1)
+    assert timed.state.tasks == (("site-work", "nodes", "T"),)
+
+
+@pytest.mark.parametrize("kind", ["static", "timed"])
+def test_a_work_that_takes_a_link_down_can_divide_an_as(kind):
+    """With U-V down, the way from S to T passes AS 65001 twice, which U refuses."""
+    document = _split_plane({"U": 0})
+    del document["failures"]
+    phases = [{"drain": "soft"}, {"after": 5, "effect": "down"}]
+    work = {"select": {"links": "UV"}, "phases": phases, "duration": 9, "order": []}
+    document["maintenance"] = {"work": work}
+    states = {"static": {"work": {"any": 1}}, "timed": ["work"]}
+    for name, question in document["questions"].items():
+        del question["failures"]
+        question["maintenance"] = states[name]
+    assert not nm.divided_systems(nm.build_model(document))
+    (route,) = _only(document, kind)
+    assert (route.node, route.neighbour, route.destination) == ("U", "X", "T")
+    assert route.as_path == (65103, 65001, 65102)
+    assert route.state.tasks[0][:3] == ("work", "links", "UV")
+
+
+def _triangle(capacity, limit=0, meshed=False):
+    """S and T are one AS, and P joins them beside their own link."""
+    asn = {"S": 65100, "T": 65100, "P": 65001}
+    nodes = {name: {"asn": number, "allowas_in": limit} for name, number in asn.items()}
+    links = {pair: {"ends": list(pair), "capacity": 100} for pair in ("SP", "PT", "ST")}
+    links["ST"]["capacity"] = capacity
+    meshes = {"te": _mesh("**", 1)} if meshed else None
+    return {
+        "units": {"rate": "Gb/s", "time": "ms", "resolution": 1},
+        "network": {"nodes": nodes, "links": links},
+        "rules": [
+            {"nodes": "**", "set": FACTS},
+            {"links": "**", "set": {"delay": 1}},
+        ],
+        "domains": {"wan": _domain(meshes, igp="shortest_paths")},
+        "demands": {"d": {"source": "S", "destination": "T", "rate": 8}},
+        "questions": {
+            "static": {"type": "placement", "demands": "d"},
+            "timed": {"type": "loss_over_time", "demands": "d", "horizon": 90000},
+        },
+    }
+
+
+@pytest.mark.parametrize("meshed", [False, True])
+@pytest.mark.parametrize(
+    ("capacity", "limit", "delivered"), [(100, 0, 8), (0, 0, 0), (0, 1, 8)]
+)
+def test_a_link_without_capacity_does_not_join_an_as(
+    capacity, limit, delivered, meshed
+):
+    model = nm.build_model(_triangle(capacity, limit, meshed))
+    study = _result(model)
+    assert study.delivered.tolist() == [[delivered]]
+    assert [_settled(study, 0)] == list(_runs(model))
+    # The numbers, the plan and the routes agree about the parts of the AS.
+    request = nm.ask(model, "static")
+    s, t = (model.nodes.addresses.index(name) for name in "ST")
+    routes = _refused_routes._Settled(
+        _refused_routes.Wiring(request), nm.PlanState(), nm.CaseRows()
+    ).routes
+    whole = capacity > 0
+    assert (request.bgp.part[s] == request.bgp.part[t]) == whole
+    assert (t in routes.internal.get(s, {})) == whole
+    assert nm.divided_systems(model) == (frozenset() if whole else {65100})
+    found = [(one.node, one.as_path) for one in frontend.refused_routes(model)]
+    assert found == ([] if delivered else [("S", (65001, 65100))])
+
+
+@pytest.mark.parametrize(
+    ("routers", "links", "demands", "meshed", "delivered"),
+    [
+        ({"A": 1, "B": 1}, {"AB": "A"}, ["AB", "BA"], False, [8, 0]),
+        # What a mesh takes follows BGP into an LSP, and BGP needs the session.
+        ({"A": 1, "B": 1}, {"AB": "A"}, ["AB", "BA"], True, [0, 0]),
+        # Only BGP knows X, and A does not hear of it from B.
+        (
+            {"A": 1, "B": 1, "X": 2},
+            {"AB": "A", "BX": ""},
+            ["AB", "AX", "XA", "XB"],
+            False,
+            [8, 0, 0, 8],
+        ),
+        # A gets to B and C, which have a session with each other and none with A.
+        (
+            {"A": 1, "B": 1, "C": 1, "X": 2},
+            {"AB": "A", "BC": "", "CA": "A", "BX": ""},
+            ["AB", "AX", "CA", "CX"],
+            False,
+            [8, 0, 0, 8],
+        ),
+        # Round a ring both have a way to the other, and so a session.
+        (
+            {"A": 1, "B": 1, "C": 1, "X": 2},
+            {"AB": "A", "BC": "B", "CA": "C", "BX": ""},
+            ["AB", "BA", "AX", "XA"],
+            False,
+            [8, 8, 8, 8],
+        ),
+        # S gets there over the IGP. What it hears of B from A is no way to B.
+        ({"S": 2, "A": 1, "B": 1}, {"SA": "", "AB": "A"}, ["SB"], False, [0]),
+    ],
+    ids=["ip", "mesh", "behind", "third", "ring", "outside"],
+)
+def test_the_igp_has_the_addresses_of_its_as_without_a_session(
+    routers, links, demands, meshed, delivered
+):
+    """A link has capacity from the named end only, or from both."""
+    document = _triangle(100, meshed=meshed)
+    document["network"] = {
+        "nodes": {name: {"asn": asn} for name, asn in routers.items()},
+        "links": {
+            pair: {
+                "ends": list(pair),
+                "capacity": {end: 100 if end in (only or pair) else 0 for end in pair},
+            }
+            for pair, only in links.items()
+        },
+    }
+    document["demands"] = {
+        pair: {"source": pair[0], "destination": pair[1], "rate": 8} for pair in demands
+    }
+    for question in document["questions"].values():
+        question["demands"] = "**"
+    model = nm.build_model(document)
+    study = _result(model)
+    assert study.delivered.tolist() == [delivered]
+    assert [_settled(study, 0)] == list(_runs(model))
+
+
+@pytest.mark.parametrize(("limit", "over"), [(0, "ST"), (1, "SP")])
+def test_a_route_from_another_as_is_preferred_to_the_igp(limit, over):
+    model = nm.build_model(_triangle({"S": 100, "T": 0}, limit))
+    study = _result(model)
+    assert study.delivered.tolist() == [[8]]
+    link = model.links.addresses.index(over)
+    assert study.from_a[0, link] + study.from_b[0, link] == 8
+    assert [_settled(study, 0)] == list(_runs(model))
+    # The IGP brings the traffic there, so the refused route does no harm.
+    assert nm.divided_systems(model) == {65100}
+    assert frontend.refused_routes(model) == ()
+
+
+def test_no_lsp_is_expected_over_a_link_without_capacity():
+    """S and T would be the ends of LSPs, and no head may switch over by itself."""
+    document = _triangle(0, limit=1, meshed=True)
+    document["rules"][0] = {"nodes": "**", "set": FACTS | {"switchover": True}}
+    assert len(list(_runs(nm.build_model(document)))) == 1
+    document["network"]["links"]["ST"]["capacity"] = 100
+    with pytest.raises(nm.Refused, match="switchover: true at the head of a mesh"):
+        list(_runs(nm.build_model(document)))
+
+
+def test_a_demand_without_traffic_needs_no_route():
+    document = _document(*MATRIX["one site AS"][:-1], meshed=False)
+    assert _only(document, "plane-static")
+    document["demands"]["d"]["rate"] = 0
+    assert _only(document, "plane-static", "plane-timed") == ()
+
+
+def test_questions_are_not_asked_where_no_as_number_has_several_parts(monkeypatch):
+    asked = []
+
+    def ask(model, name, ask=nm.ask):
+        asked.append(name)
+        return ask(model, name)
+
+    monkeypatch.setattr(nm, "ask", ask)
+    names = "plane-static", "plane-timed", "site-work-static", "site-work-timed"
+    # Work can divide an AS, so its questions are asked.
+    assert _only(_document(*MATRIX["apart"][:-1], meshed=False), *names) == ()
+    assert sorted(asked) == ["site-work-static", "site-work-timed"]
+    asked.clear()
+    assert _only(_document(*MATRIX["one site AS, 3"][:-1], meshed=False), *names) == ()
+    assert sorted(asked) == sorted(names)
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_what_work_leaves_alone_is_found_without_settling_it_again(seed, monkeypatch):
+    rng = random.Random(seed)
+    document = _random(rng, meshed=seed % 2 == 1)
+    phases = [{"drain": "soft"}, {"after": 5, "effect": "down"}]
+    kind = "links" if seed % 3 else "nodes"
+    document["maintenance"]["work"] |= {
+        "select": {kind: sorted(document["network"][kind])},
+        "phases": phases[seed % 2 :] if seed % 4 else phases,
+    }
+    if seed % 2:
+        document["maintenance"]["work"]["phases"][0].pop("after", None)
+    quick = _only(document, "work-static")
+    settled = _refused_routes._Settled
+    monkeypatch.setattr(settled, "leaves_as_is", lambda *_: False)
+    assert quick == _only(document, "work-static")
 
 
 def _random(rng, meshed):

@@ -1564,8 +1564,10 @@ def test_route_address_refusal_names_the_scope_and_the_bad_node():
 def test_optional_engine_module_public_names() -> None:
     assert {name for name in vars(frontend) if not name.startswith("_")} == {
         "LoadSelection",
+        "RefusedRoute",
         "SelectedResult",
         "place_tunnels",
+        "refused_routes",
         "run",
     }
 

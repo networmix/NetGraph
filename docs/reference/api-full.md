@@ -687,9 +687,10 @@ Cases to keep, comparison groups and candidates for the largest loss.
 
 ### ngraph.frontend.RefusedRoute
 
-A router that traffic comes to and that has no route on, as it refused what it heard.
+A router that has no route to a destination of a demand, as it refused what it heard.
 
-The best of the routes that it refused stands for all of them.
+Traffic comes to it, or would have come if it had the route. The best of the routes that
+it refused stands for all of them.
 
 **Attributes:**
 
@@ -738,8 +739,9 @@ of one offer that take the same path are returned as one tunnel with their numbe
 
 One route for each AS number and limit that leave a demand without a way.
 
-This reads the questions over BGP with nothing failed, those of a maintenance state in
-that state. A question that the model cannot ask yet is left out.
+This reads the questions over BGP with nothing failed, and with the works that they
+name. A question about time has each work alone. A question that the model cannot ask
+yet is left out.
 
 ### ngraph.frontend.run
 

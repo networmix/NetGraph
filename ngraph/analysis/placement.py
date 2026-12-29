@@ -63,6 +63,7 @@ from ngraph.analysis.meshes import (
     place as _place_mesh,
 )
 from ngraph.analysis.next_hops import check_next_hops, roster_flows
+from ngraph.analysis.placement_batch import ecmp_probe
 from ngraph.analysis.placement_values import _Draw, _Evaluation, _program, _publish
 from ngraph.analysis.states import _LossIteration, native_forwarding
 from ngraph.analysis.topology import (
@@ -551,6 +552,19 @@ def _place(
     )
     if check_weights:
         check_next_hops(topology, jobs, roster_flows(roster))
+
+    if (
+        search_rosters is not None
+        and len(jobs) == 1
+        and offers is None
+        and taken is None
+        and delay_groups is None
+        and prepared._case_solver is None
+        and outputs == Outputs(loads=outputs.loads)
+    ):
+        result = ecmp_probe(work, jobs[0], outputs, budget)
+        if result is not None:
+            return result
 
     def evaluated(executor):
         if offers is not None:

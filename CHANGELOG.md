@@ -9,6 +9,9 @@ Placement questions can cover uncertain demand. A controller now lays the LSPs o
 
 ### Changed
 
+- Placement studies with single-ended ECMP and no admission can solve failures together in NetGraph-Core.
+- The same ECMP kernel can now evaluate individual trials in a `max_scale` search.
+
 - `workers` and `--workers` set an upper bound, including when you give a
   number. The default limit is still the CPU count. Compared with 0.29, placement and
   maximum scale can run cases in one thread when every priority makes short
@@ -47,6 +50,7 @@ Placement questions can cover uncertain demand. A controller now lays the LSPs o
 ### Added
 
 - **BGP in placement and scale questions**: NetGraph computes the routes on which a `routing: bgp` domain settles after each failure and in each maintenance state, with the LSPs that a controller lays in each AS. Several backbone planes can thus be ASes that share one demand between two sites. A case that could settle in more than one state, depending on earlier failures, fails and says why. Nodes with `ebgp_export: own` announce only routes with an empty AS path to other ASes, and nodes with `allowas_in` accept their own AS number up to that many times. `frontend.refused_routes` names the routers that this check leaves without a route although nothing has failed. See [Settled BGP](docs/reference/questions.md#settled-bgp).
+- **Addresses inside an AS**: over BGP, a router reaches the addresses of its own AS whenever the IGP has a path to them, also without an iBGP session. If a link from A to B has capacity in that direction only, traffic from A to B now arrives, as in NetLab-Sim, and was lost for want of a path before. A mesh still needs the session.
 - [`frontend.LoadSelection`](docs/reference/questions.md#retain-loads-of-selected-cases)
   lets `frontend.run` keep loads for required cases and all ties at the largest
   positive loss. Pass it as `load_selection` to receive a `frontend.SelectedResult`

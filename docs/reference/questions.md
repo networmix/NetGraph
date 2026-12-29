@@ -413,7 +413,8 @@ time question gives the loss.
 `frontend.refused_routes(model)` finds the routers that a demand needs and that
 have no route on because the AS paths they hear contain their own AS number more
 than `allowas_in` times. It reads the BGP questions of a model without their
-failures, static ones also in each maintenance state, and returns one
+failures, static ones in each of their maintenance states, and those about time
+without work and with each work alone, in each of its phases. It returns one
 `RefusedRoute` for each AS number and limit. NetLab shows them as warnings.
 
 `cost`, `min_cut` and `plan` are marked
