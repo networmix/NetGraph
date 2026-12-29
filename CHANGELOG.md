@@ -9,7 +9,9 @@ Placement questions can cover uncertain demand. A controller now lays the LSPs o
 
 ### Changed
 
-- For BGP with measured controller meshes, each round lays the autonomous systems together. A failure only requires a new layout where the local network or the controller inputs change.
+- For eligible BGP controller meshes with measured traffic, NetGraph lays
+  paths for several autonomous systems in a single call per round. It can reuse
+  a local layout while the network and controller inputs stay the same.
 - **Installation**: **BREAKING** Require `netgraph-core>=0.16.0,<0.17`, `netlab-model>=0.5.0,<0.6` and now also `netlab-sim>=0.4.0,<0.5`, whose BGP rules NetGraph uses.
 - **Limits by class**: **BREAKING** `max_loss` and `max_delay` take a list of `{demands, limit}`. Write `max_loss: [{demands: gold, limit: 0}]` for `max_loss: {gold: 0}`.
 - **Answers file**: **BREAKING** `ngraph run` writes `netlab-answers/10`, and NetLab-Model 0.5.0 opens no other version. Run the questions of older files again. If your program reads the file, see which fields changed in the [changes of NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md).
@@ -19,13 +21,14 @@ Placement questions can cover uncertain demand. A controller now lays the LSPs o
 - **`TunnelPlan`**: **BREAKING** `pairs` has a `PairPlan` for each head and tail, with what its LSPs were asked for and planned with and how many are up. It replaces `tunnels_per_head`, `design_by_head`, `heads_with_capacity`, `insufficient_resolution` and the sizes per tunnel, because LSPs no longer have a common size.
 - **Demands on shared LSPs**: **BREAKING** the units of all demands that share the LSPs of a mesh from one node to another are now numbered in one sequence, as in NetLab-Sim. This holds for `admission: none` and `controlled`, for LSPs laid for a forecast, and when a question replays another one with `forwarding: {from: ...}`. After a failure, delivery for each demand can change by a unit for each LSP, and so can a verdict on it. See [how demands share the LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-demands-share-the-lsps).
 - **`place_tunnels`**: **BREAKING** pass in `TopologyEdge.loads` what each direction carries beside the meshes, by priority. Each `Tunnel` of the answer has the numbers of its LSPs in `lsps`, in place of `weight`.
-- **Failures of controller meshes** take less time to calculate together. Placement
-  questions with one head and one tail per demand, measured traffic and admission
-  disabled can now send all failures to the engine in one call. Forecast traffic,
-  mixed forwarding, changes of metric and requests for plans or individual edge
-  flows still use the per-case calculation.
-- **Speed of LSP meshes**: placements and scale searches with meshes of `admission: none` run several times faster if no output asks for amounts by source or by tunnel. NetGraph now describes single LSPs only for such outputs and for demands that cross an overloaded link. Answers do not change.
-- **Speed of paths for a forecast**: with `traffic_matrix: forecast`, NetGraph lays the LSPs of a mesh without working out how much of the forecast fits, unless a later priority or a requested `plan` needs that amount. With full links this is several times faster. Answers do not change.
+- **Failures of controller meshes**: for [eligible placements](docs/reference/questions.md#retain-loads-of-selected-cases),
+  NetGraph sends the cases to Core in one call and uses up to eight workers.
+- **Placement and scale searches on LSP meshes**: with `admission: none`,
+  NetGraph calculates per-LSP delivery details where the outputs or congestion
+  require them.
+- **Paths for a forecast**: with `traffic_matrix: forecast`, NetGraph can
+  lay the LSPs without calculating how much of the forecast fits when later
+  traffic and the requested outputs can be computed without that amount.
 - **Losses that do not settle**: the message of such a case now names the priority and the links, where it only spoke of a period-2 cycle or a round limit.
 - **Native result of `max_flow`**: **BREAKING** `Result.native` is `None` for `max_flow`, and `ngraph.CapacityAnalysis` is removed. Read the studies that `netlab_model.attach` gives, such as `study.value("flow", 0)`. For calls and cost, use `frontend.run(request, outputs=Outputs(calls=True, cost=True), evidence=True)`.
 - **Installed forwarding**: **BREAKING** `ngraph run --forwarding` is removed, because an answers file cannot hold installed forwarding. Use `Outputs(forwarding=True)` in Python without `evidence=True`. A `max_flow` question installs no forwarding and refuses the option.

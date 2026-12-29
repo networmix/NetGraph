@@ -410,6 +410,13 @@ what a new name can change.
 
 ## Retain loads of selected cases
 
+NetGraph can send cases of a computed controller placement to Core in one
+call. This path requires measured traffic on meshes with admission disabled
+and one source and one destination per leaf. Forecasts, mixed forwarding, and
+requests for a plan or individual edge flows use the per-case calculation.
+In the Core batch, the worker count is the least of the number of cases in
+the batch, the solver's worker budget and eight.
+
 For a computed placement, pass `load_selection=frontend.LoadSelection(required,
 groups, candidates)` to `frontend.run`. A three-tuple works too. Each column
 contains one entry per case, in study order and then case order. Group numbers

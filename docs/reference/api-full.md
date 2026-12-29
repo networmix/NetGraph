@@ -681,6 +681,24 @@ The version of the loaded NetGraph package, a string.
 
 ## ngraph.frontend
 
+### ngraph.frontend.LoadSelection
+
+Cases to keep, comparison groups and candidates for the largest loss.
+
+### ngraph.frontend.SelectedResult
+
+Placement with loads by study and local case number, in scope, link and direction order.
+
+**Attributes:**
+
+- `token` (object)
+- `q` (Fraction)
+- `studies` (tuple[_ResultStudyT, ...])
+- `native` (object)
+- `evidence` (StaticEvidence | None)
+- `load_size_limit` (LoadSizeLimit | None)
+- `selected_loads` (tuple[collections.abc.Mapping[int, NDArray[numpy.int64]], ...]) = ()
+
 ### ngraph.frontend.place_tunnels
 
 `place_tunnels(request: netlab_model.Request, topology: collections.abc.Sequence[netlab_model.TopologyEdge], offers: collections.abc.Sequence[netlab_model.TunnelOffer]) -> tuple[netlab_model.Tunnel, ...]`
@@ -698,15 +716,26 @@ of one offer that take the same path are returned as one tunnel with their numbe
 
 ### ngraph.frontend.run
 
-`run(request: netlab_model.Request, *, workers: int | None = None, outputs: ngraph.Outputs = Outputs(edge_flows=False, loads=False, residual=False, edge_reservations=False, drops_by_edge=False, calls=False, min_cut=False, saturated_boundary_edges=False, by_source=False, by_tunnel=False, plan=False, cost=False, cost_distribution=False, forwarding=False, delay_distribution=False, reference_cost=False), evidence: bool = False) -> netlab_model.Result[netlab_model.ResultStudy]`
+`run(request: netlab_model.Request, *, workers: int | None = None, outputs: ngraph.Outputs = Outputs(edge_flows=False, loads=False, residual=False, edge_reservations=False, drops_by_edge=False, calls=False, min_cut=False, saturated_boundary_edges=False, by_source=False, by_tunnel=False, plan=False, cost=False, cost_distribution=False, forwarding=False, delay_distribution=False, reference_cost=False), evidence: bool = False, load_selection: tuple[collections.abc.Sequence[int], collections.abc.Sequence[int], collections.abc.Sequence[int]] | None = None) -> netlab_model.Result[netlab_model.ResultStudy]`
 
 Compute a request from `netlab_model.ask` for `netlab_model.attach`.
 
 `workers` is the number of threads that compute cases in parallel, and
-`None` uses the CPU count. `outputs` selects extra readings. With
+`None` uses the CPU count. A controller failure batch uses at most eight
+threads within this budget. `outputs` selects extra readings. With
 `evidence=True` the result keeps the data that
 `netlab_model.project_answers` needs to write an answers document, which
 cannot contain installed forwarding.
+
+For a computed placement, `load_selection=(required, groups, candidates)`
+selects loads in study and case order. Give boolean or 0/1 flags and nonnegative
+group numbers. The result's `selected_loads` maps case numbers in each
+study to arrays by scope, link and direction. It includes successful
+required cases and every candidate tied at its group's largest positive loss.
+Requesting all loads with `outputs.loads` keeps those too. Use
+`frontend.LoadSelection` to name these three inputs. The return type is
+`frontend.SelectedResult`. Outside the controller batch the calculation
+still materializes all loads before selecting the cases to retain.
 
 **Raises**
 
