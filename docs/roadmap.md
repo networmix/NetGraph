@@ -120,8 +120,8 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
 - **In-domain group failure states**: support converged forwarding for `group` scope at a programmed router
   inside the IGP domain without spilling a dead group's cap, dropping unrelated transit traffic or creating a cycle; the
   current explicit refusal stays until a representation can satisfy all three constraints.
-- **Automatic placement worker count**. Compare placement and capacity workloads at several worker
-  counts before changing the CPU-count default. The best setting may depend on the workload.
+- **Threads for capacity questions**. Placement and `max_scale` already use one thread where many short native calls
+  would make more threads slower. Compare `max_flow` workloads at several limits before giving them such a rule.
 - **Runtime errors identify their question**: attach the question's name to exceptions raised while it runs, preserving
   the original exception type and cause; construction errors already carry locations, and this becomes worthwhile when
   several questions of the same type cannot otherwise be distinguished.
