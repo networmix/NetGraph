@@ -283,7 +283,7 @@ def _projection(request, bound, query, outputs, workers):
     options = _placement_options(request, outputs)
     if request.delay_bounds:
         groups = _DelayGroups(
-            request.model.demands.address(request.demands.rows),
+            request.demand_names,
             tuple((group.limit, group.positions) for group in request.delay_bounds),
         )
     else:
@@ -418,7 +418,7 @@ def _scope_key(forwarding):
 
 
 def _positions(request, rows):
-    addresses = request.model.demands.address(request.demands.rows)
+    addresses = request.demand_names
     positions = {address: i for i, address in enumerate(addresses)}
     return tuple(
         (positions[row.demand], expansion)
@@ -427,7 +427,7 @@ def _positions(request, rows):
 
 
 def _accounting(request, accounting):
-    addresses = request.model.demands.address(request.demands.rows)
+    addresses = request.demand_names
     reasons = {
         account.demand: account.discards[0].reason
         for account in accounting

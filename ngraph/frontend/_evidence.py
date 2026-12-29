@@ -24,7 +24,7 @@ def _label(edges: _Edges, path) -> tuple[str, dict[str, Any]]:
         return f"questions.{request.question}.{path[-1]}", {
             "question": request.question
         }
-    names = request.model.demands.address(request.demands.rows)
+    names = request.demand_names
     if path[:3] == ("request", "demands", "rate"):
         demand, tail = names[path[3]], ("rate",)
     elif path and path[0] == "demands" and len(path) > 3:
@@ -55,9 +55,7 @@ def static_evidence(edges: _Edges, bound, outputs) -> nm.StaticEvidence:
             if split.group is None
             else nm.QuestionReference(source.question)
             if split.group[0] == "queries"
-            else nm.RosterReference(
-                tuple(source.model.demands.address(source.demands.rows))
-            )
+            else nm.RosterReference(source.demand_names)
         )
         split_bound = nm.SplitBound(
             split.capacity,
