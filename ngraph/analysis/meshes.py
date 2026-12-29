@@ -1306,6 +1306,7 @@ def _allocations(
         )
         result = owner.evaluate(float("inf"), outputs=_SETUP)
         owner.remove()
+        assert result.program is not None  # _SETUP asks for it
         steps = []
         for tunnel, traffic in zip(
             result.program.tunnels, result.by_tunnel, strict=True
@@ -1335,6 +1336,7 @@ def _allocations(
 
     def remaining(key, steps, limit):
         """Return what earlier grants leave of the steps to a tail, up to a limit."""
+        assert limits is not None and free is not None
         booked = limits[key] - free[key]
         left = max(0, limit - booked)
         result = []
