@@ -62,6 +62,19 @@ available until its row says so.
 
 Not scheduled. One entry per item: what it is, and why it is not scheduled or what would make it worth doing.
 
+- **Reuse an ECMP forwarding DAG across probes of one failure state.** With 61 searches on a 0.01 grid,
+  `max_scale` made 305 calls to `place_cases` (183 for estimates and 122 for checks). They took 1.67 of 12.15
+  command CPU seconds, an upper bound of 13.7% savings even if all probe work inside those calls disappeared.
+  Start in `ngraph/analysis/placement_batch.py` with `ecmp_scale_hint` and `ecmp_probe` for uncontrolled
+  shortest paths. Measure DAG preparation separately. Reuse it only while topology, costs, exclusions and
+  destinations agree. Retain the grid, rounding, search history, first error and full evidence at the winning point.
+- **Keep multi-end flows in a placement batch.** One two-source `combine` flow among 1,406 demands sent all
+  25 cases through `_compute_case` in an ECMP study. Those calls cost 0.58 of 3.71 command CPU seconds.
+  Less than 16% can be saved there, since routing and contention still have to be solved. Start with two
+  sources and one destination at the roster check in `ngraph/frontend/_placement_cases.py`. Compare each
+  end's allocation, whole-unit remainders, competition for shared capacity, failed endpoints and loss causes
+  against the general solver before adding more destinations. Keep `max_flow` separate.
+
 - **Path costs for hop-by-hop tables and replay**: attribute final delivered units to actual path costs
   for mixed-cost DAGs, WCMP controller tables, and native or recorded replay. Start when a study needs
   this reading on one of those forwardings. The [placement tests](../tests/analysis/test_final_path_attribution.py)
