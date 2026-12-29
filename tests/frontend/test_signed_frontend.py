@@ -324,7 +324,12 @@ def test_projected_leaf_values_and_failed_destination_accounting():
         },
         "failures": {"cut": {"links": "first"}, "end": {"nodes": "b1"}},
         "questions": {
-            "fit": {"type": "placement", "demands": "**", "failures": ["cut", "end"]}
+            "fit": {
+                "type": "placement",
+                "demands": "**",
+                "failures": ["cut", "end"],
+                "max_excused": 24,
+            }
         },
     }
     model = nm.build_model(doc)
