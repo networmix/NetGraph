@@ -164,9 +164,8 @@ class _Routes:
     even when their routers and parallel links have different global rows.
     """
 
-    def __init__(self, owner, case, capacities):
+    def __init__(self, owner, case, capacities, state=None):
         plan = owner.plan
-        state = owner.request.states[case.state] if isinstance(case, BgpCase) else None
         self.extra = {} if state is None else dict(state.as_path_prepend)
         self.port = (
             {}
@@ -528,7 +527,8 @@ class Bgp(Wiring):
 
     def evaluate(self, work, roster, topology, job, mask, outputs) -> _Evaluation:
         case = job.record.pattern
-        routes = _Routes(self, case, _capacity_grid(work.prepared, case))
+        state = self.request.states[case.state] if isinstance(case, BgpCase) else None
+        routes = _Routes(self, case, _capacity_grid(work.prepared, case), state)
         try:
             return self._run(work, roster, topology, routes, mask, outputs)
         except (_Unsettled, _ControllerFailure) as error:

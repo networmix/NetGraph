@@ -6,6 +6,7 @@ import netlab_model as nm
 import pytest
 
 from ngraph import frontend
+from ngraph.frontend import _refused_routes
 from tests.frontend.test_bgp import _result, _runs, _settled
 
 PLANES, SITES = (65001, 65002), (65101, 65102, 65103)
@@ -271,6 +272,85 @@ def test_a_source_that_hears_nothing_leads_to_the_router_that_refused(export, na
     assert _result(model).lost_path.tolist() == [[80]]
     found = frontend.refused_routes(model)
     assert [(one.node, one.neighbour, one.destination) for one in found] == names
+
+
+def _only(document, *names):
+    """The document with some of its questions, and the routes that its check refuses."""
+    kept = {name: document["questions"][name] for name in names}
+    return frontend.refused_routes(nm.build_model(document | {"questions": kept}))
+
+
+def test_a_work_of_a_question_about_time_is_read_like_one_of_a_placement():
+    document = _document(*MATRIX["one site AS, 1"][:-1], meshed=False)
+    # The sites reach each other until the drain of T makes its paths too long.
+    assert _only(document, "plane-timed", "plane-work-timed") == ()
+    (static,), (timed,) = (
+        _only(document, f"site-work-{kind}") for kind in ("static", "timed")
+    )
+    assert timed == static
+    assert (timed.node, timed.occurrences, timed.allowas_in) == ("S", 3, 1)
+    assert timed.state.tasks == (("site-work", "nodes", "T"),)
+
+
+@pytest.mark.parametrize("kind", ["static", "timed"])
+def test_a_work_that_takes_a_link_down_can_divide_an_as(kind):
+    """With U-V down, the way from S to T passes AS 65001 twice, which U refuses."""
+    document = _split_plane({"U": 0})
+    del document["failures"]
+    phases = [{"drain": "soft"}, {"after": 5, "effect": "down"}]
+    work = {"select": {"links": "UV"}, "phases": phases, "duration": 9, "order": []}
+    document["maintenance"] = {"work": work}
+    states = {"static": {"work": {"any": 1}}, "timed": ["work"]}
+    for name, question in document["questions"].items():
+        del question["failures"]
+        question["maintenance"] = states[name]
+    assert not nm.divided_systems(nm.build_model(document))
+    (route,) = _only(document, kind)
+    assert (route.node, route.neighbour, route.destination) == ("U", "X", "T")
+    assert route.as_path == (65103, 65001, 65102)
+    assert route.state.tasks[0][:3] == ("work", "links", "UV")
+
+
+def test_a_demand_without_traffic_needs_no_route():
+    document = _document(*MATRIX["one site AS"][:-1], meshed=False)
+    assert _only(document, "plane-static")
+    document["demands"]["d"]["rate"] = 0
+    assert _only(document, "plane-static", "plane-timed") == ()
+
+
+def test_questions_are_not_asked_where_no_as_number_has_several_parts(monkeypatch):
+    asked = []
+
+    def ask(model, name, ask=nm.ask):
+        asked.append(name)
+        return ask(model, name)
+
+    monkeypatch.setattr(nm, "ask", ask)
+    names = "plane-static", "plane-timed", "site-work-static", "site-work-timed"
+    # Work can divide an AS, so its questions are asked.
+    assert _only(_document(*MATRIX["apart"][:-1], meshed=False), *names) == ()
+    assert sorted(asked) == ["site-work-static", "site-work-timed"]
+    asked.clear()
+    assert _only(_document(*MATRIX["one site AS, 3"][:-1], meshed=False), *names) == ()
+    assert sorted(asked) == sorted(names)
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_what_work_leaves_alone_is_found_without_settling_it_again(seed, monkeypatch):
+    rng = random.Random(seed)
+    document = _random(rng, meshed=seed % 2 == 1)
+    phases = [{"drain": "soft"}, {"after": 5, "effect": "down"}]
+    kind = "links" if seed % 3 else "nodes"
+    document["maintenance"]["work"] |= {
+        "select": {kind: sorted(document["network"][kind])},
+        "phases": phases[seed % 2 :] if seed % 4 else phases,
+    }
+    if seed % 2:
+        document["maintenance"]["work"]["phases"][0].pop("after", None)
+    quick = _only(document, "work-static")
+    settled = _refused_routes._Settled
+    monkeypatch.setattr(settled, "leaves_as_is", lambda *_: False)
+    assert quick == _only(document, "work-static")
 
 
 def _random(rng, meshed):

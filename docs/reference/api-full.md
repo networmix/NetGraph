@@ -739,8 +739,9 @@ of one offer that take the same path are returned as one tunnel with their numbe
 
 One route for each AS number and limit that leave a demand without a way.
 
-This reads the questions over BGP with nothing failed, those of a maintenance state in
-that state. A question that the model cannot ask yet is left out.
+This reads the questions over BGP with nothing failed, and with the works that they
+name. A question about time has each work alone. A question that the model cannot ask
+yet is left out.
 
 ### ngraph.frontend.run
 
