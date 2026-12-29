@@ -219,6 +219,50 @@ def test_marked_directions_send_a_mesh_to_the_tail_with_a_clear_path():
     assert result.outputs.loads[:, :, 0].tolist() == [[8, 0], [2, 6]]
 
 
+@pytest.mark.parametrize("admission", ["controlled", "none"])
+@pytest.mark.parametrize(
+    "marked",
+    [
+        ng.Elements(edges=(ng.DirectedLink(3, 0),)),
+        ng.Elements(nodes=(3,)),
+        ng.Elements(edges=tuple(ng.DirectedLink(link, 0) for link in range(4))),
+        ng.Elements(nodes=(1, 2, 3)),
+    ],
+    ids=["unused link", "unused tail", "all links", "all tails"],
+)
+@pytest.mark.parametrize(
+    ("rate", "expected"), [(50, [50, 0, 0, 0]), (51, [50, 0, 1, 0])]
+)
+def test_marks_that_decide_nothing_leave_the_cheapest_paths_first(
+    marked, admission, rate, expected
+):
+    # A has a path of 50 at metric 1 and a detour at metric 1000. B has metric 2.
+    net = Network(
+        ("S", "A", "B", "C"),
+        (0, 0, 0, 0),
+        (1, 1, 2, 3),
+        (50, 100, 100, 100),
+        (1, 1000, 2, 9),
+    )
+    mesh = ng.Mesh("m", 2, ng.CentralizedTE("optimized"), admission=admission)
+    demand = Demand("d", rate, ng.Flow((0,), (1, 2, 3)), mesh)
+    prep = ng_prepare(net, demands={"d": (demand,)}, units=UnitsSettings(1))
+    result = PlacementQuery("d").run(
+        prep,
+        cases=(ng.Case(), ng.Case(last_resort=marked)),
+        outputs=ng.Outputs(loads=True, plan=True),
+        workers=1,
+    )
+    assert result.outputs.loads[:, :, 0].tolist() == [expected] * 2
+    if admission == "controlled":
+        # Admission can hide a wrong plan, so compare what each tail was planned for.
+        healthy, drained = (
+            {pair.destination: pair.bandwidth for pair in plans[0].pairs}
+            for plans in result.outputs.plan
+        )
+        assert healthy == drained
+
+
 @pytest.mark.parametrize(
     "admission, routing, expected",
     [
@@ -256,7 +300,13 @@ def test_address_marks_do_not_move_a_mesh_claim_to_another_priority(
         outputs=ng.Outputs(loads=True),
         workers=1,
     )
-    assert placed.delivered.tolist() == [expected] * 4
+    drained_tail = [expected] * 2
+    if admission == "controlled" and isinstance(routing, ng.CentralizedTE):
+        # T2 and T3 get equal shares and S-X is full, so d2 has no LSP. A demand with T2
+        # as its only tail gets the same.
+        assert placed.delivered.tolist() == [[10, 0]] * 2 + drained_tail
+    else:
+        assert placed.delivered.tolist() == [expected] * 2 + drained_tail
     first, second = expected
     # The first LSP of a controller takes all of S-X, so there is none to T2 for d2. The
     # one to the drained T3 is laid for no demand, and admission shares S-X with it.

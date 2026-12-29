@@ -185,6 +185,11 @@ def test_tails_at_one_cost_share_equally_up_to_their_capacity():
     assert _tail_loads(names, (10, 100, 100), (1, 1, 1), 90) == [10, 40, 40]
     assert _tail_loads(names, (100, 100, 100), (1, 1, 2), 90) == [45, 45, 0]
     assert _tail_loads(names, (100, 100, 100), (1, 1, 2), 250) == [100, 100, 50]
+    # Full tails leave the division first, and the last unit is given out once.
+    four = ("A", "B", "C", "D")
+    assert _tail_loads(four, (10, 10, 1, 10), (1,) * 4, 10) == [3, 3, 1, 3]
+    assert _tail_loads(four, (1, 10, 10, 10), (1,) * 4, 10) == [1, 3, 3, 3]
+    assert _tail_loads(four, (10, 1, 10, 10), (1,) * 4, 12) == [4, 1, 4, 3]
     # What fits nowhere is lost, and each tail still gets what it can take.
     assert _tail_loads(names, (100, 50, 100), (1, 1, 2), 400) == [100, 50, 100]
 

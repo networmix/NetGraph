@@ -1170,8 +1170,8 @@ def planned_loads(graph, programs):
 def _share_by_cost(units, offers):
     """Divide units among tails that each offer steps of (cost, room).
 
-    The cheapest steps fill first. Tails at one cost get equal shares up to their room,
-    and the first of them the units that are left over.
+    The cheapest steps fill first. At one cost a tail without room for an equal share is
+    filled and the others share the rest. The units left over go to the first of them.
     """
     shares = dict.fromkeys(offers, 0)
     for cost in sorted({cost for steps in offers.values() for cost, _ in steps}):
@@ -1180,16 +1180,15 @@ def _share_by_cost(units, offers):
             for tail, steps in offers.items()
             if (free := sum(size for price, size in steps if price == cost)) > 0
         }
-        while units and room:
-            for tail, share in zip(
-                tuple(room), split_units(units, len(room)), strict=True
-            ):
-                taken = min(share, room[tail])
+        while full := [tail for tail in room if room[tail] <= units // len(room)]:
+            for tail in full:
+                taken = room.pop(tail)
                 shares[tail] += taken
                 units -= taken
-                room[tail] -= taken
-                if not room[tail]:
-                    del room[tail]
+        if room:
+            for tail, share in zip(room, split_units(units, len(room)), strict=True):
+                shares[tail] += share
+            break
     return shares
 
 
@@ -1216,9 +1215,9 @@ def _allocations(
     clear_caps = {}
 
     def probe(key, amount, *, clear=False):
-        """Return carried units, crossings and total metric for a candidate set."""
+        """Return carried units and crossings for a candidate set."""
         if not amount:
-            return (0, 0, 0)
+            return (0, 0)
         cache_key = key, amount, clear
         if cache_key not in probes:
             eligible = set_masks[key] if not clear else clear_masks[key]
@@ -1228,17 +1227,14 @@ def _allocations(
             # A set already has one absorbing tail. Its address contributes
             # exactly one mark per delivered unit, without changing its layout.
             crossings = result.delivered if key[2] in marked_tails else 0
-            cost = 0
             for tunnel, traffic in zip(
                 result.program.tunnels, result.by_tunnel, strict=True
             ):
-                if tunnel.edges and traffic.delivered:
-                    if marked_edges is not None:
-                        crossings += traffic.delivered * sum(
-                            int(marked_edges[e]) for e in tunnel.edges
-                        )
-                    cost += traffic.delivered * tunnel.path_cost
-            probes[cache_key] = result.delivered, crossings, cost
+                if tunnel.edges and traffic.delivered and marked_edges is not None:
+                    crossings += traffic.delivered * sum(
+                        int(marked_edges[e]) for e in tunnel.edges
+                    )
+            probes[cache_key] = result.delivered, crossings
         return probes[cache_key]
 
     def clear_capacity(key):
@@ -1283,17 +1279,48 @@ def _allocations(
     )
 
     allocations = {key: {} for key in sets}
-    # The cost and the size of each path to a tail, for as much as it can take.
+    entries = {}
+
+    def path_steps(key, eligible):
+        """Return the paths to a tail for all it can take, as ((crossings, metric), size)."""
+        spec = sets[key]
+        if spec.reserving not in entries:
+            (service, reservable), _ = planning[spec.reserving]
+            entries[spec.reserving] = ngc.FlowLedger(
+                graph, service, reservation_baseline=reservable
+            )
+        routing = spec.config.routing
+        owner = ngc.FlowPolicy(
+            entries[spec.reserving],
+            (spec.head,),
+            (spec.tail,),
+            ngc.FlowPolicyConfig(
+                routing=ngc.CentralizedTE(
+                    source_allocation=ngc.SourceAllocation.OPTIMIZED,
+                    support=routing.support
+                    if isinstance(routing, ngc.CentralizedTE)
+                    else None,
+                )
+            ),
+            eligible,
+        )
+        result = owner.evaluate(float("inf"), outputs=_SETUP)
+        owner.remove()
+        steps = []
+        for tunnel, traffic in zip(
+            result.program.tunnels, result.by_tunnel, strict=True
+        ):
+            crossings = int(key[2] in marked_tails)
+            if marked_edges is not None:
+                crossings += sum(int(marked_edges[e]) for e in tunnel.edges or ())
+            steps.append(((crossings, tunnel.path_cost), traffic.delivered))
+        return sorted(steps)
+
     paths = {}
     if limits is not None:
         # Combined destinations remain one claim, divided among their tails.
-        entries = {
-            kind: ngc.FlowLedger(graph, service, reservation_baseline=reservable)
-            for kind, ((service, reservable), _) in planning.items()
-        }
         for key, spec in sets.items():
-            routing = spec.config.routing
-            limit = routing.tunnel_count.per_head * _widest(
+            limit = spec.config.routing.tunnel_count.per_head * _widest(
                 graph,
                 set_masks[key],
                 planning[spec.reserving][1],
@@ -1301,42 +1328,24 @@ def _allocations(
                 {spec.tail},
             )
             if limit:
-                owner = ngc.FlowPolicy(
-                    entries[spec.reserving],
-                    (spec.head,),
-                    (spec.tail,),
-                    ngc.FlowPolicyConfig(
-                        routing=ngc.CentralizedTE(
-                            source_allocation=ngc.SourceAllocation.OPTIMIZED,
-                            support=routing.support
-                            if isinstance(routing, ngc.CentralizedTE)
-                            else None,
-                        )
-                    ),
-                    set_masks[key],
-                )
-                result = owner.evaluate(float("inf"), outputs=_SETUP)
-                owner.remove()
-                limit = min(limit, result.delivered)
-                paths[key] = [
-                    (tunnel.path_cost, traffic.delivered)
-                    for tunnel, traffic in zip(
-                        result.program.tunnels, result.by_tunnel, strict=True
-                    )
-                ]
+                paths[key] = path_steps(key, set_masks[key])
+                limit = min(limit, sum(size for _, size in paths[key]))
             limits[key] = limit
     free = None if limits is None else limits.copy()
 
-    def steps(key):
-        """Return the cost and size of the paths that earlier rows leave to a tail."""
-        booked, left = limits[key] - free[key], max(0, free[key])
-        for cost, size in sorted(paths.get(key, ())):
+    def remaining(key, steps, limit):
+        """Return what earlier grants leave of the steps to a tail, up to a limit."""
+        booked = limits[key] - free[key]
+        left = max(0, limit - booked)
+        result = []
+        for cost, size in steps:
             skipped = min(size, booked)
             booked -= skipped
             taken = min(size - skipped, left)
             left -= taken
             if taken:
-                yield cost, taken
+                result.append((cost, taken))
+        return result
 
     requests = [
         (i, group, units)
@@ -1360,37 +1369,20 @@ def _allocations(
                 granted[key] += units
                 free[key] -= units
 
-        offers = {key: tuple(steps(key)) for key in group}
         if marks is not None or any(key[2] in marked_tails for key in group):
             samples = [probe(key, min(rest, max(0, free[key]))) for key in group]
-            if any(crossings for _, crossings, _ in samples):
-                clear_offers = {key: () for key in group}
-                for key in group:
-                    booked = limits[key] - free[key]
-                    units = min(rest, max(0, clear_capacity(key) - booked))
-                    if units:
-                        _, _, cost = probe(key, units, clear=True)
-                        clear_offers[key] = ((Fraction(cost, units), units),)
-                grant(_share_by_cost(rest, clear_offers))
-                rest -= sum(granted.values())
-
-                def spill_score(key, granted=granted, rest=rest):
-                    clear_units = granted[key]
-                    clear_cost = probe(key, clear_units, clear=True)[2]
-                    units = min(rest, max(0, free[key]))
-                    delivered, crossings, cost = probe(key, clear_units + units)
-                    extra = delivered - clear_units
-                    if not units or extra <= 0:
-                        return True, Fraction(), Fraction()
-                    return (
-                        False,
-                        Fraction(crossings, extra),
-                        Fraction(cost - clear_cost, extra),
-                    )
-
+            if any(crossings for _, crossings in samples):
+                # The paths that avoid the marks come first, and the rest crosses them.
+                clear = {key: clear_capacity(key) for key in group}
                 offers = {
-                    key: ((spill_score(key), max(0, free[key])),) for key in group
+                    key: remaining(key, path_steps(key, clear_masks[key]), clear[key])
+                    if clear[key]
+                    else ()
+                    for key in group
                 }
+                grant(_share_by_cost(rest, offers))
+                rest -= sum(granted.values())
+        offers = {key: remaining(key, paths.get(key, ()), limits[key]) for key in group}
         shares = _share_by_cost(rest, offers)
         grant(shares)
         rest -= sum(shares.values())

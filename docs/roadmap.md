@@ -114,6 +114,12 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
   because each counts on the detour in plane 1 over the link that the other one fills. A tail that lies on the way to
   another one is counted twice in the same manner. Dividing each demand on what the earlier ones leave would fix the
   first case, at a cost for each failure case that has to be measured (`_allocations` in `ngraph/analysis/meshes.py`).
+  A ban on ways through other tails, for the estimate of the room alone, is no general remedy: it raises what a net of
+  six nodes with controlled admission delivers from 39 to 157 of 160, and lowers another one from 160 to 134.
+- **LSPs that are planned for nothing**: a controller lays an LSP for a tail with no share even over a full link, and
+  controlled admission then uses it. Of two demands of 10 over a common link of 10, one to T1 and one to T2 or T3, the
+  second gets nothing, but 5 once T3 is drained: its traffic then takes the empty LSP into the drained node. Decide
+  whether such an LSP is laid, and whether an LSP whose share fits nowhere stays without a path.
 - **Common route tie rule across engines**: define this only if engines must produce identical lower-priority
   outcomes. Equal earlier service can use different routes and leave different residual capacities.
 - **Offline NetGraph setup**: let `.superset/workspace.sh setup` prepare constrained dependency wheels so a worktree
