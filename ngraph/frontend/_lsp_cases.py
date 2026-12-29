@@ -1,11 +1,12 @@
 """Pack measured, single-ended controller meshes into one native failure batch."""
 
+from collections import OrderedDict
 from contextvars import ContextVar
 from dataclasses import replace
 from fractions import Fraction
 from functools import partial
 from itertools import chain
-from threading import Lock
+from threading import Condition, Lock
 from types import MappingProxyType
 
 import netgraph_core as ngc
@@ -605,6 +606,8 @@ def _round_part(columns, settings, demands, unknown, loads):
 class ControllerBatch:
     """One question's local installations, keyed by complete ordered inputs."""
 
+    _limit = 512
+
     def __init__(self, domain, meshes, *, reference, inputs):
         self._reference = partial(reference, domain, meshes)
         self._inputs = partial(inputs, domain, meshes)
@@ -616,29 +619,46 @@ class ControllerBatch:
             and mesh.admission == "none"
             for mesh, _ in meshes.values()
         )
-        self._installed = {}
-        self._lock = Lock()
+        self._installed = OrderedDict()
+        self._pending = set()
+        self._ready = Condition(Lock())
 
     def place(self, parts):
         if not self._supported or _reference.get():
             return tuple(self._reference(*key) for key in parts)
-        # Cases share this question's cache. Protect the entire miss so that
-        # two simultaneous cold starts never lay the same AS twice.
-        with self._lock:
-            missing = {}
-            for key in parts:
-                if key not in self._installed and key not in missing:
-                    task = _round_part(*self._inputs(*key))
-                    if task is None:
-                        return tuple(self._reference(*item) for item in parts)
-                    missing[key] = task
-            if missing:
-                answer = ngc.lay_lsp_parts([part for part, _, _ in missing.values()])
-                for (key, (_, order, refs)), paths in zip(
-                    missing.items(), answer, strict=True
+        # Reserve a round together, never wait while owning another miss.
+        # Hold local references so eviction by a disjoint round is harmless.
+        keys = set(parts)
+        with self._ready:
+            self._ready.wait_for(lambda: keys.isdisjoint(self._pending))
+            held = {k: self._installed[k] for k in parts if k in self._installed}
+            missing = dict.fromkeys(k for k in parts if k not in held)
+            self._pending.update(missing)
+        try:
+            tasks = []
+            for key in missing:
+                task = _round_part(*self._inputs(*key))
+                if task is None:
+                    return tuple(self._reference(*item) for item in parts)
+                tasks.append(task)
+            if tasks:
+                answer = ngc.lay_lsp_parts([part for part, _, _ in tasks])
+                for key, (_, order, refs), paths in zip(
+                    missing, tasks, answer, strict=True
                 ):
-                    self._installed[key] = tuple(
+                    held[key] = tuple(
                         tuple(tuple(refs[e].link for e in path) for path in paths[i])
                         for i in order
                     )
-            return tuple(self._installed[key] for key in parts)
+            result = tuple(held[key] for key in parts)
+            with self._ready:
+                for key in parts:
+                    self._installed[key] = held[key]
+                    self._installed.move_to_end(key)
+                while len(self._installed) > self._limit:
+                    self._installed.popitem(last=False)
+            return result
+        finally:
+            with self._ready:
+                self._pending.difference_update(missing)
+                self._ready.notify_all()
