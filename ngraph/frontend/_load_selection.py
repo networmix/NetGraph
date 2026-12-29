@@ -9,7 +9,7 @@ import netlab_model as nm
 import numpy as np
 from numpy.typing import NDArray
 
-from ngraph._errors import InputError
+from ngraph._errors import InputError, InputTypeError
 from ngraph.model._typed_network import _read_only
 from ngraph.utils.values import integer
 
@@ -27,6 +27,15 @@ class SelectedResult(nm.Result[nm.ResultStudy]):
     """Placement with loads by study and local case number, in scope, link and direction order."""
 
     selected_loads: tuple[Mapping[int, NDArray[np.int64]], ...] = field(kw_only=True)
+
+
+def _entry(value, column, case):
+    path = ("load_selection", column, case)
+    if column != 1 and isinstance(value, (bool, np.bool_)):
+        return int(value)
+    if isinstance(value, (float, np.floating)):
+        raise InputTypeError(path, "expected an integer", value)
+    return integer(value, path, maximum=(1 << 63) if column == 1 else 2)
 
 
 def checked(request, selection):
@@ -52,12 +61,7 @@ def checked(request, selection):
             raise InputError(
                 ("load_selection", i), "expected one value per case", values
             )
-        columns.append(
-            [
-                integer(n, ("load_selection", i, j), maximum=(1 << 63) if i == 1 else 2)
-                for j, n in enumerate(values)
-            ]
-        )
+        columns.append([_entry(n, i, j) for j, n in enumerate(values)])
     return tuple(columns)
 
 

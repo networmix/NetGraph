@@ -146,9 +146,13 @@ def test_selected_loads_across_studies(tmp_path, monkeypatch):
         int(d) for s in full.studies for d in (s.offered - s.delivered).sum(axis=1)
     ]
     groups = [i % 2 for i in range(count)]
-    required = [1] + [0] * (count - 1)
+    required = [True] + [False] * (count - 1)
     candidates = [1] * (count - 1) + [0]
     selection = LoadSelection(required, groups, candidates)
+    with pytest.raises(TypeError):
+        run(request, workers=1, load_selection=([1.0] * count, groups, candidates))
+    with pytest.raises(TypeError):
+        run(request, workers=1, load_selection=(required, required, candidates))
     for reference in (False, True):
         token = _reference.set(reference)
         try:

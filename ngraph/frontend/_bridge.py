@@ -859,7 +859,7 @@ def run(
     cannot contain installed forwarding.
 
     For a computed placement, `load_selection=(required, groups, candidates)`
-    selects loads in study and case order. Give integer flags and nonnegative
+    selects loads in study and case order. Give boolean or 0/1 flags and nonnegative
     group numbers. The result's `selected_loads` maps case numbers in each
     study to arrays by scope, link and direction. It includes successful
     required cases and every candidate tied at its group's largest positive loss.
