@@ -5,25 +5,12 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.30.0] - YYYY-MM-DD
 
-Placement questions can cover uncertain demand. A controller now lays the LSPs of all its meshes of one priority one at a time, and demands that share LSPs divide them as in NetLab-Sim, so answers for models with meshes differ from those of 0.29.0. `residual` of a `max_flow` question could be wrong there. NetGraph 0.30.0 needs NetLab-Model 0.5.0, where limits by class have a new form.
+Placement and scale questions now cover BGP domains, and placement questions also uncertain demand. A controller now lays the LSPs of all its meshes of one priority one at a time, and demands that share LSPs divide them as in NetLab-Sim, so answers for models with meshes differ from those of 0.29.0. `residual` of a `max_flow` question could be wrong after a drain or a failure. NetGraph 0.30.0 needs NetLab-Model 0.5.0, where limits by class have a new form.
 
 ### Changed
 
-- For single-source, single-destination ECMP with equal shares and no admission,
-  `max_scale` can estimate the limit from full loads and confirm it with ordinary
-  placements. The probe history, `best_probe` and the reported upper bound can
-  change. Seven node failures in a sample of 2,113 searches now return a
-  maximum where the previous search exhausted its 1,024 probes.
-
-- `workers` and `--workers` set an upper bound, including when you give a
-  number. The default limit is still the CPU count. Compared with 0.29, placement and
-  maximum scale can run cases in one thread when every priority makes short
-  native calls per demand. This saves time passing the Python interpreter lock
-  between threads. Controller failure batches use at most eight threads.
-
-- For eligible BGP controller meshes with measured traffic, NetGraph lays
-  paths for several autonomous systems in a single call per round. It can reuse
-  a local layout while the network and controller inputs stay the same.
+- **Search of `max_scale`**: a search needs fewer placements. A failure lowers the upper bound of its case by the capacity that it takes. On fixed routes the search then tries factors near that bound before it bisects. For ECMP with equal shares, one source and one destination per demand and no admission, it estimates the limit from full loads and confirms it with ordinary placements. It still checks the first factor above the largest one that fits. The probe history, `best_probe` and the reported upper bound can change, and a search that used up its 1,024 probes in 0.29.0 can now find the maximum.
+- **`workers` and `--workers`** are now an upper bound, also when you give a number, and the default is still the CPU count. NetGraph runs cases in one thread when each of their priorities makes only short native calls, because the threads would wait for each other's interpreter lock.
 - **Installation**: **BREAKING** Require `netgraph-core>=0.16.0,<0.17`, `netlab-model>=0.5.0,<0.6` and now also `netlab-sim>=0.4.0,<0.5`, whose BGP rules NetGraph uses.
 - **Limits by class**: **BREAKING** `max_loss` and `max_delay` take a list of `{demands, limit}`. Write `max_loss: [{demands: gold, limit: 0}]` for `max_loss: {gold: 0}`.
 - **Answers file**: **BREAKING** `ngraph run` writes `netlab-answers/10`, and NetLab-Model 0.5.0 opens no other version. Run the questions of older files again. If your program reads the file, see which fields changed in the [changes of NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md).
@@ -34,17 +21,7 @@ Placement questions can cover uncertain demand. A controller now lays the LSPs o
 - **`TunnelPlan`**: **BREAKING** `pairs` has a `PairPlan` for each head and tail, with what its LSPs were asked for and planned with and how many are up. It replaces `tunnels_per_head`, `design_by_head`, `heads_with_capacity`, `insufficient_resolution` and the sizes per tunnel, because LSPs no longer have a common size.
 - **Demands on shared LSPs**: **BREAKING** the units of all demands that share the LSPs of a mesh from one node to another are now numbered in one sequence, as in NetLab-Sim. This holds for `admission: none` and `controlled`, for LSPs laid for a forecast, and when a question replays another one with `forwarding: {from: ...}`. After a failure, delivery for each demand can change by a unit for each LSP, and so can a verdict on it. See [how demands share the LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-demands-share-the-lsps).
 - **`place_tunnels`**: **BREAKING** pass in `TopologyEdge.loads` what each direction carries beside the meshes, by priority. Each `Tunnel` of the answer has the numbers of its LSPs in `lsps`, in place of `weight`.
-- **Placement under failures** — NetGraph sends [eligible cases](docs/reference/questions.md#controller-placements-under-failures)
-  of measured, single-source, single-destination traffic to Core together.
-  This includes controlled centralized TE without tunnels, and LSP meshes
-  or ECMP without admission. Up to eight workers give the same answers as
-  solving each case separately.
-- **Placement and scale searches on LSP meshes**: with `admission: none`,
-  NetGraph calculates per-LSP delivery details where the outputs or congestion
-  require them.
-- **Paths for a forecast**: with `traffic_matrix: forecast`, NetGraph can
-  lay the LSPs without calculating how much of the forecast fits when later
-  traffic and the requested outputs can be computed without that amount.
+- **Faster placements under failures**: NetGraph sends the [cases that allow it](docs/reference/questions.md#controller-placements-under-failures) to Core in one call, in at most eight threads. These are questions with measured traffic and one source and one destination per demand, for controlled centralized TE without tunnels and for LSP meshes or ECMP without admission. The answers are those of separate cases.
 - **Losses that do not settle**: the message of such a case now names the priority and the links, where it only spoke of a period-2 cycle or a round limit.
 - **Native result of `max_flow`**: **BREAKING** `Result.native` is `None` for `max_flow`, and `ngraph.CapacityAnalysis` is removed. Read the studies that `netlab_model.attach` gives, such as `study.value("flow", 0)`. For calls and cost, use `frontend.run(request, outputs=Outputs(calls=True, cost=True), evidence=True)`.
 - **Installed forwarding**: **BREAKING** `ngraph run --forwarding` is removed, because an answers file cannot hold installed forwarding. Use `Outputs(forwarding=True)` in Python without `evidence=True`. A `max_flow` question installs no forwarding and refuses the option.
@@ -57,10 +34,7 @@ Placement questions can cover uncertain demand. A controller now lays the LSPs o
 
 - **BGP in placement and scale questions**: NetGraph computes the routes on which a `routing: bgp` domain settles after each failure and in each maintenance state, with the LSPs that a controller lays in each AS. Several backbone planes can thus be ASes that share one demand between two sites. A case that could settle in more than one state, depending on earlier failures, fails and says why. Nodes with `ebgp_export: own` announce only routes with an empty AS path to other ASes, and nodes with `allowas_in` accept their own AS number up to that many times. `frontend.refused_routes` names the routers that this check leaves without a route although nothing has failed. See [Settled BGP](docs/reference/questions.md#settled-bgp).
 - **Addresses inside an AS**: over BGP, a router reaches the addresses of its own AS whenever the IGP has a path to them, also without an iBGP session. If a link from A to B has capacity in that direction only, traffic from A to B now arrives, as in NetLab-Sim, and was lost for want of a path before. A mesh still needs the session.
-- [`frontend.LoadSelection`](docs/reference/questions.md#retain-loads-of-selected-cases)
-  lets `frontend.run` keep loads for required cases and all ties at the largest
-  positive loss. Pass it as `load_selection` to receive a `frontend.SelectedResult`
-  with `selected_loads` from the first calculation.
+- **Loads of selected cases**: with [`frontend.LoadSelection`](docs/reference/questions.md#retain-loads-of-selected-cases) as `load_selection`, `frontend.run` keeps the loads of the cases that you name and of all that tie for the largest positive loss, and returns them in `selected_loads` of a `frontend.SelectedResult`.
 - **Fullest direction of every case**: each case of a placement, also of a replayed table, has the direction with the greatest share of its capacity in use, without `max_utilization` or any extra output, and the number of others with the same share. Read it with `study.fullest(case)`.
 - **Uncertain demand**: a placement question places each draw of the demand as a case of its own, together with its failures. See [Draw uncertain demand](docs/reference/questions.md#draw-uncertain-demand).
 - **Paths laid for a forecast**: NetGraph supports `traffic_matrix` and `headroom` of domains and meshes with `centralized_te`. With `traffic_matrix: forecast`, a placement computes the paths once for each failure state, for the mean demand times `headroom`, and each case sends its own offers over them. A scale search still computes them for each scale that it tries. See [Paths laid for a forecast](docs/reference/api.md#paths-laid-for-a-forecast).
@@ -71,8 +45,6 @@ Placement questions can cover uncertain demand. A controller now lays the LSPs o
 - **Traffic beside a controller's meshes**: `place_tunnels` placed LSPs as if traffic of older priorities outside the meshes took no capacity. A mesh now gets what that traffic leaves, as in a placement question.
 - **`place_tunnels` on overloaded links** could fail with "the placement of the controller's tunnels did not finish", although it only needed the paths. It no longer computes how demands share a full link.
 - **Tunnel controller**: `place_tunnels` keeps each computed path with the mesh and endpoints that asked for it, even when offers arrive out of priority order. Rerun `loss_over_time` questions if your controller passed offers to NetGraph out of priority order. NetLab's built-in controller receives offers in priority order from NetLab-Sim.
-- **`max_scale` after failures**: failed directions and capacity reductions tighten the search bound in the affected case. The search still checks the first factor above the largest one that fits.
-- **`max_scale` on fixed routes**: when a failure rules out larger factors, look for a fit near the first failures before bisecting. A fit close to the capacity bound needs few placements even on fine grids. The recorded bound can tighten to the measured first failed step.
 - **`residual` of `max_flow`** was wrong in two cases. If a drain raised a metric, it could show capacity on a failed link and none on a working one. If routers of the network carry no transit traffic for a pair, it showed their free capacity. Run questions again if you read `residual`.
 - **`saturated_boundary_edges` of `max_flow`** failed with a `ValueError` if a drain or a failure removed the source and another failure dropped traffic. It is now empty for such a source.
 - **Link capacity in `ngraph inspect`**: the hierarchy counted only the direction from the first end of a link. It now takes the mean of both directions, as the statistics do.
