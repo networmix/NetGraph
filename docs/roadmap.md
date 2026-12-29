@@ -116,6 +116,12 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
   first case, at a cost for each failure case that has to be measured (`_allocations` in `ngraph/analysis/meshes.py`).
   A ban on ways through other tails, for the estimate of the room alone, is no general remedy: it raises what a net of
   six nodes with controlled admission delivers from 39 to 157 of 160, and lowers another one from 160 to 134.
+  The count has to know the limit of the LSPs as well. With few LSPs and drained links, more traffic than necessary can
+  now cross a drain, or a dearer drained path. Take one LSP for each tail and 50 from S to A or B, with a clear link of
+  10 and a drained one of metric 2 to A. If two clear links of 20 and a drained one of metric 90 lead to B, 40 take the
+  drained link to B, where 30 over the one to A would do. If the three lead to X instead, X–B has 41 and A only its
+  clear link, then 10 to A and 40 to B is the plan that delivers all. A single order of all paths delivered 40 there: it
+  counted the room of X–B as used by both clear links, although one LSP can use only one of them.
 - **LSPs that are planned for nothing**: a controller lays an LSP for a tail with no share even over a full link, and
   controlled admission then uses it. Of two demands of 10 over a common link of 10, one to T1 and one to T2 or T3, the
   second gets nothing, but 5 once T3 is drained: its traffic then takes the empty LSP into the drained node. Decide

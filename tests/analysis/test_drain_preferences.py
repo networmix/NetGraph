@@ -1,7 +1,6 @@
 """Admission, mesh sharing, and absorbing tails under drain preferences."""
 
 from dataclasses import replace
-from itertools import pairwise
 
 import pytest
 
@@ -264,41 +263,43 @@ def test_marks_that_decide_nothing_leave_the_cheapest_paths_first(
         assert healthy == drained
 
 
-@pytest.mark.parametrize("far", [(0, 2), (0, 3, 2)], ids=["one mark", "two marks"])
-@pytest.mark.parametrize(
-    ("lsps", "second", "to_a", "to_b"),
-    [
-        (1, 20, [0, 30], [20, 0, 0]),
-        (1, 0, [0, 30], [20, 0, 0]),
-        (2, 20, [10, 0], [20, 20, 0]),
-    ],
-    ids=["one LSP", "one LSP and one clear link", "two LSPs"],
-)
-def test_what_the_lsps_cannot_carry_around_marks_takes_the_cheapest_marked_path(
-    far, lsps, second, to_a, to_b
-):
-    # A has a clear link of 10 and a marked one at metric 2. B has two clear links of 20
-    # and a marked way at metric 90. One LSP to B can use only one of the clear links.
-    ways = [(0, 1, 10, 1), (0, 1, 100, 2), (0, 2, 20, 1), (0, 2, second, 2)]
-    ways += [(a, b, 100, 90 // (len(far) - 1)) for a, b in pairwise(far)]
-    net = Network(("S", "A", "B", "X"), *map(tuple, zip(*ways, strict=True)))
+def _delivered_around_marks(ways, lsps):
+    """What arrives of 50 from S to A or B. Each way is (from, to, capacity, metric, marked)."""
+    net = Network(("S", "A", "B", "X"), *zip(*(way[:4] for way in ways), strict=True))
     mesh = ng.Mesh("m", lsps, ng.CentralizedTE("optimized"), admission="none")
     demand = Demand("d", 50, ng.Flow((0,), (1, 2)), mesh)
     prep = ng_prepare(net, demands={"d": (demand,)}, units=UnitsSettings(1))
-    marked = ng.Elements(
-        edges=tuple(
-            ng.DirectedLink(link, ways[link][0]) for link in (1, *range(4, len(ways)))
-        )
+    marked = tuple(
+        ng.DirectedLink(link, way[0]) for link, way in enumerate(ways) if way[4]
     )
-    result = PlacementQuery("d").run(
-        prep,
-        cases=(ng.Case(last_resort=marked),),
-        outputs=ng.Outputs(loads=True),
-        workers=1,
-    )
-    assert result.delivered.tolist() == [[50]]
-    loads = result.outputs.loads[0, :, 0].tolist()
-    assert loads == [*to_a, *to_b, *[0] * (len(ways) - 5)]
+    cases = (ng.Case(), ng.Case(last_resort=ng.Elements(edges=marked)))
+    return PlacementQuery("d").run(prep, cases=cases, workers=1).delivered.tolist()
+
+
+@pytest.mark.parametrize("lsps", [1, 2])
+@pytest.mark.parametrize("second", [0, 20])
+@pytest.mark.parametrize(
+    "far",
+    [((0, 2, 100, 90, True),), ((0, 3, 100, 45, True), (3, 2, 100, 45, True))],
+    ids=["one mark", "two marks"],
+)
+def test_marks_on_links_of_their_own_cost_no_delivery(far, second, lsps):
+    # A has a clear link of 10 and a marked one, B two clear links and a marked way.
+    ways = [(0, 1, 10, 1, False), (0, 1, 100, 2, True), (0, 2, 20, 1, False)]
+    ways += [(0, 2, second, 2, False), *far]
+    assert _delivered_around_marks(ways, lsps) == [[50], [50]]
+
+
+@pytest.mark.parametrize("lsps", [1, 2])
+@pytest.mark.parametrize("detour", [False, True])
+@pytest.mark.parametrize("last", [40, 41, 45, 50, 60])
+def test_marks_before_a_shared_last_link_cost_no_delivery(last, detour, lsps):
+    # Two clear links and a marked one lead to X, and the ways to B share the last link.
+    ways = [(0, 1, 10, 1, False), (0, 3, 20, 1, False), (0, 3, 20, 2, False)]
+    ways += [(0, 3, 100, 90, True), (3, 2, last, 1, False)]
+    if detour:
+        ways.append((0, 1, 100, 2, True))
+    assert _delivered_around_marks(ways, lsps) == [[50], [50]]
 
 
 @pytest.mark.parametrize(
