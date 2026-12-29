@@ -1,4 +1,4 @@
-"""Pack measured, single-ended ECMP or controller priorities into one native failure batch."""
+"""Pack measured, single-ended ECMP, LSP or controlled TE for a batch of failures."""
 
 from collections import OrderedDict
 from contextvars import ContextVar
@@ -37,6 +37,38 @@ from ngraph.model.demand import CentralizedTE, Mesh
 
 # The reference can be exercised alongside the batch in the same process.
 _reference = ContextVar("reference_placement", default=False)
+
+
+def _controlled_priorities(work):
+    if work.roster._setup is not None:
+        return None
+    groups = []
+    for group in work.groups:
+        rows = []
+        for i in group:
+            d = work.roster._demands[i]
+            routing = d.config.routing
+            if (
+                not isinstance(routing, ngc.CentralizedTE)
+                or routing.source_allocation != ngc.SourceAllocation.OPTIMIZED
+                or routing.tunnel_count is not None
+                or routing.support is not None
+                or routing.last_resort is not None
+                or routing.prefer_headroom
+                or d.pool is not None
+                or any(d._restrictions)
+                or isinstance(work.roster.leaves[i].forwarding, Mesh)
+                or not isinstance(
+                    work.roster.leaves[i].forwarding.routing, CentralizedTE
+                )
+            ):
+                return None
+            (a,), (b,) = d._native_endpoints
+            if a == b:
+                return None
+            rows.extend((a, b, work.scope_of[i], work.reference[i]))
+        groups.append(("controlled", rows))
+    return groups
 
 
 def _priorities(work):
@@ -137,7 +169,15 @@ def _cases(request, work):
         for i, (job, (_, delivery, down)) in enumerate(
             zip(jobs, conditions, strict=True), start
         ):
-            if delivery.dropped or job.metrics or job.prefixes:
+            if (
+                delivery.dropped
+                or job.metrics
+                or job.prefixes
+                or (
+                    job.mark_nodes
+                    and work.roster.leaves[0].forwarding.admission == "controlled"
+                )
+            ):
                 return None
             for column, items in zip(
                 changes[:4],
@@ -208,7 +248,45 @@ def _columns(asks, readings, index, control, ecmp):
     return nm.PlacementRows(MappingProxyType(values), request, shortfall, pools)
 
 
-def _evidence(rows, totals, scopes):
+def _controlled_columns(asks, readings, costs, control):
+    """The two refusal columns count unadmitted traffic, never drops."""
+    delivered, missing, exhausted, _ = readings
+    if control is None:
+        zeros = _read_only(np.zeros_like(asks))
+        values = {
+            "requested_units": _read_only(asks.copy()),
+            "offered_units": _read_only(np.full(len(asks), None, object)),
+            "source_drop_units": zeros,
+            "edge_drop_units": zeros,
+        }
+        pools = (None,) * len(asks)
+    else:
+        values = dict(control.delivery)
+        pools = control.pools
+    for name, column in (
+        ("delivered_units", delivered),
+        (
+            "termination",
+            np.where(
+                missing, "no_route", np.where(exhausted, "exhausted", "complete")
+            ).astype(object),
+        ),
+        ("total_cost", costs),
+    ):
+        if control is None or not np.array_equal(column, values[name]):
+            values[name] = _read_only(column)
+            if name == "delivered_units":
+                values["unadmitted_units"] = _read_only(asks - delivered)
+                values["admitted_units"] = values[name]
+    return nm.PlacementRows(
+        MappingProxyType(values),
+        values["requested_units"],
+        values["unadmitted_units"],
+        pools,
+    )
+
+
+def _evidence(rows, totals, scopes, controlled=False):
     offered, sent, dropped, lost, _ = totals
     return nm.CaseEvidence(
         rows=rows,
@@ -216,9 +294,9 @@ def _evidence(rows, totals, scopes):
         totals=nm.PlacementTotals(
             offered,
             sent,
-            0,
-            dropped,
-            lost,
+            offered - sent if controlled else 0,
+            0 if controlled else dropped,
+            0 if controlled else lost,
             offered - sent,
             Fraction(sent, offered) if offered else Fraction(1),
             offered == sent,
@@ -255,6 +333,7 @@ def _result(
     leaf = {(x.demand, x.expansion): i for i, x in enumerate(request.leaves)}
     leaves = np.array([leaf[p] for p in positions])
     in_leaf_order = np.argsort(leaves)
+    controlled = roster.leaves[0].forwarding.admission == "controlled"
     ecmp = np.array([not isinstance(row.forwarding, Mesh) for row in roster.leaves])
     ecmp = ecmp[in_leaf_order] if ecmp.any() else None
     ordered_positions = tuple(positions[k] for k in in_leaf_order.tolist())
@@ -271,8 +350,26 @@ def _result(
     )
     column = distributions = None
     grid = None
-    if outputs.cost_distribution:
+
+    def total_costs(i):
+        result = np.full(len(order), 0 if outputs.cost else None, object)
+        if outputs.cost:
+            assert column is not None
+            for row, cost, units in column(i).tolist():
+                result[row] += cost * units
+        return result[order]
+
+    if controlled or outputs.cost_distribution:
         column, distributions = _distributions(data, order)
+    if controlled and outputs.cost:
+        healthy = replace(
+            healthy,
+            outputs=replace(
+                healthy.outputs, cost=_readonly_cells(total_costs(0)[None, :])
+            ),
+        )
+    if outputs.cost_distribution:
+        assert distributions is not None and column is not None
         grid = _cells((1, len(order)))
         if 0 not in failures:
             grid[0] = distributions(column(0))
@@ -318,8 +415,12 @@ def _result(
             fullest.append(
                 None if e < 0 else nm.Fullest(reader_edges[public[e]], used, cap, ties)
             )
-            if distributions is not None:
-                assert grid is not None and column is not None
+            if outputs.cost_distribution:
+                assert (
+                    grid is not None
+                    and column is not None
+                    and distributions is not None
+                )
                 cells = column(i)
                 if control_cost_column is not None and np.array_equal(
                     cells, control_cost_column
@@ -338,7 +439,7 @@ def _result(
                     control_costs = costs[j]
                     control_cost_column = cells
             index = data.index[i]
-            if np.all(index == -2):
+            if not controlled and np.all(index == -2):
                 amounts[:, j] = amounts[:, 0]
                 by_demand[:, j] = by_demand[:, 0]
                 if evidence:
@@ -353,12 +454,22 @@ def _result(
             amounts[:, j, leaves] = values
             np.add.at(by_demand[:, j].T, demands, values.T)
             if evidence:
-                rows = _columns(
-                    ordered_asks, readings[:, in_leaf_order], index, control, ecmp
-                )
+                if controlled:
+                    rows = _controlled_columns(
+                        ordered_asks,
+                        readings[:, in_leaf_order],
+                        total_costs(i)[in_leaf_order],
+                        control,
+                    )
+                else:
+                    rows = _columns(
+                        ordered_asks, readings[:, in_leaf_order], index, control, ecmp
+                    )
                 if j == 0:
                     control = rows
-                cases.append(_evidence(rows, totals[i], tuple(scope_totals[i])))
+                cases.append(
+                    _evidence(rows, totals[i], tuple(scope_totals[i]), controlled)
+                )
         fields = {}
         a = b = None
         if loads is not None:
@@ -420,8 +531,12 @@ def placement(request, bound, query, outputs, workers, evidence, selection):
     ):
         return None
     roster = bound.rosters[query.demands]
-    if not roster.leaves or any(
-        row.forwarding.admission != "none"
+    if not roster.leaves:
+        return None
+    admission = roster.leaves[0].forwarding.admission
+    controlled = admission == "controlled"
+    if admission not in ("controlled", "none") or any(
+        row.forwarding.admission != admission
         or row.forwarding.traffic_matrix != "measured"
         or len(row.flow.sources) != 1
         or len(row.flow.destinations) != 1
@@ -446,15 +561,15 @@ def placement(request, bound, query, outputs, workers, evidence, selection):
     if sum(reference) >= 1 << 62:
         return None
     work = _describe(bound, roster, query.scale, reference, accounting)
-    priorities = _priorities(work)
+    priorities = _controlled_priorities(work) if controlled else _priorities(work)
     if priorities is None:
         return None
     packed = _cases(request, work)
     if packed is None:
         return None
     jobs, counts, extra = packed
-    if any(sets is None for sets, _ in priorities):
-        # Plain ECMP has no last-resort policy or per-row eligibility.
+    if controlled or any(sets is None for sets, _ in priorities):
+        # These policies have no last-resort marks or per-row eligibility.
         if jobs[3] or np.any(~t.disabled.edge_allowed()):
             return None
     n = len(jobs[0])
@@ -471,7 +586,7 @@ def placement(request, bound, query, outputs, workers, evidence, selection):
         jobs,
         order=order,
         loads=loads,
-        costs=outputs.cost_distribution,
+        costs=outputs.cost_distribution or (controlled and outputs.cost),
         workers=min(n, budget, 8),
     )
     answer = _result(

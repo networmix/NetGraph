@@ -12,19 +12,20 @@ from ngraph.frontend import LoadSelection, SelectedResult, run
 from ngraph.frontend._placement_cases import _reference
 
 
-def question(tmp_path, seed, ecmp=False):
+def question(tmp_path, seed, mode="mesh", *, drain=False, zero=False):
     rng = random.Random(seed)
+    priorities = 1 + seed % 3 if mode == "controlled" else 2
     links = []
     for i in range(10):
         a, b = (i, (i + 1) % 5) if i < 5 else rng.sample(range(5), 2)
         links.append(
-            f"    e{i}: {{ends: [n{a}, n{b}], capacity: {rng.randint(1, 14)}, metric: {rng.randint(1, 3)}}}"
+            f"    e{i}: {{ends: [n{a}, n{b}], capacity: {0 if zero and i == 0 else rng.randint(1, 14)}, metric: {rng.randint(1, 3)}}}"
         )
     demands = []
     for i in range(18):
         a, b = rng.sample(range(5), 2)
         demands.append(
-            f"  d{i}: {{source: n{a}, destination: n{b}, rate: {rng.randint(1, 17)}, priority: {i % 2}}}"
+            f"  d{i}: {{source: n{a}, destination: n{b}, rate: {rng.randint(1, 17)}, priority: {i % priorities}}}"
         )
     count = "{up_to: 3}" if seed % 2 else 3
     source = tmp_path / "input.yaml"
@@ -34,6 +35,10 @@ network:
   links:
 {chr(10).join(links)}
 domains:
+  risk:
+    domains:
+      r0: {{links: [e0, e1, e6], failure: {{}}}}
+      r1: {{links: [e3, e5], failure: {{}}}}
   net:
     nodes: '**'
     meshes:
@@ -42,17 +47,30 @@ domains:
 demands:
 {chr(10).join(demands)}
 failures:
+  shared: {{any: 1, domains: [risk/r0, risk/r1]}}
   cut: {{any: 1, links: '**', effect: down}}
   ends: {{any: 1, nodes: '**', effect: down}}
 questions:
-  q: {{type: placement, demands: '**', failures: [cut, ends]}}
+  q: {{type: placement, demands: '**', failures: [cut, ends, shared]}}
 """)
-    if ecmp:
+    if mode != "mesh":
+        routing = (
+            "centralized_te, admission: controlled"
+            if mode == "controlled"
+            else "shortest_paths, admission: none"
+        )
         before, tail = source.read_text().split("    meshes:", 1)
         source.write_text(
             before
-            + "    forwarding: {routing: shortest_paths, admission: none}\ndemands:"
+            + f"    forwarding: {{routing: {routing}}}\ndemands:"
             + tail.split("\ndemands:", 1)[1]
+        )
+    if drain:
+        source.write_text(
+            source.read_text()
+            .replace("  net:", "  net:\n    drain: {hard: exclude}")
+            .replace("failures: [cut, ends, shared]", "maintenance: {work: {any: 1}}")
+            + "maintenance:\n  work: {select: {links: e3}, phases: [{drain: hard}]}\n"
         )
     model = nm.read_model(source)
     return model, nm.ask(model, "q")
@@ -60,14 +78,14 @@ questions:
 
 @pytest.mark.parametrize("seed", range(12))
 @pytest.mark.parametrize("stretch", [False, True])
-@pytest.mark.parametrize("ecmp", [False, True])
-def test_question_matches_reference(tmp_path, seed, stretch, monkeypatch, ecmp):
-    model, req = question(tmp_path, seed, ecmp)
+@pytest.mark.parametrize("mode", ["mesh", "ecmp", "controlled"])
+def test_question_matches_reference(tmp_path, seed, stretch, monkeypatch, mode):
+    model, req = question(tmp_path, seed, mode)
 
     def answer():
         return run(
             req,
-            workers=(1, 4, 8)[seed % 3] if ecmp else 1,
+            workers=(1, 4, 8)[seed % 3] if mode != "mesh" else 1,
             outputs=Outputs(
                 loads=True, reference_cost=stretch, cost_distribution=stretch
             ),
@@ -146,8 +164,9 @@ def test_native_error_is_not_retried(tmp_path, monkeypatch):
     run(req, workers=1, outputs=Outputs(plan=True))
 
 
-def test_selected_loads_across_studies(tmp_path, monkeypatch):
-    _, request = question(tmp_path, 4)
+@pytest.mark.parametrize("mode", ["mesh", "controlled"])
+def test_selected_loads_across_studies(tmp_path, monkeypatch, mode):
+    _, request = question(tmp_path, 4, mode)
     full = run(request, workers=1, outputs=Outputs(loads=True))
     count = sum(len(s.status) for s in full.studies)
     losses = [
@@ -230,3 +249,36 @@ def test_healthy_cost_and_disabled_link_keep_the_batch(tmp_path, monkeypatch, ze
     monkeypatch.setattr(ngc, "place_cases", track)
     assert answer() == expected
     assert seen == [1]
+
+
+@pytest.mark.parametrize("drain, zero", [(False, False), (True, False), (False, True)])
+def test_controlled_costs_and_mask_preflight(tmp_path, monkeypatch, drain, zero):
+    model, req = question(tmp_path, 7, "controlled", drain=drain, zero=zero)
+    calls = []
+    original = ngc.place_cases
+
+    def track(*args, **kwargs):
+        calls.append(args[1][0][0])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(ngc, "place_cases", track)
+
+    def answer():
+        result = run(
+            req, workers=3, outputs=Outputs(cost=True, loads=True), evidence=True
+        )
+        return result.native.outputs.cost, nm.project_answers(
+            model,
+            [nm.attach(model, req, result)],
+            versions={"ngraph": "test", "netgraph-core": "test"},
+        )
+
+    token = _reference.set(True)
+    try:
+        costs, expected = answer()
+    finally:
+        _reference.reset(token)
+    native, actual = answer()
+    assert actual == expected
+    np.testing.assert_array_equal(native, costs)
+    assert calls == ([] if zero else ["controlled"])

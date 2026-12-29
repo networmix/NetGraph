@@ -77,17 +77,25 @@ def first_case(work, outputs, workers, data, order, failures, loads, case):
         for j, e, n in data.drops.tolist():
             drops[j].append((e, n))
         for i, ask in enumerate(work.reference):
+            controlled = work.roster.leaves[i].forwarding.admission == "controlled"
             delivery = MeshDelivery(
-                amounts[0][i], amounts[1][i], tuple(drops[order[i]]), (), (), ()
+                amounts[0][i],
+                0 if controlled else amounts[1][i],
+                tuple(drops[order[i]]),
+                (),
+                (),
+                (),
             )
             rows.append(
                 _Draw(
                     ask,
-                    ask,
+                    amounts[0][i] if controlled else ask,
                     int(
                         Termination.NO_ROUTE
                         if amounts[1][i]
                         and not isinstance(work.roster.leaves[i].forwarding, Mesh)
+                        else Termination.EXHAUSTED
+                        if controlled and amounts[2][i]
                         else Termination.COMPLETE
                     ),
                     None,
