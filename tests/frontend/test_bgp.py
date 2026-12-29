@@ -471,6 +471,39 @@ def test_no_answer_where_the_outcome_depends_on_earlier_failures(
         assert set(result.studies[0].status) == {"failed"}
 
 
+def test_two_parts_with_one_as_number_can_change_the_losses_of_each_other():
+    (rates, middle, around, ends), *_ = _NARROW
+    doc = _narrow(rates, middle, around)
+    nodes, links = doc["network"]["nodes"], doc["network"]["links"]
+    # A router of another AS stands between p and q on both ways.
+    for name, asn, (a, b) in (
+        ("pb-qa", 30, "pb qa".split()),
+        ("qd-pc", 40, "qd pc".split()),
+    ):
+        link, between = links.pop(name), f"M{asn}"
+        nodes[between] = {"asn": asn}
+        links[f"{name}-in"] = link | {"ends": [a, between]}
+        links[f"{name}-out"] = link | {"ends": [between, b]}
+    for node in nodes.values():
+        if node["asn"] in (10, 20):
+            node |= {"asn": 10, "allowas_in": 1}
+    doc["failures"] = {"first": {"links": "pmn"}, "second": {"links": "qmn"}}
+    timed = {"type": "loss_over_time", "demands": "**", "horizon": 600000}
+    for name in "first", "second":
+        outage = {"failures": name, "start": 1, "end": 175000}
+        doc["questions"][name] = timed | {"outages": [outage]}
+    model = nm.build_model(doc)
+    settled = set()
+    for name in "first", "second":
+        *_, (leaves, _) = _runs(model, name)
+        settled.add(tuple(leaves[i, 0, "delivered"] for i in range(2)))
+    assert settled == ends
+    request = nm.ask(model, "static")
+    result = frontend.run(request, workers=1, evidence=True)
+    with pytest.raises(nm.BoundRefused, match="lose in AS 10 at pb, 10 at qa can come"):
+        nm.attach(model, request, result)
+
+
 @pytest.mark.parametrize("export", ["all", "own"])
 def test_planes_joined_only_by_a_site_have_an_answer_if_it_carries_no_transit(export):
     doc = _planes()

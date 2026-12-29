@@ -1,6 +1,6 @@
 """Settled BGP for one domain. All graph keys here are Model row numbers."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from fractions import Fraction
 from functools import lru_cache
 from heapq import heappop, heappush
@@ -64,16 +64,20 @@ def _igp(size, links):
 
 
 def settle(target, rules, external, listeners, price, extra, port):
-    """Settle BGP for one destination: the peers and links, or exits and -1, that each router chooses.
+    """Settle BGP for one destination.
+
+    Return the peers and links, or exits and -1, that each router chooses, and all routes
+    that it has heard by the same keys.
 
     This function reads its arguments and nothing else. `rules` holds the AS numbers, the
-    AS number of a drain, whether multipath is on, and the routers that announce only the
-    addresses of their AS to other ASes. `external` has the peers and links
+    AS number of a drain, whether multipath is on, the routers that announce only routes
+    with an empty AS path to other ASes, and how many times each router accepts its own AS
+    number in a path. `external` has the peers and links
     of each router towards other ASes, and `listeners` the routers of its own AS that hear
     it. `price((speaker, listener))` is asked only for the cost to several speakers that a
     router compares. `extra` and `port` prepend AS numbers by router and by link.
     """
-    asn, drain_asn, multipath, own_only = rules
+    asn, drain_asn, multipath, own_only, allowas_in = rules
     choices = {}
     learned = defaultdict(dict)
     best = {target: Path()}
@@ -139,6 +143,7 @@ def settle(target, rules, external, listeners, price, extra, port):
                 asn[node],
                 drain_asn,
                 multipath,
+                allowas_in[node],
             )
             choices[node] = tuple(key for key, _ in winners)
             winner = winners[0][1] if winners else None
@@ -148,7 +153,7 @@ def settle(target, rules, external, listeners, price, extra, port):
                 else:
                     best[node] = winner
                 changed.add(node)
-    return choices
+    return choices, learned
 
 
 class _Routes:
@@ -255,6 +260,23 @@ class _Routes:
         self.reusable = tables_by_target
         self.owner = owner
 
+    def _announced(self, target, price):
+        plan = self.plan
+        rules = (
+            plan.asn,
+            plan.drain_asn,
+            self.multipath,
+            plan.own_only,
+            plan.allowas_in,
+        )
+        return settle(
+            target, rules, self.external, self.internal, price, self.extra, self.port
+        )
+
+    def _price(self, pair):
+        speaker, listener = pair
+        return self.internal[speaker][listener]
+
     def _settle(self, target):
         """The choices for a target, kept for other IGP costs if they were made without a price."""
         if target in self.reusable:
@@ -264,22 +286,16 @@ class _Routes:
         def price(pair):
             nonlocal priced
             priced = True
-            speaker, listener = pair
-            return self.internal[speaker][listener]
+            return self._price(pair)
 
-        plan = self.plan
-        choices = settle(
-            target,
-            (plan.asn, plan.drain_asn, self.multipath, plan.own_only),
-            self.external,
-            self.internal,
-            price,
-            self.extra,
-            self.port,
-        )
+        choices, _ = self._announced(target, price)
         if not priced:
             self.reusable[target] = choices
         return choices
+
+    def heard(self, target):
+        """The routes to a target that each router gets from its peers, also those it refuses."""
+        return self._announced(target, self._price)[1]
 
     def branches(self, node, target, mesh):
         if target not in self.routes:
@@ -327,8 +343,31 @@ class _Routes:
                 if not degree[peer]:
                     pending.append(peer)
         if len(order) != len(branches):
-            raise _Unsettled("settled BGP forwarding contains a loop")
+            raise self._loops(
+                branches.keys() - {node for node, _ in order}, target, mesh
+            )
         return order
+
+    def _loops(self, left, target, mesh):
+        """Name the routers of a loop. `left` has them and the routers behind them."""
+        before = {
+            peer: node
+            for node in sorted(left)
+            for peer, _, _ in self.branches(node, target, mesh)
+            if node != target and peer in left
+        }
+        node, met = min(before), []
+        while node not in met:
+            met.append(node)
+            node = before[node]
+        nodes = self.owner.request.model.nodes
+        loop = ", ".join(nodes.address(sorted(met[met.index(node) :])))
+        return _Unsettled(
+            f"the routers {loop} send traffic for {nodes.addresses[target]} round in a "
+            "loop. Routers of one AS can do that if their `allowas_in` differs, as they "
+            "then choose different exits. Give them the same, or ask a "
+            "`loss_over_time` question for the loss"
+        )
 
     def far_end(self, link, node):
         return self.end[link, node]
@@ -431,10 +470,10 @@ def _different_meshes(first, second):
     )
 
 
-class Bgp:
-    """One question's immutable inputs and local component caches."""
+class Wiring:
+    """The routers and links that BGP runs on, whatever a question asks of them."""
 
-    def __init__(self, request, roster):
+    def __init__(self, request):
         self.announcements = None, {}
         self.request = request
         self.plan = request.bgp
@@ -457,6 +496,14 @@ class Bgp:
             for i, (_, a, b, *_) in enumerate(self.wires)
             for n in (a, b)
         }
+        self.igp = lru_cache(256)(_igp)
+
+
+class Bgp(Wiring):
+    """One question's immutable inputs and local component caches."""
+
+    def __init__(self, request, roster):
+        super().__init__(request)
         meshes = {
             r.forwarding.name: (r.forwarding, r.priority)
             for r in roster.leaves
@@ -474,7 +521,6 @@ class Bgp:
         self.pairs = tunnel_pairs(self.plan.part, external, ends)
         self.priorities = [leaf.priority for leaf in roster.leaves]
         self.youngest = max((p for _, p in meshes.values()), default=0)
-        self.igp = lru_cache(256)(_igp)
         domain = request.model.domains.addresses[self.plan.domain]
         self.controller = ControllerBatch(
             domain, meshes, reference=_controller, inputs=_inputs
@@ -513,11 +559,18 @@ class Bgp:
     def _depends_on_history(self, rows, indices, parts):
         """Say which LSPs can change what comes to them."""
         meshes = sorted({rows[i].mesh for i in indices if rows[i].mesh is not None})
-        systems = sorted({self.plan.asn[node] for node in parts})
+        plan, nodes = self.plan, self.request.model.nodes.addresses
+        # A number that several parts share does not tell which one is meant.
+        intact = Counter(plan.asn[first] for first in set(plan.part.values()))
+        here = Counter(plan.asn[node] for node in parts)
+        systems = [
+            f"{asn} at {nodes[node]}" if max(intact[asn], here[asn]) > 1 else str(asn)
+            for asn, node in sorted((plan.asn[node], node) for node in parts)
+        ]
         return _Unsettled(
             "the outcome can depend on what happened before: what the LSPs of "
-            f"{', '.join(meshes)} lose in AS {', '.join(map(str, systems))} can come back "
-            "through the other AS and change what these LSPs have to carry. Ask a "
+            f"{', '.join(meshes)} lose in AS {', '.join(systems)} can come back through "
+            "other routers and change what these LSPs have to carry. Ask a "
             "`loss_over_time` question about one order of events"
         )
 

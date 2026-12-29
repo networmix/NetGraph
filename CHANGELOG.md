@@ -39,7 +39,7 @@ Placement questions can cover uncertain demand. A controller now lays the LSPs o
 
 ### Added
 
-- **BGP in placement and scale questions**: NetGraph computes the routes on which a `routing: bgp` domain settles after each failure and in each maintenance state, with the LSPs that a controller lays in each AS. Several backbone planes can thus be ASes that share one demand between two sites. A case that could settle in more than one state, depending on earlier failures, fails and says why. Nodes with `ebgp_export: own` announce only the addresses of their own AS to others. See [Settled BGP](docs/reference/questions.md#settled-bgp).
+- **BGP in placement and scale questions**: NetGraph computes the routes on which a `routing: bgp` domain settles after each failure and in each maintenance state, with the LSPs that a controller lays in each AS. Several backbone planes can thus be ASes that share one demand between two sites. A case that could settle in more than one state, depending on earlier failures, fails and says why. Nodes with `ebgp_export: own` announce only routes with an empty AS path to other ASes, and nodes with `allowas_in` accept their own AS number up to that many times. `frontend.refused_routes` names the routers that this check leaves without a route although nothing has failed. See [Settled BGP](docs/reference/questions.md#settled-bgp).
 - [`frontend.LoadSelection`](docs/reference/questions.md#retain-loads-of-selected-cases)
   lets `frontend.run` keep loads for required cases and all ties at the largest
   positive loss. Pass it as `load_selection` to receive a `frontend.SelectedResult`

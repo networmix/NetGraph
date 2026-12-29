@@ -1,0 +1,360 @@
+"""What routers announce to other ASes and accept from them, settled and over time."""
+
+import random
+
+import netlab_model as nm
+import pytest
+
+from ngraph import frontend
+from tests.frontend.test_bgp import _result, _runs, _settled
+
+PLANES, SITES = (65001, 65002), (65101, 65102, 65103)
+ONE_PLANE, ONE_SITE = (65001, 65001), (65100, 65100, 65100)
+FACTS = {
+    "detection_time": 20,
+    "fib_update_time": 50,
+    "local_repair": True,
+    "switchover": False,
+}
+
+
+def _domain(meshes, igp="open_r", multipath=True, copies=2):
+    return {
+        "nodes": "**",
+        "spf_delay": 10,
+        "decision_delay": 10,
+        "controller_delay": 1000,
+        "forwarding": {
+            "routing": "bgp",
+            "igp": igp,
+            "multipath": multipath,
+            "admission": "none",
+        },
+        "drain": {"soft": {"metric": 1000, "as_path_prepend": copies}},
+    } | ({"meshes": meshes} if meshes else {})
+
+
+def _mesh(demands, count):
+    return {
+        "demands": demands,
+        "count": count,
+        "routing": "centralized_te",
+        "admission": "none",
+    }
+
+
+def _document(planes, sites, export, accepted, meshed):
+    """Two planes that join sites S, T and X. One way from S to T is through X."""
+    nodes = {
+        name: {"asn": asn, "ebgp_export": export}
+        for name, asn in zip("STX", sites, strict=True)
+    }
+    links = {}
+    for plane, asn in enumerate(planes, 1):
+        for name in "STX":
+            router = f"p{plane}{name}"
+            nodes[router] = {"asn": asn}
+            links[f"enter-{router}"] = {"ends": [name, router], "capacity": 400}
+        for a, b in ("ST", "SX", "XT"):
+            ends = [f"p{plane}{a}", f"p{plane}{b}"]
+            links["-".join(ends)] = {"ends": ends, "capacity": 100}
+    first = [f"p1{name}" for name in "STX"]
+    both = {"any": 2, "links": ["enter-p1T", "enter-p2S"], "effect": "down"}
+    drained = {"phases": [{"drain": "soft"}], "duration": 500000, "order": []}
+    timed = {"type": "loss_over_time", "demands": "**", "horizon": 120000}
+    static = {"type": "placement", "demands": "**"}
+    questions = {}
+    for name in "plane", "crossed":
+        questions[f"{name}-static"] = static | {"failures": name}
+        questions[f"{name}-timed"] = timed | {"failures": name}
+    for name in "plane", "site":
+        work = f"{name}-work"
+        questions[f"{work}-static"] = static | {"maintenance": {work: {"any": 1}}}
+        questions[f"{work}-timed"] = timed | {"maintenance": [work]}
+    return {
+        "units": {"rate": "Gb/s", "time": "ms", "resolution": 1},
+        "network": {"nodes": nodes, "links": links},
+        "rules": [
+            {"nodes": "**", "set": FACTS},
+            {"links": "**", "set": {"delay": 1}},
+            *(
+                {"nodes": "**", "match": {"asn": asn}, "set": {"allowas_in": times}}
+                for asn, times in accepted.items()
+            ),
+        ],
+        "domains": {
+            "wan": _domain({"te": _mesh("**", 4)} if meshed else None),
+            "one": {"nodes": first, "failure": {}},
+        },
+        "demands": {"d": {"source": "S", "destination": "T", "rate": 80}},
+        "failures": {"plane": {"domains": "one", "effect": "down"}, "crossed": both},
+        "maintenance": {
+            "plane-work": drained | {"select": {"domains": "one"}},
+            "site-work": drained | {"select": {"nodes": "T"}},
+        },
+        "questions": questions,
+    }
+
+
+# The AS numbers of the planes and of the sites, what the sites announce, how often the
+# routers of an AS accept their own number, and what is delivered of 80: with plane 1
+# down, with only the way through X left, with plane 1 drained and with T drained.
+MATRIX = {
+    "apart": (PLANES, SITES, "all", {}, (80, 80, 80, 80)),
+    "apart, own": (PLANES, SITES, "own", {}, (80, 0, 80, 80)),
+    "one plane AS": (ONE_PLANE, SITES, "all", {}, (80, 0, 80, 80)),
+    "one plane AS, 1": (ONE_PLANE, SITES, "all", {65001: 1}, (80, 80, 80, 80)),
+    "one plane AS, 1, own": (ONE_PLANE, SITES, "own", {65001: 1}, (80, 0, 80, 80)),
+    "one site AS": (PLANES, ONE_SITE, "all", {}, (0, 0, 0, 0)),
+    # The drain of T puts its number into the path three times.
+    "one site AS, 1": (PLANES, ONE_SITE, "all", {65100: 1}, (80, 0, 80, 0)),
+    "one site AS, 2": (PLANES, ONE_SITE, "all", {65100: 2}, (80, 80, 80, 0)),
+    "one site AS, 3": (PLANES, ONE_SITE, "all", {65100: 3}, (80, 80, 80, 80)),
+    "one site AS, 3, own": (PLANES, ONE_SITE, "own", {65100: 3}, (80, 0, 80, 80)),
+    "one AS each, 1": (ONE_PLANE, ONE_SITE, "all", {65100: 1}, (80, 0, 80, 0)),
+    "one AS each, 2 and 1": (
+        ONE_PLANE,
+        ONE_SITE,
+        "all",
+        {65100: 2, 65001: 1},
+        (80, 80, 80, 0),
+    ),
+}
+
+
+@pytest.mark.parametrize("meshed", [False, True])
+@pytest.mark.parametrize("name", MATRIX)
+def test_numbers_and_policies_decide_the_ways_between_planes(name, meshed):
+    *facts, expected = MATRIX[name]
+    model = nm.build_model(_document(*facts, meshed))
+    found = []
+    for state in "plane", "crossed", "plane-work", "site-work":
+        study = _result(model, f"{state}-static")
+        last = len(study.status) - 1
+        assert study.status[last] == "ok"
+        *_, run = _runs(model, f"{state}-timed")
+        assert _settled(study, last) == run
+        found.append(int(study.delivered[last].sum()))
+    assert tuple(found) == expected
+
+
+def _split_plane(accepted, export="all", inside=200, meshed=False):
+    """S-L-M-U-V-R-T, where L to R are one AS. U-V fails, and X joins U and V."""
+    asn = dict.fromkeys("LMUVR", 65001) | {"S": 65101, "T": 65102, "X": 65103}
+    nodes = {name: {"asn": number} for name, number in asn.items()}
+    for name in "LMUVR":
+        nodes[name]["allowas_in"] = accepted.get(name, 1)
+    nodes["X"]["ebgp_export"] = export
+    narrow = {"LM", "VR"}
+    links = {
+        pair: {"ends": list(pair), "capacity": inside if pair in narrow else 200}
+        for pair in ("SL", "LM", "MU", "UV", "VR", "RT", "UX", "XV")
+    }
+    return {
+        "units": {"rate": "Gb/s", "time": "ms", "resolution": 1},
+        "network": {"nodes": nodes, "links": links},
+        "rules": [
+            {"nodes": "**", "set": FACTS},
+            {"links": "**", "set": {"delay": 1}},
+        ],
+        "domains": {"wan": _domain({"te": _mesh("**", 4)} if meshed else None)},
+        "demands": {"d": {"source": "S", "destination": "T", "rate": 80}},
+        "failures": {"cut": {"links": "UV", "effect": "down"}},
+        "questions": {
+            "static": {"type": "placement", "demands": "**", "failures": "cut"},
+            "timed": {
+                "type": "loss_over_time",
+                "demands": "**",
+                "failures": "cut",
+                "horizon": 120000,
+            },
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("facts", "routed", "meshed"),
+    [
+        ({"accepted": {}}, 80, 80),
+        ({"accepted": dict.fromkeys("LMUVR", 0)}, 0, 0),
+        ({"accepted": {}, "export": "own"}, 0, 0),
+        # What V-R passes depends on what L-M passes, but not the other way round.
+        ({"accepted": {}, "inside": 60}, 60, 60),
+        # L hears the route of U over iBGP, and M between them refuses it. An LSP from
+        # L to U passes M, where a packet without one is lost.
+        ({"accepted": {"M": 0}}, 0, 80),
+    ],
+    ids=["1", "0", "own", "narrow", "0 at M"],
+)
+def test_a_split_as_is_joined_again_through_another(facts, routed, meshed):
+    for mesh, expected in (False, routed), (True, meshed):
+        model = nm.build_model(_split_plane(**facts, meshed=mesh))
+        study = _result(model)
+        assert study.status == ("ok", "ok")
+        assert study.delivered.tolist() == [
+            [min(80, facts.get("inside", 80))],
+            [expected],
+        ]
+        assert [_settled(study, case) for case in (0, 1)] == list(_runs(model))
+
+
+def test_routers_of_one_as_with_different_limits_can_send_traffic_round():
+    """L accepts the short way over U, which K and M refuse, and M goes back over L to K."""
+    document = _split_plane({"M": 0})
+    network = document["network"]
+    chain = {"A": 1, "B": 2, "C": 3}
+    network["nodes"] |= {name: {"asn": number} for name, number in chain.items()}
+    network["nodes"]["K"] = {"asn": 65001, "allowas_in": 0}
+    for pair in "KL", "KA", "AB", "BC", "CT":
+        network["links"][pair] = {"ends": list(pair), "capacity": 200}
+    del network["links"]["UV"], document["failures"]
+    for question in document["questions"].values():
+        del question["failures"]
+    model = nm.build_model(document)
+    study = _result(model)
+    assert study.status == ("failed",)
+    assert (
+        "the routers L, M send traffic for T round"
+        in study.case_outputs.failures[0].message
+    )
+    ((leaves, _),) = _runs(model)
+    assert (leaves[0, 0, "offered"], leaves[0, 0, "delivered"]) == (80, 0)
+    network["nodes"]["K"]["allowas_in"] = network["nodes"]["M"]["allowas_in"] = 1
+    model = nm.build_model(document)
+    assert [_settled(_result(model), 0)] == list(_runs(model))
+
+
+def test_a_route_refused_without_a_failure_is_named_once_for_each_cause():
+    def routes(name, **facts):
+        document = _document(*MATRIX[name][:-1], meshed=False)
+        for node, fields in facts.items():
+            document["network"]["nodes"][node] |= fields
+        return frontend.refused_routes(nm.build_model(document))
+
+    # In the crossed failure the check refuses routes too, but that is no slip.
+    assert routes("one plane AS") == routes("one site AS, 3") == ()
+    (route,) = routes("one site AS")
+    assert (route.node, route.neighbour, route.destination) == ("S", "p1S", "T")
+    assert (route.as_path, route.asn) == ((65001, 65100), 65100)
+    assert (route.occurrences, route.allowas_in, route.others) == (1, 0, 0)
+    assert route.state.tasks == ()
+    (route,) = routes("one site AS, 2")
+    assert route.as_path == (65001, 65100, 65100, 65100)
+    assert (route.occurrences, route.allowas_in) == (3, 2)
+    assert route.state.tasks == (("site-work", "nodes", "T"),)
+    # A route that is not announced is not refused.
+    assert routes("one site AS, 3", T={"asn": 65104, "ebgp_export": "own"}) == ()
+
+
+def test_a_router_inside_an_as_is_named_where_the_traffic_ends():
+    document = _split_plane({"M": 0})
+    # The two halves of the AS are apart from the start.
+    del document["network"]["links"]["UV"], document["failures"]
+    for question in document["questions"].values():
+        del question["failures"]
+    document["demands"]["near"] = {"source": "S", "destination": "R", "rate": 1}
+    (route,) = frontend.refused_routes(nm.build_model(document))
+    assert (route.node, route.neighbour, route.destination) == ("M", "U", "T")
+    assert (route.as_path, route.others) == ((65103, 65001, 65102), 1)
+    document["domains"]["wan"]["meshes"] = {"te": _mesh("**", 1)}
+    assert frontend.refused_routes(nm.build_model(document)) == ()
+
+
+@pytest.mark.parametrize(("export", "names"), [("all", [("U", "X", "T")]), ("own", [])])
+def test_a_source_that_hears_nothing_leads_to_the_router_that_refused(export, names):
+    """U refuses the route of X, so neither L nor S hears one. With `own`, X sends none."""
+    document = _split_plane(dict.fromkeys("LMUVR", 0), export)
+    del document["network"]["links"]["UV"], document["failures"]
+    for question in document["questions"].values():
+        del question["failures"]
+    model = nm.build_model(document)
+    assert _result(model).lost_path.tolist() == [[80]]
+    found = frontend.refused_routes(model)
+    assert [(one.node, one.neighbour, one.destination) for one in found] == names
+
+
+def _random(rng, meshed):
+    """A connected network of few AS numbers, so that many ASes have several parts."""
+    names = [f"r{i}" for i in range(rng.randint(4, 8))]
+    numbers = rng.randint(2, 4)
+    nodes = {
+        name: {
+            "asn": rng.randint(1, numbers),
+            "ebgp_export": rng.choice(["all", "all", "own"]),
+            "allowas_in": rng.randint(0, 3),
+        }
+        for name in names
+    }
+    pairs = [(names[rng.randrange(i)], names[i]) for i in range(1, len(names))]
+    pairs += [rng.sample(names, 2) for _ in range(rng.randint(1, len(names)))]
+    links = {
+        f"l{i}": {
+            "ends": list(pair),
+            "capacity": rng.choice([10, 20, 40, 100]),
+            "metric": rng.randint(1, 3),
+        }
+        for i, pair in enumerate(pairs)
+    }
+    demands = {}
+    for i in range(3):
+        source, destination = rng.sample(names, 2)
+        demands[f"d{i}"] = {
+            "source": source,
+            "destination": destination,
+            "rate": rng.randint(1, 25),
+            "priority": i // 2,
+        }
+    cut = {"any": 2, "links": rng.sample(sorted(links), 2), "effect": "down"}
+    if rng.random() < 0.3:
+        cut = {"nodes": rng.choice(names), "effect": "down"}
+    work = {
+        "select": {"nodes": rng.choice(names)},
+        "phases": [{"drain": "soft"}],
+        "duration": 500000,
+        "order": [],
+    }
+    static = {"type": "placement", "demands": "**"}
+    timed = {"type": "loss_over_time", "demands": "**", "horizon": 90000}
+    wan = _domain(
+        {"te": _mesh(["d0", "d1"], rng.randint(1, 3))} if meshed else None,
+        "open_r" if meshed else rng.choice(["shortest_paths", "open_r"]),
+        rng.random() < 0.8,
+        rng.randint(1, 3),
+    )
+    return {
+        "units": {"rate": "Gb/s", "time": "ms", "resolution": 1},
+        "network": {"nodes": nodes, "links": links},
+        "rules": [
+            {"nodes": "**", "set": FACTS},
+            {"links": "**", "set": {"delay": 1}},
+        ],
+        "domains": {"wan": wan},
+        "demands": demands,
+        "failures": {"cut": cut},
+        "maintenance": {"work": work},
+        "questions": {
+            "cut-static": static | {"failures": "cut"},
+            "cut-timed": timed | {"failures": "cut"},
+            "work-static": static | {"maintenance": {"work": {"any": 1}}},
+            "work-timed": timed | {"maintenance": ["work"]},
+        },
+    }
+
+
+@pytest.mark.parametrize("meshed", [False, True])
+def test_random_policies_settle_as_in_the_simulator(meshed):
+    rng, repeated, settled = random.Random(11), 0, 0
+    for _ in range(30):
+        model = nm.build_model(_random(rng, meshed))
+        plan = nm.ask(model, "cut-static").bgp
+        repeated += len(set(plan.part.values())) > len(set(plan.asn.values()))
+        for state in "cut", "work":
+            request = nm.ask(model, f"{state}-static")
+            answer = frontend.run(request, workers=1, evidence=True).studies[0]
+            if answer.status[-1] != "ok":
+                continue
+            study = _result(model, f"{state}-static")
+            *_, run = _runs(model, f"{state}-timed")
+            assert _settled(study, len(study.status) - 1) == run
+            settled += 1
+    assert repeated >= 10 and settled >= 50

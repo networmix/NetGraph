@@ -685,6 +685,24 @@ The version of the loaded NetGraph package, a string.
 
 Cases to keep, comparison groups and candidates for the largest loss.
 
+### ngraph.frontend.RefusedRoute
+
+A router that traffic comes to and that has no route on, as it refused what it heard.
+
+The best of the routes that it refused stands for all of them.
+
+**Attributes:**
+
+- `node` (str)
+- `neighbour` (str)
+- `destination` (str)
+- `as_path` (tuple[int, ...])
+- `asn` (int)
+- `occurrences` (int)
+- `allowas_in` (int)
+- `state` (netlab_model.PlanState)
+- `others` (int)
+
 ### ngraph.frontend.SelectedResult
 
 Placement with loads by study and local case number, in scope, link and direction order.
@@ -713,6 +731,15 @@ the measured load of older traffic beside the meshes.
 As in an IGP, a link counts only if both of its directions are known. An offer of
 zero gets tunnels too, and an offer whose tail cannot be reached gets none. LSPs
 of one offer that take the same path are returned as one tunnel with their numbers.
+
+### ngraph.frontend.refused_routes
+
+`refused_routes(model: netlab_model.Model) -> tuple[ngraph.frontend._refused_routes.RefusedRoute, ...]`
+
+One route for each AS number and limit that leave a demand without a way.
+
+This reads the questions over BGP with nothing failed, those of a maintenance state in
+that state. A question that the model cannot ask yet is left out.
 
 ### ngraph.frontend.run
 

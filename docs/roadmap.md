@@ -75,6 +75,11 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
   after testing the installed program and final delivery for each mode. Recorded-table
   replay needs final directed loads published separately for each demand leaf, and
   pinned split supports need final delivery and carried units per route from Core.
+- **The refused BGP route behind each loss**: `refused_routes` reads a model without failures. For a failure case the
+  answer has only `lost_path`, which does not tell a missing link from a route that a router refused because of its own
+  AS number. `_Settled` in `ngraph/frontend/_refused_routes.py` already finds the route for one state. A record for each
+  case needs a place in the answer of NetLab-Model, and one for each time the same reading from NetLab-Sim. Worth doing
+  when a study with a limit on `allowas_in` has to explain losses after failures.
 - **Delay verdicts with an uncertain count**: A question can be refused even when every feasible reading
   gives the same verdict. If 95 units arrive at 3 ms and a further four can contribute zero to two within
   5 ms, between 95 and 97 of 99 are within 5 ms. The 95% bound always holds, but is refused today.

@@ -63,16 +63,8 @@ class BgpCase(Case):
     drops: tuple[DirectedLink, ...] = ()
 
 
-def _conditions(request, bound, study, *, reference: Case = _BASE_CASE):
-    """Report the plan, delivery and excusable failure nodes for every case."""
-    topology = bound._topology
-    network = bound.network
-    nodes, wires = _Edges(bound, request).case_rows
-    failures = study.cases
-    state = request.states[study.state]
-
-    def rows(relation, case):
-        return tuple(map(int, relation.targets_at(case)))
+def _located(nodes, wires):
+    """Read Model rows of nodes, links and directions as positions in the network."""
 
     def node_ids(values):
         return tuple(sorted({nodes[row] for row in values if row in nodes}))
@@ -87,7 +79,13 @@ def _conditions(request, bound, study, *, reference: Case = _BASE_CASE):
             if wire in wires
         )
 
-    base = Case(
+    return node_ids, wire_ids, directions
+
+
+def state_case(state, nodes, wires, reference: Case = _BASE_CASE) -> Case:
+    """What a maintenance state does to the network before any failure."""
+    node_ids, wire_ids, directions = _located(nodes, wires)
+    return Case(
         nodes=tuple(sorted(set(reference.nodes).union(node_ids(state.exclude.nodes)))),
         links=tuple(sorted(set(reference.links).union(wire_ids(state.exclude.links)))),
         edges=(*reference.edges, *directions(state.exclude.edges)),
@@ -105,6 +103,21 @@ def _conditions(request, bound, study, *, reference: Case = _BASE_CASE):
             nodes[row]: metric for row, metric in state.prefix_metric if row in nodes
         },
     )
+
+
+def _conditions(request, bound, study, *, reference: Case = _BASE_CASE):
+    """Report the plan, delivery and excusable failure nodes for every case."""
+    topology = bound._topology
+    network = bound.network
+    nodes, wires = _Edges(bound, request).case_rows
+    failures = study.cases
+    state = request.states[study.state]
+
+    def rows(relation, case):
+        return tuple(map(int, relation.targets_at(case)))
+
+    node_ids, wire_ids, directions = _located(nodes, wires)
+    base = state_case(state, nodes, wires, reference)
     for case in range(len(failures.causes)):
         down = node_ids(rows(failures.nodes, case))
         caps = {}

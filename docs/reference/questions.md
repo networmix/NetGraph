@@ -401,9 +401,22 @@ two ASes in opposite order. The state then depends on earlier failures, also in
 the healthy network. Such a case fails with a message that names the meshes and
 the ASes, and so does one whose losses on full links do not settle. Several
 backbone planes come to such a case only through a site that carries traffic from
-one plane to another, which `ebgp_export: own` on the sites rules out. The other
-cases have their results, but a question whose limit needs the failed case has no
-verdict. `cost`, `min_cut` and `plan` are marked
+one plane to another, which `ebgp_export: own` on the sites rules out. If an AS
+has several parts that only other ASes join, the message also names a router of
+the part. The other cases have their results, but a question whose limit needs
+the failed case has no verdict.
+
+A case also fails if the routers of one AS send traffic round in a loop, which
+they can do if their `allowas_in` differs. The message names these routers. A
+time question gives the loss.
+
+`frontend.refused_routes(model)` finds the routers that a demand needs and that
+have no route on because the AS paths they hear contain their own AS number more
+than `allowas_in` times. It reads the BGP questions of a model without their
+failures, static ones also in each maintenance state, and returns one
+`RefusedRoute` for each AS number and limit. NetLab shows them as warnings.
+
+`cost`, `min_cut` and `plan` are marked
 `inapplicable`, and `forwarding`, `delay_distribution` and `cost_distribution`
 are refused. NetLab-Model's [settled
 BGP](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#settled-bgp)
