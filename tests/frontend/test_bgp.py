@@ -447,6 +447,36 @@ def test_no_answer_where_the_outcome_depends_on_earlier_failures(
         assert set(result.studies[0].status) == {"failed"}
 
 
+@pytest.mark.parametrize("export", ["all", "own"])
+def test_planes_joined_only_by_a_site_have_an_answer_if_it_carries_no_transit(export):
+    doc = _planes()
+    # Plane 0 has lost B, plane 1 has lost A and plane 2 is down.
+    links = {link: {"links": link} for link in ("b0", "a1")}
+    plane = {router: {"nodes": router} for router in ("a2", "b2", "c2")}
+    together = {"weight": 1, "failures": [*links, *plane]}
+    doc["failures"] = {**links, **plane, "out": {"modes": [together]}}
+    doc["demands"]["back"] = {
+        "source": "B",
+        "destination": "A",
+        "rate": 48,
+        "priority": 2,
+    }
+    doc["domains"]["wan"]["meshes"]["low"]["demands"] = ["low", "back"]
+    doc["rules"].append({"nodes": ["A", "B", "C"], "set": {"ebgp_export": export}})
+    model = nm.build_model(doc)
+    if export == "all":
+        # Traffic crosses planes 0 and 1 through C, each way in another order.
+        request = nm.ask(model, "static")
+        result = frontend.run(request, workers=1, evidence=True)
+        assert result.studies[0].status == ("ok", "failed")
+        return
+    study = _result(model)
+    assert study.status == ("ok", "ok")
+    assert study.delivered[1].tolist() == [0, 0, 0, 0]
+    assert study.leaf_amounts["lost_path"][1].tolist() == [24, 36, 48, 48]
+    assert [_settled(study, i) for i in range(2)] == list(_runs(model))
+
+
 def test_the_outcome_is_known_where_no_loss_comes_back():
     (rates, middle, around, _), *_ = _NARROW
     doc = _narrow(rates, middle, around)
