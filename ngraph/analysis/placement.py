@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
-from functools import cached_property, partial
+from functools import cached_property, lru_cache, partial
 from itertools import groupby
 from typing import TYPE_CHECKING, NamedTuple, cast
 
@@ -327,6 +327,23 @@ def _run_options(outputs, workers):
     return resolve_workers(checked_workers(workers))
 
 
+def _placement_workers(prepared: Prepared, roster: Roster, budget: int) -> int:
+    # In _compute_case a priority without admission control or meshes builds,
+    # evaluates and removes a native policy per leaf. Each short call releases
+    # the GIL. Keep those loops together when they are the only work in a case.
+    # A custom case solver and whole-priority calls can use the full budget.
+    if (
+        budget > 1
+        and prepared._case_solver is None
+        and all(
+            row.forwarding.admission == "none" and not isinstance(row.forwarding, Mesh)
+            for row in roster.leaves
+        )
+    ):
+        return 1
+    return budget
+
+
 def _check_delay_column(prepared: Prepared, requested: bool) -> None:
     if requested and prepared.network.link_delay is None:
         raise InputError(
@@ -334,7 +351,50 @@ def _check_delay_column(prepared: Prepared, requested: bool) -> None:
         )
 
 
-def _describe(prepared, roster, scale, reference, accounting):
+class _PriorityOrder(NamedTuple):
+    priorities: tuple[int, ...]
+    groups: tuple[tuple[int, ...], ...]
+    rank: tuple[int, ...]
+    scopes: tuple[ForwardingModel | Mesh, ...]
+    scope_of: tuple[int, ...]
+
+
+class _ScaleRosters(_SearchRosters):
+    """One search across cases, with fixed parent rates and quantum."""
+
+    def __init__(self, prepared: Prepared, roster: Roster):
+        super().__init__(prepared, roster)
+        # Bound both the number of scales and the total retained rows. A large
+        # expansion can bypass the cache. Only successful calls are retained.
+        rows = len(roster._demands) + sum(
+            1 + len(a.discards) for a in roster.accounting
+        )
+        self.expand = lru_cache(maxsize=min(32, 65536 // max(1, rows)))(
+            partial(scaled_expansion, roster, q=prepared.q)
+        )
+
+    @cached_property
+    def order(self):
+        # Binding to a different graph preserves the physical plans and their
+        # row order. Compute this lazily, after the first expansion and binding.
+        return _priority_order(self.roster)
+
+
+def _describe(
+    prepared,
+    roster,
+    scale,
+    reference,
+    accounting,
+    *,
+    order: _PriorityOrder | None = None,
+):
+    if order is None:
+        order = _priority_order(roster)
+    return _Roster(prepared, roster, scale, reference, accounting, *order)
+
+
+def _priority_order(roster) -> _PriorityOrder:
     rows = roster.leaves
     ranks = sorted(
         range(len(rows)), key=lambda i: (address_order(rows[i].demand), rows[i].branch)
@@ -371,12 +431,7 @@ def _describe(prepared, roster, scale, reference, accounting):
         if forwarding not in scopes:
             scopes.append(forwarding)
         scope_of.append(scopes.index(forwarding))
-    return _Roster(
-        prepared,
-        roster,
-        scale,
-        reference,
-        accounting,
+    return _PriorityOrder(
         tuple(priorities),
         tuple(groups),
         tuple(rank),
@@ -443,9 +498,10 @@ def _place(
     Pass one `case_offers` to all calls that place the same query, so that they
     share graphs and the paths laid for the forecast.
     """
-    workers = _run_options(outputs, workers)
+    budget = _run_options(outputs, workers)
     check_case_sequence(cases)
     roster = query_roster(prepared, query.demands)
+    workers = _placement_workers(prepared, roster, budget)
     _check_delay_column(
         prepared, outputs.delay_distribution or delay_groups is not None
     )
@@ -458,10 +514,11 @@ def _place(
                     True,
                 )
     try:
-        amounts, accounting = scaled_expansion(roster, query.scale, prepared.q)
         if search_rosters is None:
+            amounts, accounting = scaled_expansion(roster, query.scale, prepared.q)
             topology = roster_topology(prepared, roster, query.scale)
         else:
+            amounts, accounting = search_rosters.expand(query.scale)
             roster = search_rosters.at_scale(query.scale)
             topology = roster._topology
             assert topology is not None
@@ -479,6 +536,7 @@ def _place(
         query.scale,
         tuple(amounts[row.id] for row in roster._demands),
         accounting,
+        order=None if search_rosters is None else search_rosters.order,
     )
     if taken is not None:
         work = replace(work, taken=taken)
@@ -547,7 +605,7 @@ def _place(
         )
         return publish(
             work,
-            workers,
+            budget,
             outputs,
             tuple(job.record.pattern for job in jobs),
             evaluated(executor),

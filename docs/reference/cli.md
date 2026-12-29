@@ -71,7 +71,10 @@ delay limit alone could be checked.
 
 ## Diagnostics and exit status
 
-`--workers N` sets the number of worker threads, by default the CPU count.
+`--workers N` limits case processing to at most N threads. The default limit is
+the CPU count. NetGraph can use fewer threads. For example, when all priorities
+make short native calls per demand, one thread avoids repeated handoffs of the
+Python interpreter lock.
 `--profile time` reports for each question the elapsed time, the CPU time of
 the process and the functions that took most time in the main thread.
 `--profile memory` also reports the peak memory that Python traced. `-v` or

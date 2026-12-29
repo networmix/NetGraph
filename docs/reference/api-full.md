@@ -747,9 +747,11 @@ that state. A question that the model cannot ask yet is left out.
 
 Compute a request from `netlab_model.ask` for `netlab_model.attach`.
 
-`workers` is the number of threads that compute cases in parallel, and
-`None` uses the CPU count. A controller failure batch uses at most eight
-threads within this budget. `outputs` selects extra readings. With
+`workers` limits the number of threads that compute cases in parallel.
+`None` sets the limit to the CPU count. Within this budget a controller
+failure batch uses at most eight threads. When all priorities use short
+native calls per demand, one thread computes the cases to avoid repeated
+handoffs of the Python interpreter lock. `outputs` selects extra readings. With
 `evidence=True` the result keeps the data that
 `netlab_model.project_answers` needs to write an answers document, which
 cannot contain installed forwarding.

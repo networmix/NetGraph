@@ -13,6 +13,7 @@ from ngraph.analysis.units import (
     capacity_units,
     required_units,
     split_units,
+    validate_resolution,
 )
 
 
@@ -96,6 +97,22 @@ def test_resolution_domain_and_settings_immutability():
     with pytest.raises(FrozenInstanceError):
         settings.precision = 0.2
     assert UnitsSettings(precision=0.2).precision == 0.2
+
+
+def test_resolution_membership_is_exact_before_conversion_to_float():
+    for exponent in range(-32, 33):
+        q = Fraction(2) ** exponent
+        assert validate_resolution(q) == q
+        nearby = q + Fraction(1, 2**100)
+        assert float(nearby) == q
+        with pytest.raises(InputError, match="power of two") as error:
+            validate_resolution(nearby, ("units", "q"))
+        assert error.value.path == ("units", "q")
+
+    class Unhashable(Fraction):
+        __hash__ = None
+
+    assert validate_resolution(Unhashable(1, 8)) == 0.125
 
 
 def test_scaled_and_unscaled_native_range_have_controls():

@@ -23,7 +23,7 @@ from ngraph.analysis.cases import (
     check_case_sequence,
     resolve_cases,
 )
-from ngraph.analysis.demands import _SearchRosters, query_roster, roster_reference
+from ngraph.analysis.demands import query_roster, roster_reference
 from ngraph.analysis.flow_results import Outputs, PlacementAnalysis
 from ngraph.analysis.next_hops import check_next_hops, roster_flows
 from ngraph.analysis.placement import (
@@ -34,6 +34,8 @@ from ngraph.analysis.placement import (
     _excused_leaves,
     _place,
     _placement_cases,
+    _placement_workers,
+    _ScaleRosters,
 )
 from ngraph.analysis.workers import checked_workers, resolve_workers, schedule_cases
 from ngraph.model.demand import PinnedDAG, PinnedRoutes, ShortestPaths
@@ -101,8 +103,10 @@ def _run_searches(
     if not jobs:
         return ()
     check_next_hops(topology, jobs, roster_flows(roster))
-    workers = resolve_workers(checked_workers(workers))
-    search_rosters = _SearchRosters(prepared, roster)
+    workers = _placement_workers(
+        prepared, roster, resolve_workers(checked_workers(workers))
+    )
+    search_rosters = _ScaleRosters(prepared, roster)
     step = Fraction(resolution)
     last = None if up_to is None else int(Fraction(up_to) / step)
     healthy_cuts = _capacity_cuts(topology, roster)
@@ -334,7 +338,7 @@ def _search(
     *,
     delivery: Case | None,
     monotone: bool,
-    search_rosters: _SearchRosters,
+    search_rosters: _ScaleRosters,
 ) -> MaxScaleAnalysis:
     # Loads come with each trial, so that they need no other placement.
     probed = Outputs(loads=outputs.loads)

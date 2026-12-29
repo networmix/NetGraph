@@ -8,7 +8,7 @@ from typing import Literal, TypeVar
 from ngraph.utils.values import integer
 
 Workers = int | Literal["auto"]
-"""A number of worker threads: a positive integer, or ``"auto"`` for the CPU count."""
+"""An upper bound on worker threads: a positive integer, or ``"auto"`` for the CPU count."""
 
 
 def checked_workers(workers: object) -> Workers:

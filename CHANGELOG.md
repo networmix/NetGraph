@@ -9,6 +9,12 @@ Placement questions can cover uncertain demand. A controller now lays the LSPs o
 
 ### Changed
 
+- `workers` and `--workers` set an upper bound, including when you give a
+  number. The default limit is still the CPU count. Compared with 0.29, placement and
+  maximum scale can run cases in one thread when every priority makes short
+  native calls per demand. This saves time passing the Python interpreter lock
+  between threads. Controller failure batches use at most eight threads.
+
 - For eligible BGP controller meshes with measured traffic, NetGraph lays
   paths for several autonomous systems in a single call per round. It can reuse
   a local layout while the network and controller inputs stay the same.

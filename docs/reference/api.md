@@ -42,7 +42,7 @@ their rates.
 
 | Keyword | Default | Use |
 | --- | --- | --- |
-| `workers` | `None` | Number of threads that compute cases in parallel. `None` uses the CPU count. |
+| `workers` | `None` | Maximum threads for cases. `None` sets the limit to the CPU count. NetGraph may use fewer, including one for repeated short native calls per demand. |
 | [`outputs`](api-full.md#ngraphoutputs) | `Outputs()` | Extra readings, for example `Outputs(edge_flows=True)`. |
 | `evidence` | `False` | `True` keeps the data needed to [publish the answers](questions.md#publish-from-python). |
 

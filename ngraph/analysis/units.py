@@ -32,6 +32,7 @@ _InputKind: TypeAlias = Literal[
     "capacity", "demand", "offer", "design", "min_unreserved"
 ]
 RESOLUTIONS = tuple(2.0**exponent for exponent in range(32, -33, -1))
+_RESOLUTION_SET = frozenset(RESOLUTIONS)
 
 
 @dataclass(frozen=True)
@@ -58,7 +59,10 @@ class UnitsSettings:
 
 def validate_resolution(q: Number, path: InputPath = ("resolution",)) -> float:
     value = physical_amount(q, path, positive=True)
-    if value not in RESOLUTIONS:
+    # Avoid comparing an exact Fraction with every float for each offer.
+    # A Fraction subclass accepted by physical_amount may be unhashable.
+    allowed = _RESOLUTION_SET if type(value) in (float, int, Fraction) else RESOLUTIONS
+    if value not in allowed:
         raise InputError(path, "expected a power of two from 2^-32 through 2^32", q)
     return float(value)
 
