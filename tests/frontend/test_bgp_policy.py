@@ -311,6 +311,64 @@ def test_a_work_that_takes_a_link_down_can_divide_an_as(kind):
     assert route.state.tasks[0][:3] == ("work", "links", "UV")
 
 
+def _triangle(capacity, limit=0, meshed=False):
+    """S and T are one AS, and P joins them beside their own link."""
+    asn = {"S": 65100, "T": 65100, "P": 65001}
+    nodes = {name: {"asn": number, "allowas_in": limit} for name, number in asn.items()}
+    links = {pair: {"ends": list(pair), "capacity": 100} for pair in ("SP", "PT", "ST")}
+    links["ST"]["capacity"] = capacity
+    meshes = {"te": _mesh("**", 1)} if meshed else None
+    return {
+        "units": {"rate": "Gb/s", "time": "ms", "resolution": 1},
+        "network": {"nodes": nodes, "links": links},
+        "rules": [
+            {"nodes": "**", "set": FACTS},
+            {"links": "**", "set": {"delay": 1}},
+        ],
+        "domains": {"wan": _domain(meshes, igp="shortest_paths")},
+        "demands": {"d": {"source": "S", "destination": "T", "rate": 8}},
+        "questions": {
+            "static": {"type": "placement", "demands": "d"},
+            "timed": {"type": "loss_over_time", "demands": "d", "horizon": 90000},
+        },
+    }
+
+
+@pytest.mark.parametrize("meshed", [False, True])
+@pytest.mark.parametrize(
+    ("capacity", "limit", "delivered"), [(100, 0, 8), (0, 0, 0), (0, 1, 8)]
+)
+def test_a_link_without_capacity_does_not_join_an_as(
+    capacity, limit, delivered, meshed
+):
+    model = nm.build_model(_triangle(capacity, limit, meshed))
+    study = _result(model)
+    assert study.delivered.tolist() == [[delivered]]
+    assert [_settled(study, 0)] == list(_runs(model))
+    # The numbers, the plan and the routes agree about the parts of the AS.
+    request = nm.ask(model, "static")
+    s, t = (model.nodes.addresses.index(name) for name in "ST")
+    routes = _refused_routes._Settled(
+        _refused_routes.Wiring(request), nm.PlanState(), nm.CaseRows()
+    ).routes
+    whole = capacity > 0
+    assert (request.bgp.part[s] == request.bgp.part[t]) == whole
+    assert (t in routes.internal.get(s, {})) == whole
+    assert nm.divided_systems(model) == (frozenset() if whole else {65100})
+    found = [(one.node, one.as_path) for one in frontend.refused_routes(model)]
+    assert found == ([] if delivered else [("S", (65001, 65100))])
+
+
+def test_no_lsp_is_expected_over_a_link_without_capacity():
+    """S and T would be the ends of LSPs, and no head may switch over by itself."""
+    document = _triangle(0, limit=1, meshed=True)
+    document["rules"][0] = {"nodes": "**", "set": FACTS | {"switchover": True}}
+    assert len(list(_runs(nm.build_model(document)))) == 1
+    document["network"]["links"]["ST"]["capacity"] = 100
+    with pytest.raises(nm.Refused, match="switchover: true at the head of a mesh"):
+        list(_runs(nm.build_model(document)))
+
+
 def test_a_demand_without_traffic_needs_no_route():
     document = _document(*MATRIX["one site AS"][:-1], meshed=False)
     assert _only(document, "plane-static")
