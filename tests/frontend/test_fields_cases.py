@@ -535,7 +535,6 @@ def _given_answer(model: Model, question: str, supplied: object) -> Answer:
             scalar=Fraction(str(supplied)),
             request=fit,
             view_digest=view_digest(model),
-            document_digest="sha256:" + sha256(write_model(model).encode()).hexdigest(),
         )
     request = ask(model, question)
     return attach(model, request, frontend.run(request))
