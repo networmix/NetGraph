@@ -42,7 +42,7 @@ from ngraph.results import PoolHead, Termination
 from ngraph.utils.values import as_fraction
 
 if TYPE_CHECKING:
-    from netlab_model import ForwardingFailure
+    from netlab_model import DeliveredByPathDelay, ForwardingFailure
 
     from ngraph.analysis.meshes import MeshDelivery, WholeDelivery
     from ngraph.analysis.placement import Forwarding
@@ -185,7 +185,7 @@ def _plan(topology, plan, spec, demand, program):
     )
 
 
-def _cells(shape):
+def _cells(shape: tuple[int, ...]) -> NDArray[np.object_]:
     result = np.empty(shape, dtype=object)
     result.fill(Unavailable("failed"))
     return result
@@ -616,9 +616,10 @@ def _publish(
                         continue
                     histogram = cells.get("delay_distribution")
                     if histogram is not None:
+                        distribution: DeliveredByPathDelay = histogram[at]
                         within = sum(
                             entry.delivered_units
-                            for entry in histogram[at].bins
+                            for entry in distribution.bins
                             if entry.delay <= limit
                         )
                     else:
