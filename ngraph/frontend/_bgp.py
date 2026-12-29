@@ -22,7 +22,7 @@ from ngraph.analysis.units import UnitsSettings
 from ngraph.frontend._bgp_history import parts_with_a_way_back
 from ngraph.frontend._bgp_sharing import Row, Sharing, SharingDidNotSettle
 from ngraph.frontend._controller import _ControllerFailure, _paths, _programs
-from ngraph.frontend._lsp_cases import ControllerBatch
+from ngraph.frontend._placement_cases import ControllerBatch
 from ngraph.frontend._placement_reader import BgpCase, _capacity_grid
 from ngraph.model._typed_network import DirectedLink, Network, RoutingDomain
 from ngraph.model.demand import Demand, Flow, Mesh
