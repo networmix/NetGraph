@@ -1,0 +1,52 @@
+units: {rate: Gb/s, resolution: 0.5}
+network:
+  nodes:
+    n0: {}
+    n1: {}
+    n2: {}
+    n3: {}
+    n4: {}
+    n5: {}
+  links:
+    l0: {ends: [n0, n1], capacity: 400, metric: 1}
+    l1: {ends: [n1, n2], capacity: 400, metric: 1}
+    l2: {ends: [n2, n3], capacity: 100, metric: 1}
+    l3: {ends: [n3, n4], capacity: 400, metric: 1}
+    l4: {ends: [n4, n5], capacity: 400, metric: 1}
+    l5: {ends: [n5, n0], capacity: 400, metric: 1}
+    l6: {ends: [n0, n5], capacity: 400, metric: 1}
+    l7: {ends: [n5, n2], capacity: 400, metric: 1}
+    l8: {ends: [n3, n1], capacity: 100, metric: 1}
+    l9: {ends: [n3, n1], capacity: 400, metric: 1}
+    l10: {ends: [n2, n4], capacity: 400, metric: 1}
+    l11: {ends: [n1, n2], capacity: 400, metric: 1}
+    l12: {ends: [n2, n4], capacity: 400, metric: 1}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  d0: {source: n4, destination: n0, rate: 13.92, priority: 0}
+  d1: {source: n3, destination: n0, rate: 3.35, priority: 0}
+  d2: {source: n5, destination: n2, rate: 14.46, priority: 0}
+  d3: {source: n4, destination: n3, rate: 18.58, priority: 0}
+  d4: {source: n1, destination: n3, rate: 10.64, priority: 0}
+  d5: {source: n2, destination: n1, rate: 13.85, priority: 0}
+  d6: {source: n5, destination: n2, rate: 21.85, priority: 0}
+  d7: {source: n1, destination: n2, rate: 16.93, priority: 0}
+  d8: {source: n0, destination: n5, rate: 7.37, priority: 0}
+  d9: {source: n1, destination: n2, rate: 10.27, priority: 0}
+  d10: {source: n2, destination: n4, rate: 9.92, priority: 0}
+  d11: {source: n1, destination: n4, rate: 12.12, priority: 0}
+  d12: {source: n5, destination: n1, rate: 10.73, priority: 0}
+  d13: {source: n1, destination: n5, rate: 9.15, priority: 0}
+  d14: {source: n1, destination: n2, rate: 8.38, priority: 0}
+  d15: {source: n4, destination: n3, rate: 6.11, priority: 0}
+  d16: {source: n2, destination: n1, rate: 19.01, priority: 0}
+  d17: {source: n1, destination: n2, rate: 9.56, priority: 0}
+  d18: {source: n3, destination: n0, rate: 17.25, priority: 0}
+  d19: {source: n0, destination: n3, rate: 15.18, priority: 0}
+  d20: {source: n2, destination: n4, rate: 19.69, priority: 0}
+  d21: {source: n0, destination: n5, rate: 12.53, priority: 0}
+failures:
+  nod: {any: 1, nodes: [n2]}
+questions:
+  z: {type: max_scale, resolution: 0.01, demands: '**', failures: nod}

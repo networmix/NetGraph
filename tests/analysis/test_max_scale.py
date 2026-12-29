@@ -474,3 +474,74 @@ def test_ecmp_probe_preserves_complete_history_loads_and_next_refusal():
         np.testing.assert_array_equal(
             result.best.outputs.scope_loads, baseline.best.outputs.scope_loads
         )
+
+
+def _two_priorities():
+    # The first parallel edge gets a remainder separately from each demand.
+    network = Network(
+        ("s", "a", "b", "t"), (0, 1, 1, 2), (1, 2, 2, 3), (100, 7, 100, 100), (1,) * 4
+    )
+    policy = ng.ForwardingModel(ng.ShortestPaths(), admission="none")
+    rows = tuple(
+        Demand(name, 1, ng.Flow((0,), (3,)), policy, priority=i)
+        for i, name in enumerate(("first", "second"))
+    )
+    return prepare(network, units=ONE, demands={"d": rows})
+
+
+def test_full_load_bound_respects_each_remainder_priority_and_case():
+    cases = (
+        ng.Case(),
+        ng.Case(capacities={ng.DirectedLink(2, 1): 3}),
+        ng.Case(capacities={1: 0}),
+        ng.Case(links=(1, 2)),
+    )
+    graph = _two_priorities()
+    results = run_scale(QUERY, graph, cases=cases, resolution=1)
+    assert [r.scale for r in results] == [6, 3, 50, None]
+    for result in results:
+        k = result.scale or 0
+        assert result.bound == k + 1
+        assert [(p.scale, p.outcome) for p in result.history] == (
+            [(k + 1, "infeasible")] + ([(k, "feasible")] if k else [])
+        )
+    for limit in (4, 6, 9):
+        (answer,) = run_scale(QUERY, graph, resolution=1, up_to=limit)
+        assert answer.scale == min(6, limit)
+        assert all(p.scale <= limit for p in answer.history)
+        assert answer.stop_reason == ("up_to" if limit <= 6 else "resolution")
+
+
+@pytest.mark.parametrize("guess", [0, 3, 9, 10**50])
+def test_unconfirmed_ecmp_hint_restores_the_original_search(guess):
+    graph = _two_priorities()
+    with patch.object(max_scale, "ecmp_scale_hint", return_value=None):
+        (base,) = run_scale(QUERY, graph, resolution=1)
+    with patch.object(max_scale, "ecmp_scale_hint", return_value=guess) as hint:
+        (answer,) = run_scale(QUERY, graph, resolution=1)
+    hint.assert_called_once()
+    assert answer.history == base.history
+    assert answer.scale == base.scale == 6
+    assert answer.best_probe == base.best_probe
+    assert answer.bound == base.bound
+    assert answer.best.scale == answer.scale
+
+
+def test_ecmp_bound_can_cross_a_plateau_of_equal_loads():
+    (result,) = run_scale(QUERY, _two_priorities(), resolution=F(1, 100))
+    assert result.scale == 6 and result.bound == F(601, 100)
+    assert len(result.history) == 2
+
+
+def test_excused_ecmp_offer_can_still_limit_the_numeric_range():
+    network = Network(("s", "a", "t"), (0, 1), (1, 2), (100, 100), (1, 1))
+    policy = ng.ForwardingModel(ng.ShortestPaths(), admission="none")
+    rows = (
+        Demand("live", 1, AB, policy),
+        Demand("excused", 2**60, ng.Flow((1,), (2,)), policy),
+    )
+    graph = prepare(network, units=ONE, demands={"d": rows})
+    (answer,) = run_scale(QUERY, graph, cases=(ng.Case(nodes=(2,)),), resolution=1)
+    assert answer.scale == 3 and answer.bound is None
+    assert answer.stop_reason == "offer_range"
+    assert any(p.scale == 4 and p.outcome == "range" for p in answer.history)

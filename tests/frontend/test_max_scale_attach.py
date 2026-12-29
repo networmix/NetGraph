@@ -4,6 +4,7 @@ from dataclasses import replace
 from fractions import Fraction
 from importlib.metadata import version
 from math import ceil
+from pathlib import Path
 
 import pytest
 from netlab_model import (
@@ -13,6 +14,7 @@ from netlab_model import (
     build_model,
     cause_labels,
     project_answers,
+    read_model,
 )
 
 import ngraph as ng
@@ -581,3 +583,27 @@ def test_all_unbounded_cases_need_a_written_upper_limit(tmp_path):
     assert all(
         value.stop_reason == "up_to" and value.bound is None for value in result.native
     )
+
+
+@pytest.mark.parametrize(
+    "seed,indices",
+    [(2027, (526,)), (3013, (521, 521)), (1015, (326,)), (1032, (142, 157, 130))],
+)
+def test_ecmp_failed_endpoints_no_longer_exhaust_the_search(seed, indices):
+    # Seven node failures formerly reached 1024 probes. Keep the original
+    # network and offers, and only the failing cases plus the intact network.
+    model = read_model(Path(__file__).parent / "fixtures" / f"scale-{seed}.yaml")
+    request = ask(model, "z")
+    result = frontend.run(
+        request, workers=1, evidence=True, outputs=ng.Outputs(loads=True)
+    )
+    attach(model, request, result)
+    for search, index in zip(result.native[1:], indices, strict=True):
+        assert search.failure is None
+        assert search.scale == Fraction(index, 100)
+        assert search.bound == Fraction(index + 1, 100)
+        assert [(p.scale, p.outcome) for p in search.history] == [
+            (search.bound, "infeasible"),
+            (search.scale, "feasible"),
+        ]
+        assert search.best_probe == 1 and search.best.scale == search.scale
