@@ -797,9 +797,9 @@ def placement_result(
                         for members in scope_positions
                     )
                     if case_evidence is not None:
-                        case_evidence[i] = replace(
-                            case_evidence[i], scope_totals=scope_totals
-                        )
+                        entry = case_evidence[i]
+                        assert entry is not None
+                        case_evidence[i] = replace(entry, scope_totals=scope_totals)
                     if selected is not None:
                         loss = sum(a - b for a, b, _, _ in scope_totals)
                         if selected.considers(study_index, i, offset + i, loss):

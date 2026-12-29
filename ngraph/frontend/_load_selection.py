@@ -26,7 +26,9 @@ class LoadSelection(NamedTuple):
 class SelectedResult(nm.Result[nm.ResultStudy]):
     """Placement with loads by study and local case number, in scope, link and direction order."""
 
-    selected_loads: tuple[Mapping[int, NDArray[np.int64]], ...] = field(kw_only=True)
+    selected_loads: tuple[Mapping[int, NDArray[np.int64]], ...] = field(
+        default=(), kw_only=True
+    )
 
 
 def _entry(value, column, case):
