@@ -162,6 +162,9 @@ def _run_searches(
             raise error.located(offset=position) from error
         except _PlacementDelayRefusal as error:
             raise error.located(offset=position) from error
+        except InputError as error:
+            error._case_position = (None, position)
+            raise
 
     if down_nodes is None:
         down_nodes = tuple(job.record.pattern.nodes for job in jobs)

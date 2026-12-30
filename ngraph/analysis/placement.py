@@ -973,7 +973,15 @@ def _entries(roster, topology, mask, job, marks):
     return tuple(entries), caps
 
 
-def _compute_case(
+def _compute_case(work, roster, topology, job, **options):
+    try:
+        return _compute(work, roster, topology, job, **options)
+    except InputError as error:
+        error._case_position = (None, int(job.record.id.removeprefix("case-")))
+        raise
+
+
+def _compute(
     work,
     roster,
     topology,
@@ -1660,6 +1668,14 @@ def _contended_tails(topology, rows, replays):
 
 
 def _replay_case(installed, job, outputs):
+    try:
+        return _replay(installed, job, outputs)
+    except InputError as error:
+        error._case_position = (None, int(job.record.id.removeprefix("case-")))
+        raise
+
+
+def _replay(installed, job, outputs):
     topology = installed._topology
     work = installed._work
     mask, available = _placement_replay_target(installed, job)

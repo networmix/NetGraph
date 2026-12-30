@@ -41,7 +41,7 @@ from ngraph.analysis._table_replay import (
     deliver,
 )
 from ngraph.analysis.units import _capacity_units
-from ngraph.frontend._capacity_refusal import reduced_capacity_refusal
+from ngraph.frontend._capacity_refusal import case_refusal, reduced_capacity_refusal
 from ngraph.frontend._placement_reader import _unsupported_delay, load_rank
 from ngraph.model._typed_network import _read_only
 from ngraph.results import UnitsReport
@@ -449,12 +449,17 @@ def replay(
             scope_loads,
         )
 
-    def study_result(study, cases):
+    def study_result(study_index, study, cases):
         computed = []
-        for item, causes in zip(cases, study.cases.causes, strict=True):
+        for case, (item, causes) in enumerate(
+            zip(cases, study.cases.causes, strict=True)
+        ):
             # A counted results declaration states several tables; name the one replayed.
             with item.table.selected():
-                computed.append(evaluate(item, causes, study.state))
+                try:
+                    computed.append(evaluate(item, causes, study.state))
+                except Refused as error:
+                    raise case_refusal(request, study_index, case, error) from error
 
         def amount(name: str):
             return _counts(tuple(value[0].demand[name] for value in computed))
@@ -513,7 +518,9 @@ def replay(
         request.token,
         q,
         tuple(
-            study_result(study, cases)
-            for study, cases in zip(request.studies, request.replays, strict=True)
+            study_result(study_index, study, cases)
+            for study_index, (study, cases) in enumerate(
+                zip(request.studies, request.replays, strict=True)
+            )
         ),
     )

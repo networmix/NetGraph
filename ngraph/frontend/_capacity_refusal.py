@@ -1,6 +1,7 @@
 """Locate sub-quantum capacity refusals in the model that supplied them."""
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from fractions import Fraction
 from typing import cast
 
@@ -20,6 +21,49 @@ from ngraph._errors import _MissingWeightRefusal, _SubQuantumCapacityError
 from ngraph.analysis.units import RESOLUTIONS
 from ngraph.model._typed_network import DirectedLink
 from ngraph.utils.values import Number, as_fraction
+
+
+def case_refusal(
+    request: Request,
+    study_index: int,
+    case: int,
+    refusal: Refused,
+    *,
+    located: bool = False,
+) -> Refused:
+    """Keep the original issue and add the request's case and authored cause."""
+    causes = request.studies[study_index].cases.causes[case]
+    if request.base is not None:
+        inherited = (cause for fault in request.base.causes for cause in fault.causes)
+        causes = tuple(dict.fromkeys((*inherited, *causes)))
+    detail = ", ".join(
+        f"{effect} {element!r} in failure {name!r}"
+        for (effect, _), (name, element) in zip(
+            causes, cause_labels(request.model, causes), strict=True
+        )
+    )
+    question = f"question {request.question!r}"
+    where = f"{question}, study {study_index}, case {case}"
+    if detail:
+        where += f" ({detail})"
+    if located:
+        # Cost and delay readings already prefix their explanation with the case.
+        issues = tuple(
+            replace(
+                issue,
+                message=f"{question}, {issue.message}"
+                + (f" ({detail})" if detail else ""),
+            )
+            for issue in refusal.refusals
+        )
+    else:
+        issues = tuple(
+            replace(issue, message=f"{where}: {issue.message}")
+            for issue in refusal.refusals
+        )
+    result = Refused(issues)
+    result.context = refusal.context
+    return result
 
 
 def _quantum_message(

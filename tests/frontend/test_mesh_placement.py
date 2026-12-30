@@ -151,7 +151,8 @@ questions:
     ] * 2
 
 
-def test_contended_combined_crossing_points_to_the_authored_demand(tmp_path):
+@pytest.mark.parametrize("cut", ["cut_circuits", "live_circuits"])
+def test_contended_combined_crossing_points_to_the_authored_demand(tmp_path, cut):
     model, request = _read(
         tmp_path,
         """\
@@ -176,7 +177,7 @@ domains:
 demands:
   combine: {source: s, destination: [a, b], mode: combine, rate: 17}
   other: {source: s, destination: m, rate: 10}
-failures: {cut: {physical: cut_circuits}}
+failures: {cut: {physical: CUT_PHYSICAL}}
 questions:
   normal: {type: placement, demands: '**'}
   kept:
@@ -184,7 +185,7 @@ questions:
     demands: '**'
     failures: cut
     forwarding: {from: normal}
-""",
+""".replace("CUT_PHYSICAL", cut),
         "kept",
     )
     healthy_request = n.ask(model, "normal")
@@ -195,6 +196,7 @@ questions:
     assert refusal.places[0].key_path == ("demands", "combine")
     assert refusal.elements == ("combine",)
     assert refusal.message == (
+        f"question 'kept', study 0, case 1 (down {cut!r} in failure 'cut'): "
         "mesh net/gold: an LSP to tail b passes tail a of the same combined destination. "
         "Core cannot replay it as one claim on a congested direction. "
         "Ask for the tails as separate demands or exclude the crossing"

@@ -336,6 +336,7 @@ def test_joint_recorded_cycle_refuses_without_publishing_a_partial_answer():
     (issue,) = caught.value.refusals
     assert issue.rule == "engine-refused"
     assert issue.message == (
+        "question 'replay', study 0, case 0: "
         "Table installed, priority 0: link sharing does not settle (period two) "
         "for rows early[0], later[0] on x (a, b) from a, y (c, d) from c"
     )
@@ -393,13 +394,43 @@ _UNSETTLED = (
 )
 
 
+def test_recorded_target_refusal_names_the_cut():
+    doc = _unsettled()
+    doc["physical"] = {
+        "p": {},
+        "r": {},
+        "cut": {"ends": ["p", "r"]},
+        "spare": {"ends": ["p", "r"]},
+    }
+    for node in ("a", "c"):
+        doc["network"]["nodes"][node]["location"] = "p"
+    for node in ("b", "d"):
+        doc["network"]["nodes"][node]["location"] = "r"
+    for wire in ("x", "y"):
+        doc["network"]["links"][wire].update(capacity=8, via={"cut": 1, "spare": 1})
+    doc["failures"] = {"outage": {"physical": "cut"}}
+    doc["questions"]["replay"]["failures"] = "outage"
+    _seal(doc)
+    request = ask(build_model(doc), "replay")
+    with pytest.raises(Refused) as caught:
+        frontend.run(request)
+    (issue,) = caught.value.refusals
+    assert issue.rule == "engine-refused" and _UNSETTLED in issue.message
+    assert issue.message.startswith(
+        "question 'replay', study 0, case 1 (down 'cut' in failure 'outage'): "
+    )
+    assert issue.places[0].key_path == ("questions", "replay", "forwarding", "table")
+
+
 def test_recorded_offers_that_do_not_settle_are_refused_at_the_capture():
     request = ask(build_model(_unsettled()), "replay")
     with pytest.raises(Refused) as caught:
         frontend.run(request, outputs=Outputs(loads=True))
     (issue,) = caught.value.refusals
     assert issue.rule == "engine-refused"
-    assert issue.message == f"Table installed, priority 0: {_UNSETTLED}"
+    assert issue.message == (
+        f"question 'replay', study 0, case 0: Table installed, priority 0: {_UNSETTLED}"
+    )
     assert [place.key_path for place in issue.places] == [
         ("questions", "replay", "forwarding", "table"),
         ("results", "installed", "offers"),
@@ -428,7 +459,7 @@ def test_a_gate_records_why_its_recorded_table_gave_no_verdict(table):
     assert gate_refusal_reason("replay", based.value) == {
         "kind": "gate_refused",
         "question": "replay",
-        "message": f"Table {table}, priority 0: {_UNSETTLED}",
+        "message": f"question 'replay', study 0, case 0: Table {table}, priority 0: {_UNSETTLED}",
         "places": [
             ["questions", "replay", "forwarding", "table"],
             ["results", table, "offers"],
@@ -551,6 +582,7 @@ def test_a_gate_reports_a_circuit_cut_in_its_target_base(capacity):
             frontend.run(request, workers=1)
         (issue,) = refused.value.refusals
         message = (
+            "question 'replay', study 0, case 0 (down 'cut' in failure 'outage'): "
             "the circuit cut leaves 0.9 on 'st' (1 of 10 circuits of 9), "
             "below one unit of the quantum 1 (units.resolution); "
             "write resolution: 0.5 (1/2) or finer, or use auto; "
@@ -1647,9 +1679,13 @@ def test_recorded_case_checks_the_capacity_of_an_unused_direction(when):
         else ("results", "installed", "case", "circuits")
     )
     assert issue.elements == ("unused (s, t)",)
-    record = "failure 'outage'" if when == "target" else "capture 'installed'"
+    record = (
+        "case 1 (down 'cut' in failure 'outage'): failure 'outage'"
+        if when == "target"
+        else "case 0: capture 'installed'"
+    )
     assert issue.message == (
-        f"{record} leaves 0.9 on 'unused' (9 of 100 circuits of 10), "
+        f"question 'replay', study 0, {record} leaves 0.9 on 'unused' (9 of 100 circuits of 10), "
         "below one unit of the quantum 1 (units.resolution); "
         "write resolution: 0.5 (1/2) or finer, or use auto; "
         "at resolution 0.5 this capacity reads as 0.5"
@@ -1671,6 +1707,7 @@ def test_recorded_reduction_refusal_keeps_auto_range_limit():
     (issue,) = refused.value.refusals
     assert issue.places[0].key_path == ("failures", "outage")
     assert issue.message == (
+        "question 'replay', study 0, case 1 (down 'cut' in failure 'outage'): "
         "failure 'outage' leaves 0.00000005 on 'st' (1 of 20 circuits of 0.000001), "
         "below one unit of the quantum 1/2097152 (auto coarsened it to fit the 2^62-unit range); "
         "a finer resolution would exceed the units range"

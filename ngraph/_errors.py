@@ -27,6 +27,8 @@ def path_label(path: InputPath) -> str:
 class InputError(ValueError):
     """An invalid input, with its `path`, the `reason` and the `value` that was given."""
 
+    _case_position: tuple[int | None, int] | None = None
+
     def __init__(self, path: InputPath, reason: str, value: object):
         self.path = path
         self.reason = reason

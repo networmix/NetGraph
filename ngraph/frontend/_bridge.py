@@ -33,6 +33,7 @@ from ngraph._errors import (
     _NoReadingRefusal,
     _OutputRefusal,
     _PlacementCostRefusal,
+    _PlacementDelayRefusal,
     _SubQuantumCapacityError,
 )
 from ngraph.analysis.capacity import CapacityQuery as _CapacityQuery
@@ -47,7 +48,7 @@ from ngraph.analysis.topology import _ColumnInput
 from ngraph.analysis.units import UnitsSettings as _UnitsSettings
 from ngraph.frontend import _load_selection
 from ngraph.frontend._bgp import Bgp
-from ngraph.frontend._capacity_refusal import missing_weight_refusal
+from ngraph.frontend._capacity_refusal import case_refusal, missing_weight_refusal
 from ngraph.frontend._capacity_refusal import (
     written_capacity_refusal as _written_capacity_refusal,
 )
@@ -554,7 +555,27 @@ def _prepare(request: _Request, *, delay_distribution: bool = False):
         raise _placement_failure_error(request, error) from error
 
 
-def _placement_failure_error(request: _Request, error: _InputError) -> Exception:
+def _placement_failure_error(request: _Request, error: _InputError) -> _Refused:
+    refusal = _authored_placement_refusal(request, error)
+    if isinstance(
+        error, (_MissingWeightRefusal, _PlacementCostRefusal, _PlacementDelayRefusal)
+    ):
+        if error.study is not None and error.case is not None:
+            return case_refusal(
+                request,
+                error.study,
+                error.case,
+                refusal,
+                located=not isinstance(error, _MissingWeightRefusal),
+            )
+    if error._case_position is None:
+        return refusal
+    study, case = error._case_position
+    assert study is not None
+    return case_refusal(request, study, case, refusal)
+
+
+def _authored_placement_refusal(request: _Request, error: _InputError) -> _Refused:
     path = error.path
     declaration = request.forwarding
     owner = request.question
@@ -728,8 +749,22 @@ def _max_scale_result(request, bound, query, outputs, workers, *, evidence=False
                     for _, delivery, _ in conditions
                 ),
             )
-        except (_MissingWeightRefusal, _PlacementCostRefusal) as error:
+        except (
+            _MissingWeightRefusal,
+            _PlacementCostRefusal,
+            _PlacementDelayRefusal,
+        ) as error:
             raise error.located(study=study_index) from error
+        except _InputError as error:
+            if error._case_position is not None:
+                error._case_position = study_index, error._case_position[1]
+            elif (
+                len(error.path) >= 2
+                and error.path[0] == "cases"
+                and isinstance(error.path[1], int)
+            ):
+                error._case_position = study_index, error.path[1]
+            raise
         native.extend(values)
         failures = {
             i: value.failure
@@ -786,9 +821,14 @@ def _recorded_answer(request: _Request, outputs: Outputs) -> _Result[_ResultStud
         )
     except _InputError as error:
         field = "from" if isinstance(request.forwarding, _InstalledBefore) else "table"
-        raise _engine_refusal(
+        refusal = _engine_refusal(
             error, forwarding_place(request, field), request.question
-        ) from error
+        )
+        if isinstance(error, _PlacementDelayRefusal) and error.study is not None:
+            refusal = case_refusal(
+                request, error.study, error.case, refusal, located=True
+            )
+        raise refusal from error
 
 
 def _check_outputs(request: _Request, outputs: Outputs, evidence: bool) -> None:

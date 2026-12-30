@@ -32,6 +32,7 @@ from netlab_model import (
 )
 
 from ngraph._errors import (
+    InputError,
     _MissingWeightRefusal,
     _PlacementCostRefusal,
     _PlacementDelayRefusal,
@@ -53,6 +54,20 @@ from ngraph.results import Termination
 _NAMES = ("offered", "delivered", "lost_capacity", "lost_path", "excused")
 _PLACEMENT_CHUNK = 128
 _BASE_CASE = Case()
+
+
+def _batch_error(error: InputError, study: int, start: int, end: int) -> None:
+    """Move a solver's case position into the enclosing Model study."""
+    if error._case_position is not None:
+        error._case_position = study, start + error._case_position[1]
+    elif (
+        len(error.path) >= 2
+        and error.path[0] == "cases"
+        and isinstance(error.path[1], int)
+    ):
+        error._case_position = study, start + error.path[1]
+    elif end == start + 1:
+        error._case_position = study, start
 
 
 @dataclass(frozen=True)
@@ -358,6 +373,9 @@ def _projection(request, bound, query, outputs, workers):
                         )
                     except (_MissingWeightRefusal, _PlacementCostRefusal) as error:
                         raise error.located(offset=i, study=study_index) from error
+                    except InputError as error:
+                        _batch_error(error, study_index, i, i + 1)
+                        raise
                 source = seen[plan]
                 f = source.outputs.forwarding[0]
                 j = i + 1
@@ -381,6 +399,9 @@ def _projection(request, bound, query, outputs, workers):
                         )
                     except _PlacementDelayRefusal as error:
                         raise error.located(offset=i, study=study_index) from error
+                    except InputError as error:
+                        _batch_error(error, study_index, i, j)
+                        raise
                 if first is None:
                     first = source
                 if (
@@ -412,6 +433,9 @@ def _projection(request, bound, query, outputs, workers):
                         _PlacementDelayRefusal,
                     ) as error:
                         raise error.located(offset=i, study=study_index) from error
+                    except InputError as error:
+                        _batch_error(error, study_index, i, j)
+                        raise
                 if first is None:
                     first = result
                 if native is None and nominal:

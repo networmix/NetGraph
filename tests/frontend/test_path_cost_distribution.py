@@ -249,8 +249,8 @@ def test_refusal_names_the_study_case_and_expansion_across_batches(kind, monkeyp
     (issue,) = failure.value.refusals
     assert issue.places[0].key_path == ("questions", "placed")
     assert issue.message == (
-        "study 7, case 2: demand 'd[0]': shortest-path DAG does not give one actual "
-        "cost per delivering source, got True"
+        "question 'placed', study 7, case 2: demand 'd[0]': shortest-path DAG does not give one actual "
+        "cost per delivering source, got True (down 'safe' in failure 'cut')"
     )
 
 

@@ -180,13 +180,6 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
 - **Threads for capacity questions.** [`capacity._solve`](../ngraph/analysis/capacity.py) passes its worker
   limit to the solve. Placement and `max_scale` limit the worker count when priorities make many short native calls
   per leaf. Compare `max_flow` workloads at several worker limits before applying a similar rule there.
-- **Identify the question and failure case in runtime errors.** Construction errors already carry authored places.
-  Add question and case identity to runtime errors so several questions of the same type can be distinguished.
-  [`test_contended_combined_crossing_points_to_the_authored_demand`](../tests/frontend/test_mesh_placement.py)
-  exercises a replay refusal that points to the demand and omits the case. Different circuit cuts yield the message
-  `mesh net/gold: an LSP to tail b passes tail a of the same combined destination. Core cannot replay it as one claim on a congested direction. Ask for the tails as separate demands or exclude the crossing`.
-  Bring the study and case identity to [`_placement_failure_error`](../ngraph/frontend/_bridge.py) and preserve
-  the authored place, exception type, diagnostic and cause. Delay and missing-weight diagnostics already carry case context.
 - **Small-model execution overhead.** A run binds topology and demands, solves, then projects the answer.
   Measure compilation, result construction and answer export separately on small combined demands when fixed
   overhead matters. Optimize the phase that dominates that workload.
