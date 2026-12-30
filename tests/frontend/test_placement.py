@@ -1690,7 +1690,14 @@ def test_subunit_model_capacity_refusal_names_its_origin(cut, resolution):
                 "net": {"nodes": "**", "forwarding": {"routing": "shortest_paths"}}
             },
             "demands": {"d": {"source": "x", "destination": "y", "rate": 5}},
-            "failures": {"other": {"links": "xz"}, "cut": {"physical": "pa"}},
+            "failures": {
+                "other": {"links": "xz"},
+                "cut": (
+                    {"physical": ["pa", "pb"], "any": 1}
+                    if cut and resolution == 1
+                    else {"physical": "pa"}
+                ),
+            },
             "questions": {
                 "fit": {
                     "type": "placement",
@@ -1718,6 +1725,7 @@ def test_subunit_model_capacity_refusal_names_its_origin(cut, resolution):
         )
         if deep:
             assert issue.message == (
+                "question 'fit', study 0, case 1 (down 'pa' in failure 'cut'): "
                 "failure 'cut' leaves 0.001 on 'direct' (1 of 10000 circuits of 10), "
                 "below one unit of the quantum 1/512 that auto chose from precision 0.001; "
                 "write resolution: 0.0009765625 (1/1024) or finer, or a smaller precision; "
@@ -1725,6 +1733,7 @@ def test_subunit_model_capacity_refusal_names_its_origin(cut, resolution):
             )
         elif cut:
             assert issue.message == (
+                "question 'fit', study 1, case 1 (down 'pa' in failure 'cut'): "
                 "failure 'cut' leaves 0.9 on 'direct' (9 of 100 circuits of 10), "
                 "below one unit of the quantum 1 (units.resolution); "
                 "write resolution: 0.5 (1/2) or finer, or use auto; "
@@ -1935,6 +1944,7 @@ def test_auto_range_refusal_does_not_suggest_impossible_quantum_or_precision(cut
         run(request, workers=1)
     (issue,) = refused.value.refusals
     subject = (
+        "question 'fit', study 0, case 1 (down 'gone' in failure 'cut'): "
         "failure 'cut' leaves 0.00000005 on 'xy' (1 of 20 circuits of 0.000001), "
         "below one unit of the quantum 1/2097152"
         if cut

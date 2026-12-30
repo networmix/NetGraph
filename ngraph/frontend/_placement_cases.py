@@ -135,7 +135,7 @@ def _cases(request, work):
     changes = ([], [], [], [], [])
     controls = []
     counts = []
-    for study in request.studies:
+    for study_index, study in enumerate(request.studies):
         state, cases = request.states[study.state], study.cases
         start, count = len(controls), len(cases.causes)
         if (
@@ -162,7 +162,9 @@ def _cases(request, work):
             changes[3].extend(down)
             changes[1].extend(_pairs(cases.links, links, t.link_edges, start))
             continue
-        conditions = tuple(reader._conditions(request, work.prepared, study))
+        conditions = tuple(
+            reader._conditions(request, work.prepared, study_index, study)
+        )
         jobs = _placement_cases(
             t, tuple(plan for plan, _, _ in conditions), work.roster
         )

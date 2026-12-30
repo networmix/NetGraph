@@ -49,7 +49,7 @@ from ngraph.analysis.demands import _leaf_expansions
 from ngraph.analysis.flow_results import Unavailable
 from ngraph.analysis.placement import _CaseOffers, _excused_leaves, _forecast, _place
 from ngraph.analysis.units import _check_capacity_quantum, capacity_units
-from ngraph.frontend._capacity_refusal import reduced_capacity_refusal
+from ngraph.frontend._capacity_refusal import case_refusal, reduced_capacity_refusal
 from ngraph.frontend._evidence import placement_evidence
 from ngraph.frontend._outputs import _Edges
 from ngraph.model._typed_network import DirectedLink, SyntheticIngress, _read_only
@@ -125,7 +125,7 @@ def state_case(state, nodes, wires, reference: Case = _BASE_CASE) -> Case:
     )
 
 
-def _conditions(request, bound, study, *, reference: Case = _BASE_CASE):
+def _conditions(request, bound, study_index, study, *, reference: Case = _BASE_CASE):
     """Report the plan, delivery and excusable failure nodes for every case."""
     topology = bound._topology
     network = bound.network
@@ -152,7 +152,7 @@ def _conditions(request, bound, study, *, reference: Case = _BASE_CASE):
                         capacity, bound.q, ("network", "link_capacity", link, side)
                     )
                 except _SubQuantumCapacityError as error:
-                    raise reduced_capacity_refusal(
+                    refusal = reduced_capacity_refusal(
                         request,
                         error,
                         link,
@@ -160,7 +160,8 @@ def _conditions(request, bound, study, *, reference: Case = _BASE_CASE):
                         circuits,
                         failures.causes[case],
                         range_limited=bound.units_report.limited_by == "range",
-                    ) from error
+                    )
+                    raise case_refusal(request, study_index, case, refusal) from error
             a, b = pair
             caps[DirectedLink(link, int(network.link_source[link]))] = a
             caps[DirectedLink(link, int(network.link_target[link]))] = b
@@ -449,7 +450,7 @@ def _projection(request, bound, query, outputs, workers):
             i = j
 
     for study_index, study in enumerate(request.studies):
-        cases = tuple(_conditions(request, bound, study))
+        cases = tuple(_conditions(request, bound, study_index, study))
         pending = batches(study_index, study, cases)
         head = next(pending)
         yield study, cases, chain((head,), pending), first

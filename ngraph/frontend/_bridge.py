@@ -651,8 +651,10 @@ def _capacity_result(request, bound, query, outputs, workers, *, evidence=False)
     assert flows is not None
     exclude = _elements(flows.exclude, *edges.case_rows)
     reference = _Case(nodes=exclude.nodes, links=exclude.links, edges=exclude.edges)
-    for study in request.studies:
-        conditions = tuple(_conditions(request, bound, study, reference=reference))
+    for study_index, study in enumerate(request.studies):
+        conditions = tuple(
+            _conditions(request, bound, study_index, study, reference=reference)
+        )
         answers = _max_flows(
             bound,
             query,
@@ -733,7 +735,7 @@ def _max_scale_result(request, bound, query, outputs, workers, *, evidence=False
     assert request.scale_resolution is not None
     accounting = _accounting(request, bound.rosters[request.question].accounting)
     for study_index, study in enumerate(request.studies):
-        conditions = tuple(_conditions(request, bound, study))
+        conditions = tuple(_conditions(request, bound, study_index, study))
         try:
             values = _run_searches(
                 query,
