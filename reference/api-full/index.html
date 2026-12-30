@@ -1,0 +1,2972 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+        <link rel="canonical" href="https://networmix.github.io/NetGraph/reference/api-full/">
+      
+      
+        <link rel="prev" href="../api/">
+      
+      
+        <link rel="next" href="../schemas/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Python API (generated) - NetGraph</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    <body dir="ltr">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#python-api-generated" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="NetGraph" class="md-header__button md-logo" aria-label="NetGraph" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            NetGraph
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Python API (generated)
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/networmix/NetGraph" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../getting-started/installation/" class="md-tabs__link">
+          
+  
+  
+  Getting Started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../concepts/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  How NetGraph computes
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../questions/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="NetGraph" class="md-nav__button md-logo" aria-label="NetGraph" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    NetGraph
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/networmix/NetGraph" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorial
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How NetGraph computes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../questions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model questions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Command Line
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../answers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Answers File
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API (generated)
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API (generated)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#ngraph" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="ngraph">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ngraphcallvalues" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.CallValues
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphdeadcap" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.DeadCap
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphcells" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Cells
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphedgeamount" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.EdgeAmount
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphedgevalues" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.EdgeValues
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphflowanalysis" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.FlowAnalysis
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphforwarding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Forwarding
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphforwardingfailure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.ForwardingFailure
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphnoderef" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.NodeRef
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphoutputs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Outputs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphoutputvalues" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.OutputValues
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphprogram" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Program
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphsourceflow" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.SourceFlow
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphtunnel" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Tunnel
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphtunnelflow" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.TunnelFlow
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphtunnelplan" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.TunnelPlan
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphpairplan" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.PairPlan
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphunavailable" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Unavailable
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphcase" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Case
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphcentralizedte" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.CentralizedTE
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphdistributedte" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.DistributedTE
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphmesh" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Mesh
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphcontrollergroup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.ControllerGroup
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphdirectedlink" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.DirectedLink
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphdiscardedshare" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.DiscardedShare
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphedgeref" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.EdgeRef
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphelements" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Elements
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphexpansionaccounting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.ExpansionAccounting
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphflow" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Flow
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphforwardinggroup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.ForwardingGroup
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphforwardingmodel" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.ForwardingModel
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphinputerror" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.InputError
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphinputpath" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.InputPath
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphinputtypeerror" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.InputTypeError
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphleaf" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Leaf
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphmaxscaleanalysis" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.MaxScaleAnalysis
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphmaxscaleprobe" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.MaxScaleProbe
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphnumber" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Number
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphpinneddag" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.PinnedDAG
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphpinnedroutes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.PinnedRoutes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphplacementanalysis" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.PlacementAnalysis
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphpoolhead" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.PoolHead
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphrangerefusal" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.RangeRefusal
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphroutespec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.RouteSpec
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphshortestpaths" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.ShortestPaths
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphsyntheticingress" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.SyntheticIngress
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphtermination" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Termination
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphunitrangeerror" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.UnitRangeError
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphwcmpcontroller" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.WCMPController
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphversion" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.version
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ngraphfrontend" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.frontend
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="ngraph.frontend">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ngraphfrontendloadselection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.frontend.LoadSelection
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphfrontendrefusedroute" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.frontend.RefusedRoute
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphfrontendselectedresult" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.frontend.SelectedResult
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphfrontendplace_tunnels" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.frontend.place_tunnels
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphfrontendrefused_routes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.frontend.refused_routes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphfrontendrun" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.frontend.run
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ngraphlogging" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.logging
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="ngraph.logging">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ngraphloggingget_logger" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.logging.get_logger
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphloggingsetup_root_logger" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.logging.setup_root_logger
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphloggingset_global_log_level" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.logging.set_global_log_level
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#errors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Errors
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../schemas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schemas
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#ngraph" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="ngraph">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ngraphcallvalues" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.CallValues
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphdeadcap" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.DeadCap
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphcells" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Cells
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphedgeamount" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.EdgeAmount
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphedgevalues" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.EdgeValues
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphflowanalysis" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.FlowAnalysis
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphforwarding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Forwarding
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphforwardingfailure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.ForwardingFailure
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphnoderef" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.NodeRef
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphoutputs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Outputs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphoutputvalues" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.OutputValues
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphprogram" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Program
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphsourceflow" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.SourceFlow
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphtunnel" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Tunnel
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphtunnelflow" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.TunnelFlow
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphtunnelplan" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.TunnelPlan
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphpairplan" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.PairPlan
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphunavailable" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Unavailable
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphcase" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Case
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphcentralizedte" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.CentralizedTE
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphdistributedte" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.DistributedTE
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphmesh" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Mesh
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphcontrollergroup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.ControllerGroup
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphdirectedlink" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.DirectedLink
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphdiscardedshare" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.DiscardedShare
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphedgeref" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.EdgeRef
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphelements" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Elements
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphexpansionaccounting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.ExpansionAccounting
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphflow" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Flow
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphforwardinggroup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.ForwardingGroup
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphforwardingmodel" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.ForwardingModel
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphinputerror" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.InputError
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphinputpath" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.InputPath
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphinputtypeerror" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.InputTypeError
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphleaf" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Leaf
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphmaxscaleanalysis" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.MaxScaleAnalysis
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphmaxscaleprobe" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.MaxScaleProbe
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphnumber" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Number
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphpinneddag" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.PinnedDAG
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphpinnedroutes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.PinnedRoutes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphplacementanalysis" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.PlacementAnalysis
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphpoolhead" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.PoolHead
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphrangerefusal" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.RangeRefusal
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphroutespec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.RouteSpec
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphshortestpaths" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.ShortestPaths
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphsyntheticingress" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.SyntheticIngress
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphtermination" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.Termination
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphunitrangeerror" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.UnitRangeError
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphwcmpcontroller" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.WCMPController
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphversion" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.version
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ngraphfrontend" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.frontend
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="ngraph.frontend">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ngraphfrontendloadselection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.frontend.LoadSelection
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphfrontendrefusedroute" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.frontend.RefusedRoute
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphfrontendselectedresult" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.frontend.SelectedResult
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphfrontendplace_tunnels" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.frontend.place_tunnels
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphfrontendrefused_routes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.frontend.refused_routes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphfrontendrun" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.frontend.run
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ngraphlogging" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.logging
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="ngraph.logging">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ngraphloggingget_logger" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.logging.get_logger
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphloggingsetup_root_logger" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.logging.setup_root_logger
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ngraphloggingset_global_log_level" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ngraph.logging.set_global_log_level
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#errors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Errors
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<!-- markdownlint-disable MD007 MD032 MD029 MD050 MD004 MD052 MD012 -->
+
+<h1 id="python-api-generated">Python API (generated)<a class="headerlink" href="#python-api-generated" title="Permanent link">&para;</a></h1>
+<p>This page lists the public names of each module with their docstrings. The <a href="../api/">Python API</a> guide explains by topic how to use them.</p>
+<h2 id="ngraph">ngraph<a class="headerlink" href="#ngraph" title="Permanent link">&para;</a></h2>
+<h3 id="ngraphcallvalues">ngraph.CallValues<a class="headerlink" href="#ngraphcallvalues" title="Permanent link">&para;</a></h3>
+<p>Delivery, loss and forwarding changes from the last engine call, by case and row.</p>
+<p>Traffic amounts count units of <code>q</code>. <code>delivery_delta</code> is the change in
+delivery attributable to the call.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>delivered</code> (NDArray[np.int64])</li>
+<li><code>undelivered</code> (NDArray[np.int64])</li>
+<li><code>delivery_delta</code> (NDArray[np.int64])</li>
+<li><code>source_drops</code> (NDArray[np.int64])</li>
+<li><code>edge_drops</code> (NDArray[np.object_])</li>
+<li><code>routes_changed</code> (NDArray[np.bool_])</li>
+<li><code>weights_changed</code> (NDArray[np.bool_])</li>
+<li><code>reservations_changed</code> (NDArray[np.bool_])</li>
+</ul>
+<h3 id="ngraphdeadcap">ngraph.DeadCap<a class="headerlink" href="#ngraphdeadcap" title="Permanent link">&para;</a></h3>
+<p>The share of a top-level forwarding group whose members have all failed.</p>
+<p>The router keeps this share, <code>cap</code>, for the group and the traffic is lost.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>destination</code> (int)</li>
+<li><code>router</code> (int)</li>
+<li><code>group</code> (int)</li>
+<li><code>cap</code> (Fraction)</li>
+</ul>
+<h3 id="ngraphcells">ngraph.Cells<a class="headerlink" href="#ngraphcells" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">Cells</span> <span class="o">=</span> <span class="n">NDArray</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">object_</span><span class="p">]</span>
+</span></code></pre></div>
+<p>A read-only array by case and row. Each cell holds the reading or <code>Unavailable</code>.</p>
+<h3 id="ngraphedgeamount">ngraph.EdgeAmount<a class="headerlink" href="#ngraphedgeamount" title="Permanent link">&para;</a></h3>
+<p>An amount on one link direction, in units of the quantum <code>q</code>.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>edge</code> (EdgeRef)</li>
+<li><code>units</code> (int)</li>
+</ul>
+<h3 id="ngraphedgevalues">ngraph.EdgeValues<a class="headerlink" href="#ngraphedgevalues" title="Permanent link">&para;</a></h3>
+<p>Values for link directions, indexed by case, row, link and direction.</p>
+<p><code>ingress</code> has the values of the attachments of source pools, indexed by case,
+row and position in the <code>ingress</code> of the analysis.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>links</code> (NDArray[np.int64])</li>
+<li><code>ingress</code> (NDArray[np.int64] | None)</li>
+</ul>
+<h3 id="ngraphflowanalysis">ngraph.FlowAnalysis<a class="headerlink" href="#ngraphflowanalysis" title="Permanent link">&para;</a></h3>
+<p>Results as arrays that are indexed by case and then by row.</p>
+<p>Amounts count units of <code>q</code>, so <code>delivered</code> times <code>q</code> is a rate. The counts of a
+case that <code>failed</code> marks are not valid, and <code>failures</code> gives the reason.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>q</code> (Fraction)</li>
+<li><code>cases</code> (tuple[Case, ...])</li>
+<li><code>workers</code> (int)</li>
+<li><code>failed</code> (NDArray[np.bool_])</li>
+<li><code>failures</code> (Mapping[int, ForwardingFailure])</li>
+<li><code>admission</code> (tuple[Literal['controlled', 'none'], ...])</li>
+<li><code>requested</code> (NDArray[np.int64])</li>
+<li><code>admitted</code> (NDArray[np.int64])</li>
+<li><code>delivered</code> (NDArray[np.int64])</li>
+<li><code>source_drops</code> (NDArray[np.int64])</li>
+<li><code>edge_drops</code> (NDArray[np.int64])</li>
+<li><code>termination</code> (NDArray[np.int8])</li>
+<li><code>ingress</code> (tuple[SyntheticIngress, ...])</li>
+<li><code>outputs</code> (OutputValues)</li>
+</ul>
+<h3 id="ngraphforwarding">ngraph.Forwarding<a class="headerlink" href="#ngraphforwarding" title="Permanent link">&para;</a></h3>
+<p>The forwarding that a placement installed in one case.</p>
+<p>It stays bound to the network of that case and to the traffic it was computed
+for. Request it with <code>Outputs(forwarding=True)</code>.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>case</code> (Case)</li>
+<li><code>programs</code> (tuple[Program, ...]) — The forwarding of each row in the case that it was computed for.</li>
+<li><code>rows</code> (tuple[Leaf, ...]) — The placement leaves in result order.</li>
+</ul>
+<h3 id="ngraphforwardingfailure">ngraph.ForwardingFailure<a class="headerlink" href="#ngraphforwardingfailure" title="Permanent link">&para;</a></h3>
+<p>Why a case has no answer.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>kind</code> (str)</li>
+<li><code>message</code> (str)</li>
+<li><code>in_source</code> (bool) = False</li>
+</ul>
+<h3 id="ngraphnoderef">ngraph.NodeRef<a class="headerlink" href="#ngraphnoderef" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">NodeRef</span> <span class="o">=</span> <span class="nb">int</span> <span class="o">|</span> <span class="n">PoolHead</span>
+</span></code></pre></div>
+<h3 id="ngraphoutputs">ngraph.Outputs<a class="headerlink" href="#ngraphoutputs" title="Permanent link">&para;</a></h3>
+<p>Extra readings to request from <code>frontend.run</code>.</p>
+<p>A row is a leaf of a placement or a pair of a <code>max_flow</code> question. A
+question refuses some of the readings that it cannot give and marks others
+as <code>Unavailable</code>.</p>
+<ul>
+<li><code>edge_flows</code>: the traffic of each row on every link direction.</li>
+<li><code>loads</code>: the traffic on every link direction, by domain or mesh.</li>
+<li><code>residual</code>: the capacity that is left on every link direction.</li>
+<li><code>edge_reservations</code>: the bandwidth that tunnels reserve on every direction.</li>
+<li><code>drops_by_edge</code>: the units that each row loses on every direction.</li>
+<li><code>calls</code>: delivery, loss and forwarding changes from the last engine call,
+  as <code>CallValues</code>.</li>
+<li><code>min_cut</code>: a minimum cut, for a flow that may be split freely.</li>
+<li><code>saturated_boundary_edges</code>: the full directions that lead out of the part
+  of the network that a row's sources can still reach.</li>
+<li><code>by_source</code>: admission, delivery and losses by source, as <code>SourceFlow</code>.</li>
+<li><code>by_tunnel</code>: delivery and losses by tunnel, as <code>TunnelFlow</code>.</li>
+<li><code>plan</code>: how tunnels were set up, as <code>TunnelPlan</code>.</li>
+<li><code>cost</code>: the total path cost of the traffic.</li>
+<li><code>cost_distribution</code>: delivered units by path cost, or for a <code>max_flow</code>
+  pair the marginal cost of a growing flow.</li>
+<li><code>delay_distribution</code>: delivered units by one-way delay.</li>
+<li><code>forwarding</code>: the installed forwarding, as <code>Forwarding</code>. Python only.</li>
+<li><code>reference_cost</code>: the cost of the cheapest path of each placement leaf in
+  the healthy network. Python only.</li>
+</ul>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>edge_flows</code> (bool) = False</li>
+<li><code>loads</code> (bool) = False</li>
+<li><code>residual</code> (bool) = False</li>
+<li><code>edge_reservations</code> (bool) = False</li>
+<li><code>drops_by_edge</code> (bool) = False</li>
+<li><code>calls</code> (bool) = False</li>
+<li><code>min_cut</code> (bool) = False</li>
+<li><code>saturated_boundary_edges</code> (bool) = False</li>
+<li><code>by_source</code> (bool) = False</li>
+<li><code>by_tunnel</code> (bool) = False</li>
+<li><code>plan</code> (bool) = False</li>
+<li><code>cost</code> (bool) = False</li>
+<li><code>cost_distribution</code> (bool) = False</li>
+<li><code>forwarding</code> (bool) = False</li>
+<li><code>delay_distribution</code> (bool) = False</li>
+<li><code>reference_cost</code> (bool) = False</li>
+</ul>
+<h3 id="ngraphoutputvalues">ngraph.OutputValues<a class="headerlink" href="#ngraphoutputvalues" title="Permanent link">&para;</a></h3>
+<p>The readings of an analysis, with <code>None</code> for those that it does not have.</p>
+<p>It can have more than was requested, because the calculation itself needs some.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>edge_flows</code> (EdgeValues | None)</li>
+<li><code>loads</code> (NDArray[np.int64] | None)</li>
+<li><code>scope_loads</code> (NDArray[np.int64] | None)</li>
+<li><code>residual</code> (EdgeValues | None)</li>
+<li><code>edge_reservations</code> (EdgeValues | None)</li>
+<li><code>drops_by_edge</code> (Cells | None)</li>
+<li><code>calls</code> (CallValues | None)</li>
+<li><code>min_cut</code> (Cells | None)</li>
+<li><code>saturated_boundary_edges</code> (Cells | None)</li>
+<li><code>by_source</code> (Cells | None)</li>
+<li><code>by_tunnel</code> (Cells | None)</li>
+<li><code>plan</code> (Cells | None)</li>
+<li><code>cost</code> (Cells | None)</li>
+<li><code>cost_distribution</code> (Cells | None)</li>
+<li><code>forwarding</code> (tuple[Forwarding | Unavailable, ...] | None)</li>
+<li><code>delay_distribution</code> (Cells | None)</li>
+</ul>
+<h3 id="ngraphprogram">ngraph.Program<a class="headerlink" href="#ngraphprogram" title="Permanent link">&para;</a></h3>
+<p>The forwarding that was installed for one row.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>sources</code> (tuple[NodeRef, ...])</li>
+<li><code>destinations</code> (tuple[int, ...])</li>
+<li><code>source_weights</code> (tuple[tuple[NodeRef, int], ...] | None)</li>
+<li><code>tunnels</code> (tuple[Tunnel, ...])</li>
+</ul>
+<h3 id="ngraphsourceflow">ngraph.SourceFlow<a class="headerlink" href="#ngraphsourceflow" title="Permanent link">&para;</a></h3>
+<p>Admission, delivery and losses at one source.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>source</code> (NodeRef)</li>
+<li><code>offered</code> (int | None)</li>
+<li><code>admitted</code> (int)</li>
+<li><code>delivered</code> (int)</li>
+<li><code>source_drops</code> (int)</li>
+<li><code>edge_drops</code> (int)</li>
+</ul>
+<h3 id="ngraphtunnel">ngraph.Tunnel<a class="headerlink" href="#ngraphtunnel" title="Permanent link">&para;</a></h3>
+<p>One tunnel of an installed forwarding. <code>hops</code> is <code>None</code> if setup failed.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>entry_id</code> (int)</li>
+<li><code>head</code> (NodeRef)</li>
+<li><code>destination</code> (int | None)</li>
+<li><code>local_index</code> (int)</li>
+<li><code>hops</code> (tuple[EdgeRef, ...] | None)</li>
+<li><code>path_cost</code> (int | None)</li>
+<li><code>weight</code> (int)</li>
+<li><code>status</code> (Literal['up', 'insufficient_bandwidth', 'bound_exceeded', 'failed', 'blackholed'])</li>
+<li><code>requested_bandwidth</code> (int)</li>
+<li><code>reserved_bandwidth</code> (int)</li>
+<li><code>planned_bandwidth</code> (int)</li>
+</ul>
+<h3 id="ngraphtunnelflow">ngraph.TunnelFlow<a class="headerlink" href="#ngraphtunnelflow" title="Permanent link">&para;</a></h3>
+<p>What one tunnel was assigned, delivered and lost.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>entry_id</code> (int)</li>
+<li><code>head</code> (NodeRef)</li>
+<li><code>status</code> (Literal['up', 'insufficient_bandwidth', 'bound_exceeded', 'failed', 'blackholed'])</li>
+<li><code>assigned</code> (int)</li>
+<li><code>delivered</code> (int)</li>
+<li><code>total_edge_drops</code> (int)</li>
+</ul>
+<h3 id="ngraphtunnelplan">ngraph.TunnelPlan<a class="headerlink" href="#ngraphtunnelplan" title="Permanent link">&para;</a></h3>
+<p>How the tunnels that one row uses were set up, for all the demands on them.</p>
+<p>Only <code>total_reserved_bandwidth</code> is the part of the row alone. Costs count physical links.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>design_demand</code> (int)</li>
+<li><code>pairs</code> (tuple[PairPlan, ...])</li>
+<li><code>total_reserved_bandwidth</code> (int)</li>
+<li><code>total_planned_bandwidth</code> (int | None)</li>
+<li><code>total_tunnel_cost</code> (int | None)</li>
+<li><code>headroom_penalty</code> (int | None)</li>
+<li><code>max_lossless_offer</code> (int | None)</li>
+</ul>
+<h3 id="ngraphpairplan">ngraph.PairPlan<a class="headerlink" href="#ngraphpairplan" title="Permanent link">&para;</a></h3>
+<p>The tunnels of a mesh between one head and tail, for all the demands on them.</p>
+<p><code>bandwidth</code> is what they are planned with together, or reserve in a <code>distributed_te</code>
+mesh. It is less than <code>design_demand</code> if some share fits on no path.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>head</code> (NodeRef)</li>
+<li><code>destination</code> (int)</li>
+<li><code>design_demand</code> (int)</li>
+<li><code>tunnel_count</code> (int)</li>
+<li><code>tunnels_up</code> (int)</li>
+<li><code>bandwidth</code> (int)</li>
+</ul>
+<h3 id="ngraphunavailable">ngraph.Unavailable<a class="headerlink" href="#ngraphunavailable" title="Permanent link">&para;</a></h3>
+<p>Stands in place of a requested reading that has no value, with the reason.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>reason</code> (Literal['inapplicable', 'failed', 'mixed_cost_dag', 'unsupported_model'])</li>
+</ul>
+<h3 id="ngraphcase">ngraph.Case<a class="headerlink" href="#ngraphcase" title="Permanent link">&para;</a></h3>
+<p>What one case removes from the network or changes in it.</p>
+<p><code>nodes</code>, <code>links</code> and <code>edges</code> are removed. In <code>capacities</code> and <code>metrics</code>, the
+index of a link changes both directions and a <code>DirectedLink</code> only its own, and
+one direction may not be named twice in a mapping. <code>prefix_metrics</code> adds a cost
+to the address of a node, which hop-by-hop shortest paths count only for
+traffic to that node. <code>last_resort</code> marks elements to use only if there is no
+other route. A node there marks its address and not its links.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>nodes</code> (Sequence[int]) = ()</li>
+<li><code>links</code> (Sequence[int]) = ()</li>
+<li><code>edges</code> (Sequence[DirectedLink]) = ()</li>
+<li><code>capacities</code> (Mapping[int | DirectedLink, Number]) = {}</li>
+<li><code>metrics</code> (Mapping[int | DirectedLink, int]) = {}</li>
+<li><code>last_resort</code> (Elements) = Elements(nodes=(), links=(), edges=())</li>
+<li><code>prefix_metrics</code> (Mapping[int, int]) = {}</li>
+</ul>
+<h3 id="ngraphcentralizedte">ngraph.CentralizedTE<a class="headerlink" href="#ngraphcentralizedte" title="Permanent link">&para;</a></h3>
+<p>Paths that a controller computes. Only in a mesh do they become LSPs.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>source_allocation</code> (Literal['equal', 'weighted', 'optimized'])</li>
+<li><code>source_weights</code> (Mapping[int, int] | None)</li>
+<li><code>support</code> (str | None)</li>
+<li><code>prefer_headroom</code> (bool) = False</li>
+</ul>
+<h3 id="ngraphdistributedte">ngraph.DistributedTE<a class="headerlink" href="#ngraphdistributedte" title="Permanent link">&para;</a></h3>
+<p>Tunnels that each head routes itself, within limits on cost and bandwidth.</p>
+<p>It applies to a mesh with an exact number of tunnels.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>max_metric</code> (int | None)</li>
+<li><code>max_stretch</code> (int | Fraction | None)</li>
+<li><code>min_unreserved_bandwidth</code> (Number) = 0</li>
+<li><code>tie_break</code> (Literal['fewer_hops', 'higher_capacity', 'higher_available_capacity', 'higher_headroom']) = fewer_hops</li>
+<li><code>parallel_edges</code> (bool) = True</li>
+</ul>
+<h3 id="ngraphmesh">ngraph.Mesh<a class="headerlink" href="#ngraphmesh" title="Permanent link">&para;</a></h3>
+<p>A named mesh with a number of tunnels from each head to each tail.</p>
+<p>Only centralized routing uses <code>supports</code>.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>name</code> (str)</li>
+<li><code>count</code> (int)</li>
+<li><code>routing</code> (CentralizedTE | DistributedTE)</li>
+<li><code>up_to</code> (bool) = False</li>
+<li><code>admission</code> (Literal['controlled', 'none']) = controlled</li>
+<li><code>supports</code> (Mapping[str, Sequence[DirectedLink]]) = {}</li>
+<li><code>traffic_matrix</code> (Literal['forecast', 'measured']) = measured</li>
+<li><code>headroom</code> (Number) = 1</li>
+</ul>
+<h3 id="ngraphcontrollergroup">ngraph.ControllerGroup<a class="headerlink" href="#ngraphcontrollergroup" title="Permanent link">&para;</a></h3>
+<p>A share of a router's traffic, given to one link direction or to subgroups.</p>
+<p><code>share</code> counts relative to the other groups of the same parent.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>share</code> (Number) = 1</li>
+<li><code>edge</code> (DirectedLink | None)</li>
+<li><code>children</code> (Sequence[ControllerGroup]) = ()</li>
+</ul>
+<h3 id="ngraphdirectedlink">ngraph.DirectedLink<a class="headerlink" href="#ngraphdirectedlink" title="Permanent link">&para;</a></h3>
+<p>One direction of a physical link, given by the node that sends.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>link</code> (int)</li>
+<li><code>from_</code> (int)</li>
+</ul>
+<h3 id="ngraphdiscardedshare">ngraph.DiscardedShare<a class="headerlink" href="#ngraphdiscardedshare" title="Permanent link">&para;</a></h3>
+<p>Units of a demand that went to a branch without a flow, with the reason.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>branch</code> (tuple[int, ...])</li>
+<li><code>units</code> (int)</li>
+<li><code>reason</code> (str)</li>
+</ul>
+<h3 id="ngraphedgeref">ngraph.EdgeRef<a class="headerlink" href="#ngraphedgeref" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">EdgeRef</span> <span class="o">=</span> <span class="n">DirectedLink</span> <span class="o">|</span> <span class="n">SyntheticIngress</span>
+</span></code></pre></div>
+<p>A direction of a physical link, or the attachment of a source pool.</p>
+<h3 id="ngraphelements">ngraph.Elements<a class="headerlink" href="#ngraphelements" title="Permanent link">&para;</a></h3>
+<p>A set of nodes, links in both directions (<code>links</code>) and single directions (<code>edges</code>).</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>nodes</code> (Sequence[int]) = ()</li>
+<li><code>links</code> (Sequence[int]) = ()</li>
+<li><code>edges</code> (Sequence[DirectedLink]) = ()</li>
+</ul>
+<h3 id="ngraphexpansionaccounting">ngraph.ExpansionAccounting<a class="headerlink" href="#ngraphexpansionaccounting" title="Permanent link">&para;</a></h3>
+<p>How many units of one demand became flows and how many were discarded.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>demand</code> (str)</li>
+<li><code>declared</code> (int)</li>
+<li><code>resolved</code> (int)</li>
+<li><code>discarded</code> (int)</li>
+<li><code>discards</code> (tuple[DiscardedShare, ...])</li>
+</ul>
+<h3 id="ngraphflow">ngraph.Flow<a class="headerlink" href="#ngraphflow" title="Permanent link">&para;</a></h3>
+<p>The source and destination nodes of one flow.</p>
+<p>Neither end is empty. They have no node in common, unless both are the same
+single node.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>sources</code> (Sequence[int])</li>
+<li><code>destinations</code> (Sequence[int])</li>
+</ul>
+<h3 id="ngraphforwardinggroup">ngraph.ForwardingGroup<a class="headerlink" href="#ngraphforwardinggroup" title="Permanent link">&para;</a></h3>
+<p>The top-level groups among which one router divides its traffic.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>router</code> (int)</li>
+<li><code>groups</code> (Sequence[ControllerGroup])</li>
+<li><code>name</code> (str | None)</li>
+</ul>
+<h3 id="ngraphforwardingmodel">ngraph.ForwardingModel<a class="headerlink" href="#ngraphforwardingmodel" title="Permanent link">&para;</a></h3>
+<p>The routing and the admission mode of traffic that is not in a mesh.</p>
+<p><code>routes</code>, <code>supports</code> and <code>weights</code> hold the definitions that <code>routing</code> names.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>routing</code> (ShortestPaths | CentralizedTE | PinnedRoutes | PinnedDAG | WCMPController)</li>
+<li><code>admission</code> (Literal['controlled', 'none']) = controlled</li>
+<li><code>name</code> (str | None)</li>
+<li><code>routes</code> (Mapping[str, RouteSpec]) = {}</li>
+<li><code>supports</code> (Mapping[str, Sequence[DirectedLink]]) = {}</li>
+<li><code>weights</code> (Mapping[str, Sequence[tuple[DirectedLink, int]]]) = {}</li>
+<li><code>traffic_matrix</code> (Literal['forecast', 'measured']) = measured</li>
+<li><code>headroom</code> (Number) = 1</li>
+</ul>
+<h3 id="ngraphinputerror">ngraph.InputError<a class="headerlink" href="#ngraphinputerror" title="Permanent link">&para;</a></h3>
+<p>An invalid input, with its <code>path</code>, the <code>reason</code> and the <code>value</code> that was given.</p>
+<h3 id="ngraphinputpath">ngraph.InputPath<a class="headerlink" href="#ngraphinputpath" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="n">InputPath</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span> <span class="o">|</span> <span class="nb">int</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
+</span></code></pre></div>
+<p>The place of a value: an argument, then field names, keys and positions.</p>
+<h3 id="ngraphinputtypeerror">ngraph.InputTypeError<a class="headerlink" href="#ngraphinputtypeerror" title="Permanent link">&para;</a></h3>
+<p>An input whose value has the wrong Python type.</p>
+<h3 id="ngraphleaf">ngraph.Leaf<a class="headerlink" href="#ngraphleaf" title="Permanent link">&para;</a></h3>
+<p>One flow of a demand, with its exact rate and its whole units at scale 1.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>demand</code> (str)</li>
+<li><code>branch</code> (tuple[int, ...])</li>
+<li><code>flow</code> (Flow)</li>
+<li><code>priority</code> (int)</li>
+<li><code>rate</code> (Fraction)</li>
+<li><code>units</code> (int)</li>
+<li><code>forwarding</code> (ForwardingModel | Mesh)</li>
+</ul>
+<h3 id="ngraphmaxscaleanalysis">ngraph.MaxScaleAnalysis<a class="headerlink" href="#ngraphmaxscaleanalysis" title="Permanent link">&para;</a></h3>
+<p>The scale search of one case and the largest factor that it found to fit.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>scale</code> (Fraction | None)</li>
+<li><code>best_probe</code> (int | None)</li>
+<li><code>stop_reason</code> (Literal['resolution', 'up_to', 'offer_range', 'unbounded'] | None)</li>
+<li><code>history</code> (tuple[MaxScaleProbe, ...])</li>
+<li><code>best</code> (PlacementAnalysis | None)</li>
+<li><code>failure</code> (ForwardingFailure | None)</li>
+<li><code>bound</code> (Fraction | None)</li>
+</ul>
+<h3 id="ngraphmaxscaleprobe">ngraph.MaxScaleProbe<a class="headerlink" href="#ngraphmaxscaleprobe" title="Permanent link">&para;</a></h3>
+<p>One factor that a scale search tried, and what came of it.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>index</code> (int)</li>
+<li><code>scale</code> (Fraction)</li>
+<li><code>outcome</code> (Literal['feasible', 'infeasible', 'range', 'failed'])</li>
+<li><code>totals</code> (PlacementTotals | None)</li>
+<li><code>range_refusal</code> (RangeRefusal | None)</li>
+<li><code>failure</code> (ForwardingFailure | None)</li>
+</ul>
+<h3 id="ngraphnumber">ngraph.Number<a class="headerlink" href="#ngraphnumber" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="n">Number</span> <span class="o">=</span> <span class="nb">int</span> <span class="o">|</span> <span class="n">Fraction</span> <span class="o">|</span> <span class="nb">float</span>
+</span></code></pre></div>
+<p>An amount, ratio or factor. A float counts at its exact binary value.</p>
+<h3 id="ngraphpinneddag">ngraph.PinnedDAG<a class="headerlink" href="#ngraphpinneddag" title="Permanent link">&para;</a></h3>
+<p>Forwarding over one named support, where routers split all sources together.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>support</code> (str)</li>
+<li><code>allocation</code> (Literal['equal', 'weighted'] | None)</li>
+<li><code>edge_weights</code> (str | None)</li>
+<li><code>residual</code> (ArrayLike | None)</li>
+</ul>
+<h3 id="ngraphpinnedroutes">ngraph.PinnedRoutes<a class="headerlink" href="#ngraphpinnedroutes" title="Permanent link">&para;</a></h3>
+<p>Forwarding over named routes, each of which splits its own traffic.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>routes</code> (Sequence[str])</li>
+<li><code>allocation</code> (Literal['equal', 'weighted'] | None)</li>
+<li><code>edge_weights</code> (str | None)</li>
+<li><code>residual</code> (ArrayLike | None)</li>
+</ul>
+<h3 id="ngraphplacementanalysis">ngraph.PlacementAnalysis<a class="headerlink" href="#ngraphplacementanalysis" title="Permanent link">&para;</a></h3>
+<p>The result of a placement. Its rows are the leaves of the demands.</p>
+<p>Priorities are placed in order, and each one uses the capacity and the
+reservable bandwidth that the earlier ones left. <code>scopes</code> are the domains and
+meshes for which loads are summed, and <code>scope_of</code> gives the scope of each row.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>q</code> (Fraction)</li>
+<li><code>cases</code> (tuple[Case, ...])</li>
+<li><code>workers</code> (int)</li>
+<li><code>failed</code> (NDArray[np.bool_])</li>
+<li><code>failures</code> (Mapping[int, ForwardingFailure])</li>
+<li><code>admission</code> (tuple[Literal['controlled', 'none'], ...])</li>
+<li><code>requested</code> (NDArray[np.int64])</li>
+<li><code>admitted</code> (NDArray[np.int64])</li>
+<li><code>delivered</code> (NDArray[np.int64])</li>
+<li><code>source_drops</code> (NDArray[np.int64])</li>
+<li><code>edge_drops</code> (NDArray[np.int64])</li>
+<li><code>termination</code> (NDArray[np.int8])</li>
+<li><code>ingress</code> (tuple[SyntheticIngress, ...])</li>
+<li><code>outputs</code> (OutputValues)</li>
+<li><code>rows</code> (tuple[Leaf, ...])</li>
+<li><code>scale</code> (Fraction)</li>
+<li><code>reference</code> (NDArray[np.int64])</li>
+<li><code>accounting</code> (tuple[ExpansionAccounting, ...])</li>
+<li><code>dead_caps</code> (NDArray[np.object_])</li>
+<li><code>priorities</code> (tuple[int, ...])</li>
+<li><code>scopes</code> (tuple[ForwardingModel | Mesh, ...])</li>
+<li><code>scope_of</code> (NDArray[np.int64])</li>
+<li><code>reference_cost</code> (tuple[int | None, ...] | None)</li>
+</ul>
+<h3 id="ngraphpoolhead">ngraph.PoolHead<a class="headerlink" href="#ngraphpoolhead" title="Permanent link">&para;</a></h3>
+<p>The virtual head of a pool of sources.</p>
+<p>Demands on the same pair of a mesh share one.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>owner</code> (int)</li>
+</ul>
+<h3 id="ngraphrangerefusal">ngraph.RangeRefusal<a class="headerlink" href="#ngraphrangerefusal" title="Permanent link">&para;</a></h3>
+<p>The amount or sum of capacities that was too large to count in units of <code>q</code>.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>path</code> (InputPath)</li>
+<li><code>reason</code> (Literal['amount', 'capacity_sum'])</li>
+<li><code>message</code> (str)</li>
+<li><code>value</code> (Fraction)</li>
+<li><code>q</code> (Fraction)</li>
+<li><code>units</code> (int)</li>
+</ul>
+<h3 id="ngraphroutespec">ngraph.RouteSpec<a class="headerlink" href="#ngraphroutespec" title="Permanent link">&para;</a></h3>
+<p>A route given by its nodes, by its links or by the name of a support.</p>
+<p>A support is a named set of allowed link directions.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>nodes</code> (Sequence[int] | None)</li>
+<li><code>links</code> (Sequence[int] | None)</li>
+<li><code>support</code> (str | None)</li>
+<li><code>head</code> (int | None)</li>
+<li><code>weight</code> (int) = 1</li>
+</ul>
+<h3 id="ngraphshortestpaths">ngraph.ShortestPaths<a class="headerlink" href="#ngraphshortestpaths" title="Permanent link">&para;</a></h3>
+<p>Forwarding over shortest paths, with an equal split by default.</p>
+<p>A weighted split uses the link capacities or the weight table that
+<code>edge_weights</code> names. A router that the table does not list splits
+equally, and a router that it lists needs a weight for every next hop,
+0 included.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>allocation</code> (Literal['equal', 'weighted', 'optimized']) = equal</li>
+<li><code>source_allocation</code> (Literal['equal', 'weighted', 'optimized'] | None)</li>
+<li><code>edge_weights</code> (str | None)</li>
+<li><code>tie_break</code> (Literal['fewer_hops', 'higher_capacity', 'higher_available_capacity', 'higher_headroom']) = fewer_hops</li>
+<li><code>multipath</code> (bool) = True</li>
+<li><code>parallel_edges</code> (bool) = True</li>
+</ul>
+<h3 id="ngraphsyntheticingress">ngraph.SyntheticIngress<a class="headerlink" href="#ngraphsyntheticingress" title="Permanent link">&para;</a></h3>
+<p>The connection from the virtual head of a source pool to one of its nodes.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>owner</code> (int)</li>
+<li><code>source</code> (int)</li>
+<li><code>tail</code> (int | None)</li>
+</ul>
+<h3 id="ngraphtermination">ngraph.Termination<a class="headerlink" href="#ngraphtermination" title="Permanent link">&para;</a></h3>
+<p>How the calculation of one row ended.</p>
+<p>Read it with <code>Termination(int(analysis.termination[case, row]))</code>. <code>COMPLETE</code>
+means that the whole offer was sent or admitted, which with <code>admission: none</code>
+does not mean that it arrived. <code>NO_ROUTE</code> means that there is no usable path,
+<code>NO_ACTIVE_WEIGHT</code> that all weights on the usable route are 0, and <code>EXHAUSTED</code>
+that the network admitted less than the offer or that the offer was unlimited,
+as in a <code>max_flow</code> question. A row that was not calculated has <code>NOT_RUN</code>.</p>
+<p><strong>Members:</strong></p>
+<ul>
+<li><code>NOT_RUN</code> = -1</li>
+<li><code>COMPLETE</code> = 0</li>
+<li><code>NO_ROUTE</code> = 1</li>
+<li><code>EXHAUSTED</code> = 2</li>
+<li><code>NO_ACTIVE_WEIGHT</code> = 3</li>
+</ul>
+<h3 id="ngraphunitrangeerror">ngraph.UnitRangeError<a class="headerlink" href="#ngraphunitrangeerror" title="Permanent link">&para;</a></h3>
+<p>An amount or a sum of capacities is too large to count in units of <code>q</code>.</p>
+<p>If the capacities of the network are too large together with the attachments
+of a question's source pools, the path is <code>("demands", name)</code>.</p>
+<h3 id="ngraphwcmpcontroller">ngraph.WCMPController<a class="headerlink" href="#ngraphwcmpcontroller" title="Permanent link">&para;</a></h3>
+<p>A controller that programs weights for shortest paths (weighted ECMP).</p>
+<p><code>scope</code> selects whose weights it sets: those of the source routers for each
+next hop, those of the source routers by their <code>forwarding_groups</code>, or those of
+all routers. <code>igp_domain</code> and <code>bgp_edge</code> are the routers of its domain.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>scope</code> (Literal['next_hop', 'group', 'all_routers']) = next_hop</li>
+<li><code>igp_domain</code> (Sequence[int]) = ()</li>
+<li><code>bgp_edge</code> (Sequence[int]) = ()</li>
+<li><code>forwarding_groups</code> (Sequence[ForwardingGroup]) = ()</li>
+</ul>
+<h3 id="ngraphversion">ngraph.<strong>version</strong><a class="headerlink" href="#ngraphversion" title="Permanent link">&para;</a></h3>
+<p>The version of the loaded NetGraph package, a string.</p>
+<hr />
+<h2 id="ngraphfrontend">ngraph.frontend<a class="headerlink" href="#ngraphfrontend" title="Permanent link">&para;</a></h2>
+<h3 id="ngraphfrontendloadselection">ngraph.frontend.LoadSelection<a class="headerlink" href="#ngraphfrontendloadselection" title="Permanent link">&para;</a></h3>
+<p>Choose which computed placement cases retain link loads.</p>
+<p>Supply one entry per case, ordered by study and then by case. <code>required</code>
+marks cases to retain when successful. Each integer in <code>groups</code> is in
+<code>[0, 2**63)</code>. <code>candidates</code> marks cases to compare within their group. Both
+masks accept booleans or 0 and 1. The comparison retains every successful
+candidate tied for the largest positive loss in its group.</p>
+<h3 id="ngraphfrontendrefusedroute">ngraph.frontend.RefusedRoute<a class="headerlink" href="#ngraphfrontendrefusedroute" title="Permanent link">&para;</a></h3>
+<p>A rejected BGP announcement that helps explain a missing route to a demand's destination.</p>
+<p>The route represents one router and destination. The rejection occurs because the
+AS path contains the router's own ASN more times than <code>allowas_in</code> allows.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>node</code> (str)</li>
+<li><code>neighbour</code> (str)</li>
+<li><code>destination</code> (str)</li>
+<li><code>as_path</code> (tuple[int, ...])</li>
+<li><code>asn</code> (int)</li>
+<li><code>occurrences</code> (int)</li>
+<li><code>allowas_in</code> (int)</li>
+<li><code>state</code> (netlab_model.PlanState)</li>
+<li><code>others</code> (int)</li>
+</ul>
+<h3 id="ngraphfrontendselectedresult">ngraph.frontend.SelectedResult<a class="headerlink" href="#ngraphfrontendselectedresult" title="Permanent link">&para;</a></h3>
+<p>Placement with retained loads keyed by local case number in each study.</p>
+<p>Each retained array is read-only and counts units of <code>q</code>. Its axes follow
+<code>request.scope_keys</code>, <code>request.network.link_rows</code> and the link's sending
+end, A then B.</p>
+<p><strong>Attributes:</strong></p>
+<ul>
+<li><code>token</code> (object)</li>
+<li><code>q</code> (Fraction)</li>
+<li><code>studies</code> (tuple[_ResultStudyT, ...])</li>
+<li><code>native</code> (object)</li>
+<li><code>evidence</code> (StaticEvidence | None)</li>
+<li><code>load_size_limit</code> (LoadSizeLimit | None)</li>
+<li><code>selected_loads</code> (tuple[Mapping[int, NDArray[np.int64]], ...]) = ()</li>
+</ul>
+<h3 id="ngraphfrontendplace_tunnels">ngraph.frontend.place_tunnels<a class="headerlink" href="#ngraphfrontendplace_tunnels" title="Permanent link">&para;</a></h3>
+<p><code>place_tunnels(request: netlab_model.Request, topology: collections.abc.Sequence[netlab_model.TopologyEdge], offers: collections.abc.Sequence[netlab_model.TunnelOffer]) -&gt; tuple[netlab_model.Tunnel, ...]</code></p>
+<p>Compute the tunnels of a controller for all offers together.</p>
+<p><code>topology</code> holds the directions the controller knows, with their metrics,
+capacities and loads. For each priority, the controller plans on the capacity
+left after accounting for the planned bandwidth of earlier meshes and the
+measured load of earlier traffic outside the meshes.</p>
+<p>A link counts only if both of its directions are known. An offer whose tail
+is unreachable produces no tunnel. An offer of zero can still produce tunnels
+if its tail is reachable. Each NetLab-Model <code>Tunnel</code> groups the LSPs of one
+offer that take the same path and lists their numbers in <code>lsps</code>.</p>
+<h3 id="ngraphfrontendrefused_routes">ngraph.frontend.refused_routes<a class="headerlink" href="#ngraphfrontendrefused_routes" title="Permanent link">&para;</a></h3>
+<p><code>refused_routes(model: netlab_model.Model) -&gt; tuple[ngraph.frontend._refused_routes.RefusedRoute, ...]</code></p>
+<p>Find representative BGP route rejections, grouped by ASN and <code>allowas_in</code> limit.</p>
+<p>Check questions that <code>netlab_model.ask</code> can bind without other answers. This
+skips placements that depend on a <code>max_scale</code> answer. For a static question,
+check each maintenance state without failures. For a time question, check the
+network without maintenance and each task individually in its distinct drain
+states.</p>
+<h3 id="ngraphfrontendrun">ngraph.frontend.run<a class="headerlink" href="#ngraphfrontendrun" title="Permanent link">&para;</a></h3>
+<p><code>run(request: netlab_model.Request, *, workers: int | None = None, outputs: ngraph.Outputs = Outputs(edge_flows=False, loads=False, residual=False, edge_reservations=False, drops_by_edge=False, calls=False, min_cut=False, saturated_boundary_edges=False, by_source=False, by_tunnel=False, plan=False, cost=False, cost_distribution=False, forwarding=False, delay_distribution=False, reference_cost=False), evidence: bool = False, load_selection: tuple[collections.abc.Sequence[int], collections.abc.Sequence[int], collections.abc.Sequence[int]] | None = None) -&gt; netlab_model.Result[netlab_model.ResultStudy]</code></p>
+<p>Compute a request from <code>netlab_model.ask</code> for <code>netlab_model.attach</code>.</p>
+<p><code>workers</code> limits the number of threads that compute cases in parallel.
+<code>None</code> sets the limit to the CPU count. Within this budget a controller
+failure batch uses at most eight threads. When all priorities use short
+native calls per demand, one thread computes the cases to avoid repeated
+handoffs of the Python interpreter lock. <code>outputs</code> selects extra readings. With
+<code>evidence=True</code> the result keeps the data that
+<code>netlab_model.project_answers</code> needs to write an answers document, which
+cannot contain installed forwarding.</p>
+<p>For a computed placement, <code>load_selection=(required, groups, candidates)</code>
+selects loads in study and case order. Give boolean or 0/1 flags and group
+numbers from 0 to 2**63 - 1. The result's <code>selected_loads</code> maps case numbers in each
+study to arrays by scope, link and direction. It includes successful
+required cases and every candidate tied at its group's largest positive loss.
+Requesting all loads with <code>outputs.loads</code> keeps those too. Use
+<code>frontend.LoadSelection</code> to name these three inputs. The return type is
+<code>frontend.SelectedResult</code>. Outside the controller batch, NetGraph computes
+loads for every case and selects readings as each batch of results becomes
+available. A large batch can need memory for many more cases than you keep.</p>
+<p><strong>Raises</strong></p>
+<ul>
+<li><code>ngraph.InputError</code> if an argument is invalid. With <code>evidence=True</code>, an
+  unsupported publication option also raises this error at <code>outputs</code>.</li>
+<li><code>netlab_model.Refused</code> if the model or the question cannot be computed,
+  including unsupported readings reported against the question. Its
+  <code>refusals</code> name the places in the model.</li>
+</ul>
+<hr />
+<h2 id="ngraphlogging">ngraph.logging<a class="headerlink" href="#ngraphlogging" title="Permanent link">&para;</a></h2>
+<h3 id="ngraphloggingget_logger">ngraph.logging.get_logger<a class="headerlink" href="#ngraphloggingget_logger" title="Permanent link">&para;</a></h3>
+<p><code>get_logger(name: str) -&gt; logging.Logger</code></p>
+<p>Return the logger named <code>name</code> and reset its level to <code>logging.NOTSET</code>.</p>
+<p>Use a name under <code>ngraph</code> to inherit the package's logging level.
+The name is passed unchanged to <code>logging.getLogger</code>.</p>
+<h3 id="ngraphloggingsetup_root_logger">ngraph.logging.setup_root_logger<a class="headerlink" href="#ngraphloggingsetup_root_logger" title="Permanent link">&para;</a></h3>
+<p><code>setup_root_logger(level: int = 20, format_string: str | None = None, handler: logging.Handler | None = None) -&gt; None</code></p>
+<p>Configure the <code>ngraph</code> logger once.</p>
+<p>The first call replaces existing handlers with <code>handler</code> (stderr by default),
+sets its formatter and sets the logger level. Later calls do nothing.
+Records also propagate to the application's root logger.</p>
+<h3 id="ngraphloggingset_global_log_level">ngraph.logging.set_global_log_level<a class="headerlink" href="#ngraphloggingset_global_log_level" title="Permanent link">&para;</a></h3>
+<p><code>set_global_log_level(level: int) -&gt; None</code></p>
+<p>Set the level on the <code>ngraph</code> logger and its handlers.</p>
+<p>The first call installs the default stderr handler if <code>setup_root_logger</code>
+has not yet run.</p>
+<hr />
+<h2 id="errors">Errors<a class="headerlink" href="#errors" title="Permanent link">&para;</a></h2>
+<p>NetLab-Model reports errors in a model document when it reads the document. <a href="#ngraphfrontendrun">frontend.run</a> lists the errors that computing a question can raise, and a type of this page raises <a href="#ngraphinputerror">InputError</a> for an invalid field.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.tabs", "navigation.top", "content.code.copy"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
