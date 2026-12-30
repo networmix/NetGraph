@@ -43,7 +43,8 @@ class Outputs:
     - `residual`: the capacity that is left on every link direction.
     - `edge_reservations`: the bandwidth that tunnels reserve on every direction.
     - `drops_by_edge`: the units that each row loses on every direction.
-    - `calls`: what the last step of the calculation changed, as `CallValues`.
+    - `calls`: delivery, loss and forwarding changes from the last engine call,
+      as `CallValues`.
     - `min_cut`: a minimum cut, for a flow that may be split freely.
     - `saturated_boundary_edges`: the full directions that lead out of the part
       of the network that a row's sources can still reach.
@@ -119,7 +120,11 @@ class EdgeAmount:
 
 @dataclass(frozen=True, slots=True)
 class CallValues:
-    """What the last step of the calculation changed, for each case and row."""
+    """Delivery, loss and forwarding changes from the last engine call, by case and row.
+
+    Traffic amounts count units of `q`. `delivery_delta` is the change in
+    delivery attributable to the call.
+    """
 
     delivered: NDArray[np.int64]
     undelivered: NDArray[np.int64]

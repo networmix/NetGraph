@@ -8,7 +8,10 @@ This page lists the public names of each module with their docstrings. The [Pyth
 
 ### ngraph.CallValues
 
-What the last step of the calculation changed, for each case and row.
+Delivery, loss and forwarding changes from the last engine call, by case and row.
+
+Traffic amounts count units of `q`. `delivery_delta` is the change in
+delivery attributable to the call.
 
 **Attributes:**
 
@@ -129,7 +132,8 @@ as `Unavailable`.
 - `residual`: the capacity that is left on every link direction.
 - `edge_reservations`: the bandwidth that tunnels reserve on every direction.
 - `drops_by_edge`: the units that each row loses on every direction.
-- `calls`: what the last step of the calculation changed, as `CallValues`.
+- `calls`: delivery, loss and forwarding changes from the last engine call,
+  as `CallValues`.
 - `min_cut`: a minimum cut, for a flow that may be split freely.
 - `saturated_boundary_edges`: the full directions that lead out of the part
   of the network that a row's sources can still reach.
@@ -683,14 +687,20 @@ The version of the loaded NetGraph package, a string.
 
 ### ngraph.frontend.LoadSelection
 
-Cases to keep, comparison groups and candidates for the largest loss.
+Choose which computed placement cases retain link loads.
+
+Supply one entry per case, ordered by study and then by case. `required`
+marks cases to retain when successful. Each integer in `groups` is in
+`[0, 2**63)`. `candidates` marks cases to compare within their group. Both
+masks accept booleans or 0 and 1. The comparison retains every successful
+candidate tied for the largest positive loss in its group.
 
 ### ngraph.frontend.RefusedRoute
 
-A router that has no route to a destination of a demand, as it refused what it heard.
+A rejected BGP announcement that helps explain a missing route to a demand's destination.
 
-Traffic comes to it, or would have come if it had the route. The best of the routes that
-it refused stands for all of them.
+The route represents one router and destination. The rejection occurs because the
+AS path contains the router's own ASN more times than `allowas_in` allows.
 
 **Attributes:**
 
@@ -706,7 +716,11 @@ it refused stands for all of them.
 
 ### ngraph.frontend.SelectedResult
 
-Placement with loads by study and local case number, in scope, link and direction order.
+Placement with retained loads keyed by local case number in each study.
+
+Each retained array is read-only and counts units of `q`. Its axes follow
+`request.scope_keys`, `request.network.link_rows` and the link's sending
+end, A then B.
 
 **Attributes:**
 
@@ -724,24 +738,24 @@ Placement with loads by study and local case number, in scope, link and directio
 
 Compute the tunnels of a controller for all offers together.
 
-The result is that of a placement question on ``topology``, which holds the
-directions that the controller knows, with their metrics, capacities and loads.
-The controllers of a priority plan on what is left by the plans of older meshes and by
-the measured load of older traffic beside the meshes.
+`topology` holds the directions the controller knows, with their metrics,
+capacities and loads. For each priority, the controller plans on the capacity
+left after accounting for the planned bandwidth of earlier meshes and the
+measured load of earlier traffic outside the meshes.
 
-As in an IGP, a link counts only if both of its directions are known. An offer of
-zero gets tunnels too, and an offer whose tail cannot be reached gets none. LSPs
-of one offer that take the same path are returned as one tunnel with their numbers.
+A link counts only if both of its directions are known. An offer of zero can
+receive tunnels if its tail is reachable. Each NetLab-Model `Tunnel` groups
+the LSPs of one offer that take the same path and lists their numbers in `lsps`.
 
 ### ngraph.frontend.refused_routes
 
 `refused_routes(model: netlab_model.Model) -> tuple[ngraph.frontend._refused_routes.RefusedRoute, ...]`
 
-One route for each AS number and limit that leave a demand without a way.
+Find representative BGP route rejections, grouped by ASN and `allowas_in` limit.
 
-This reads the questions over BGP with nothing failed, and with the works that they
-name. A question about time has each work alone. A question that the model cannot ask
-yet is left out.
+Check static BGP questions in each maintenance state without failures. For time
+questions, check the network without maintenance and each task individually in
+its distinct drain states. Inspect questions that `netlab_model.ask` can bind.
 
 ### ngraph.frontend.run
 
@@ -759,8 +773,8 @@ handoffs of the Python interpreter lock. `outputs` selects extra readings. With
 cannot contain installed forwarding.
 
 For a computed placement, `load_selection=(required, groups, candidates)`
-selects loads in study and case order. Give boolean or 0/1 flags and nonnegative
-group numbers. The result's `selected_loads` maps case numbers in each
+selects loads in study and case order. Give boolean or 0/1 flags and group
+numbers from 0 to 2**63 - 1. The result's `selected_loads` maps case numbers in each
 study to arrays by scope, link and direction. It includes successful
 required cases and every candidate tied at its group's largest positive loss.
 Requesting all loads with `outputs.loads` keeps those too. Use
@@ -771,10 +785,11 @@ available. A large batch can need memory for many more cases than you keep.
 
 **Raises**
 
-- `ngraph.InputError` if an argument is invalid, or if a requested reading
-  cannot be published.
-- `netlab_model.Refused` if the model or the question cannot be computed.
-  Its `refusals` name the places in the model.
+- `ngraph.InputError` if an argument is invalid. With `evidence=True`, an
+  unsupported publication option also raises this error at `outputs`.
+- `netlab_model.Refused` if the model or the question cannot be computed,
+  including unsupported readings reported against the question. Its
+  `refusals` name the places in the model.
 
 ---
 

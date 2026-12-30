@@ -78,11 +78,12 @@ routing has converged after the failure, all of it takes the remaining path
 and leaves 20 Gb/s free.
 
 In the file, the maximum flow of a case is under
-`pairs[].result.delivered_units`. The delivered demand is under
-`demands[].delivered_units`, and its traffic in each direction of a link is
-under `rows[].edge_flows.links`. The
+`pairs[].result.delivered_units`. Placement stores its readings in columns.
+Use `netlab_model.unfold_case` to read the delivered demand under
+`demands[].delivered_units` and the traffic in each link direction under
+`rows[].edge_flows.links`. The
 [answers file guide](https://github.com/networmix/NetGraph/blob/v0.30.0/docs/reference/answers.md)
-describes the other fields.
+shows how to read both kinds of result.
 
 Placement delivers less than the maximum flow when the routing policy cannot
 use all the capacity. The
@@ -90,10 +91,10 @@ use all the capacity. The
 shows this on two parallel links of different capacity, where an equal split
 fills the small link and leaves most of the large one empty.
 
-A failure can also be physical. If the model describes the ducts under the
-links, one failure of a duct takes down every link that runs through it, and
-NetGraph calculates what the rest of the network delivers. The NetLab-Model
-README shows how to describe such a duct.
+A failure can also be physical. A duct failure removes every circuit that
+runs through it. A link goes down if it loses all its circuits. When some
+circuits survive, NetGraph computes delivery with the capacity that remains.
+The NetLab-Model README shows how to describe a duct.
 
 ## Documentation
 

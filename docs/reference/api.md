@@ -45,6 +45,7 @@ their rates.
 | `workers` | `None` | Maximum threads for cases. `None` sets the limit to the CPU count. NetGraph may use fewer, including one for repeated short native calls per demand. |
 | [`outputs`](api-full.md#ngraphoutputs) | `Outputs()` | Extra readings, for example `Outputs(edge_flows=True)`. |
 | `evidence` | `False` | `True` keeps the data needed to [publish the answers](questions.md#publish-from-python). |
+| [`load_selection`](questions.md#retain-loads-of-selected-cases) | `None` | Keep link loads for chosen cases and for cases tied at the largest positive loss in each group. |
 
 Two exceptions report bad input. [`InputError`](api-full.md#ngraphinputerror)
 concerns an argument and has a `path`, a `reason` and a `value`. For example,
@@ -58,7 +59,8 @@ run identifies it as the healthy reference.
 For example, requesting `loads` of a `max_flow` question raises `Refused`.
 With `evidence=True`, requesting those loads raises
 `InputError` at the path `("outputs", "loads")`. Use `edge_flows` for the flow
-of each pair instead.
+of each pair. The `calls` and `cost` readings of a maximum flow require
+`evidence=True`.
 
 ## Tunnels for a controller
 
@@ -71,11 +73,11 @@ one `TopologyEdge` for each direction, and the traffic that each head offers,
 as `TunnelOffer` values. The metrics, capacities and loads come from this
 topology and not from the model.
 
-The result has one `Tunnel` for each path, with the numbers of the LSPs that
-take it. It is the same as that of a placement on that topology: meshes are
-placed in priority order, on the capacity that older priorities leave. Older
-meshes take what their LSPs are planned with, and older traffic beside the
-meshes takes what the topology says that it carries now.
+The result groups the LSPs of each offer by path. Each NetLab-Model `Tunnel`
+names the mesh, head, tail and links, and lists the LSP numbers in `lsps`.
+Meshes are placed in priority order. Earlier meshes take their planned
+bandwidth, and earlier traffic outside the meshes takes the measured load
+reported by the topology.
 
 ## Capacity
 
@@ -206,10 +208,12 @@ depends on a setting that the model does not state, NetGraph refuses the
 question.
 
 With `forwarding: {table: saved}` the forwarding comes from a [recorded
-table](questions.md#replay-a-recorded-table), and the replay uses the traffic
-that was recorded with it. You can read loads and flows by direction. Residual
-capacities, flows by source, the forwarding program and costs belong to the
-original calculation and are not available.
+table](questions.md#replay-a-recorded-table). If the table includes offers,
+the replay uses those amounts. Otherwise it takes the offers from the
+question's demands and applies the admission rules on the captured network
+before replaying them in the target cases. You can read loads and flows by
+direction. Residual capacities, flows by source, the forwarding program and
+costs are unavailable for this replay.
 
 For each case of a `placement` question, `ResultStudy.fullest` has the direction
 with the greatest carried load divided by capacity, without any extra output and

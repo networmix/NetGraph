@@ -21,8 +21,11 @@ whether the hardware fits together.
 
 `ngraph run model.yaml` answers all questions and writes `model.answers.json`
 in the current directory. To answer some of them, repeat `--question NAME`.
-Questions that a selected one depends on are added and run first. Otherwise
-questions run in the order of their model addresses.
+A `max_scale` answer needed by a selected placement or by its source of
+installed forwarding is computed first. A placement that supplies installed
+forwarding can be evaluated as part of the replay without a separate answer
+in the file. Where several questions are ready, they run in model address
+order.
 
 ```bash
 ngraph run model.yaml --question unrestricted -r analysis.json
@@ -33,12 +36,12 @@ The first command saves the answer in `analysis.json`, and the second writes
 the same JSON to standard output. `-r` is short for `--results`. With
 `--no-results` the questions run and no answers are written.
 
-The answers file is replaced in one step after all questions have succeeded.
-If NetGraph refuses the model or a question, an existing file stays as it was,
-no directory is created and nothing goes to standard output. Time questions of
-the type `loss_over_time` need a simulator. If one of them is selected,
-NetGraph names it and stops before it answers any question, so select the
-others with `--question`.
+NetGraph writes the answers file atomically after all selected questions
+have run. If it refuses the model or a question, it leaves an existing
+destination in place and publishes no JSON. Time questions of the type
+`loss_over_time` need [NetLab-Sim](https://github.com/networmix/NetLab-Sim/blob/v0.4.0/README.md).
+If the selection includes one, NetGraph names it and stops before answering
+any question. Use `--question` to select the static questions.
 
 ## Choose extra results
 
@@ -46,7 +49,8 @@ others with `--question`.
 ngraph run --help
 ```
 
-The help lists all optional readings. These are the most common ones:
+The help lists all optional readings. The [`Outputs` reference](api-full.md#ngraphoutputs)
+explains each reading. These are the most common ones:
 
 | To see | Use |
 | --- | --- |
