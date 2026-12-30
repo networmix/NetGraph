@@ -1203,20 +1203,19 @@ def _compute(
                         policies, bound_demands, strict=True
                     )
                 )
-                sets, bindings, specs, designs, parts = (
+                sets, bindings, specs, parts = (
                     controlled_sets(
                         topology,
                         bound_rows,
                         bound_demands,
                         requested,
                         mask,
-                        (available, unreserved, plannable),
                         marks,
                         job.mark_nodes,
                         laid_sets,
                     )
                     if any(isinstance(row.forwarding, Mesh) for row in bound_rows)
-                    else ({}, {}, {}, {}, [])
+                    else ({}, {}, {}, [])
                 )
                 claims, ingresses = {}, []
                 for j, ((config, _, _), demand, allowed, ask) in enumerate(
@@ -1263,7 +1262,6 @@ def _compute(
                     graph,
                     claims,
                     lsp_sets=sets,
-                    designs=designs,
                     service=available,
                     reservable=unreserved,
                     plannable=plannable,

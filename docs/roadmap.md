@@ -125,31 +125,6 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
   shows a combined demand refused when an LSP passes another tail and its fragments share a congested direction
   that carries traffic. Support that replay once Core accepts an explicit tunnel path through another destination
   as part of one claim. Keep the demand's admission order and shared-capacity charging.
-- **Shared capacity between the tails of combined demands.** [`_allocations`](../ngraph/analysis/meshes.py)
-  estimates room for each tail separately before laying the LSPs. Two tails can count the same prefix or count
-  a tail that lies on the way to another. In a case measured while 0.30.0 was prepared, two disjoint ABC
-  triangles had 100-unit links, quantum 1 and one `centralized_te` mesh with `admission: none` and `count: 16`.
-  Two `combine` demands offered 160 each from both As to both Bs and to both Cs. With plane metrics 1 and 2 they
-  delivered 130 each, 260 of 320. Each counted a detour in the lower-metric plane over the link filled by the other.
-  Both demands were fully delivered with equal metrics, `count: 1` or `controlled` with 16 LSPs. Try dividing
-  each demand on the residual left by earlier ones, which would fix this case, and measure the extra work per failure.
-
-    In a trial while 0.30.0 was prepared, banning routes through other tails only in the room estimate raised
-    delivery from 39 to 157 of 160 in one generated network and lowered it from 160 to 62 of 160 in another.
-    The probes used six node names A–F, `controlled`, 16 LSPs, no drains and seeds 173 and 25 respectively.
-
-    The estimate also has to respect the number of LSPs per tail. With one LSP to each tail, a clear link of
-    10 to A, two clear links of 20 to B, and drained alternatives at metrics 2 to A and 90 to B, an offer of 50
-    sends 10 on the clear link to A and 40 on the costlier drained link to B. It could send 30 on the drained
-    link to A and 20 clear to B. If all three routes to B meet at X before a shared last link of 41 and A has only
-    its clear link, the current plan delivers all 50. A single order over all paths delivered only 40 in a trial
-    while 0.30.0 was prepared. It charged the room on X–B to both clear paths, even though one LSP can only use one.
-- **LSPs that are planned for nothing.** In [the drained-tail test](../tests/analysis/test_drain_preferences.py),
-  `test_address_marks_do_not_move_a_mesh_claim_to_another_priority`, two 10-unit demands share a 10-unit link.
-  With a one-LSP centralized TE mesh and controlled admission, the first demand to T1 gets 10 and the second to
-  T2 or T3 gets zero. Marking T3 as last resort changes delivery to 5 each because admission uses the zero-share
-  LSP laid to T3 even over a full link. Decide whether to lay that LSP and whether a positive-share LSP that
-  finds no room should remain unestablished.
 - **Common route tie rule across engines.** Equally good routes for an earlier priority can leave different residual
   capacities for later priorities. Define a shared tie rule when NetGraph and another engine must return
   identical lower-priority results, and compare the actual directed routes as well as total service.

@@ -729,45 +729,29 @@ def controlled_sets(
     demands,
     asks,
     mask,
-    capacities,
     marks,
     marked_nodes,
     laid: Mapping[tuple, ngc.ForwardingProgram] = MappingProxyType({}),
 ):
     """Bind the physical sets and ingress alternatives of one native priority.
 
-    `laid` has the LSPs of the sets that are laid already. `designs` holds what a
-    controller plans for if some row has several tails: it then plans every row once.
-    Admission may still use the LSPs to the other tails, which are laid for no demand.
+    `laid` has the LSPs of the sets that are laid already.
     `parts` has what each other row asks, and for each of its heads the sets to choose among.
     """
     graph = topology.graph
     specs, choices = _sets(topology, rows, demands, marks)
     ranks = {key: i for i, key in enumerate(specs)}
     sets = {}
-    marked = set(marked_nodes)
     restrictions = tuple(demand._restrictions for demand in demands)
     set_masks = _set_masks(topology, mask, specs, restrictions)
     for key, spec in specs.items():
         eligible = set_masks[key]
-        routing = spec.config.routing
         if key in laid:
             sets[ranks[key]] = ngc.LspSet(
                 spec.head, spec.tail, ngc.Pinned(laid[key]), eligibility=eligible
             )
             continue
-        if spec.tail in marked:
-            # Every path ending at this tail crosses its terminal mark once.
-            tail = graph.eligibility(
-                excluded_edges=np.flatnonzero(graph.edge_destinations() == spec.tail)
-            )
-            if marks is not None:
-                tail = ngc.Eligibility.intersect(marks, tail)
-            routing = te_config(spec.config, tail).routing
-        assert isinstance(routing, (ngc.DistributedTE, ngc.CentralizedTE))
-        sets[ranks[key]] = ngc.LspSet(
-            spec.head, spec.tail, routing, eligibility=eligible
-        )
+        sets[ranks[key]] = _native_set(graph, spec, eligible, marks, marked_nodes)
     ingress_by_head = defaultdict(list)
     if topology._ingresses:
         for i, ref in enumerate(topology.edge_refs):
@@ -778,35 +762,6 @@ def controlled_sets(
         for i, groups in choices.items()
         if not any(key in laid for group in groups for key in group)
     ]
-    designs = {}
-    if any(len(group) > 1 for groups in choices.values() for group in groups):
-        everything = np.ones(graph.num_edges(), dtype=np.int64)
-        # Admission divides a row among those of its heads that reach a tail.
-        reached = {
-            key
-            for key, spec in specs.items()
-            if _widest(graph, set_masks[key], everything, (spec.head,), {spec.tail})
-        }
-        allocations = _allocations(
-            topology,
-            specs,
-            {
-                i: live
-                for i, groups in choices.items()
-                if (live := [g for g in groups if not reached.isdisjoint(g)])
-                and not any(key in laid for group in groups for key in group)
-            },
-            asks,
-            set_masks,
-            capacities,
-            marks,
-            marked_nodes,
-        )
-        designs = {
-            ranks[key]: min(sum(units.values()), LIMIT - 1)
-            for key, units in allocations.items()
-            if not specs[key].reserving and key not in laid
-        }
     bindings = {}
     for j, groups in choices.items():
         allowed = {
@@ -823,7 +778,21 @@ def controlled_sets(
             )
         )
         bindings[j] = allowed, ingress
-    return sets, bindings, specs, designs, parts
+    return sets, bindings, specs, parts
+
+
+def _native_set(graph, spec, eligible, marks, marked_nodes):
+    """The LSP set of Core, in which every path to a marked tail crosses one more mark."""
+    routing = spec.config.routing
+    if spec.tail in marked_nodes:
+        tail = graph.eligibility(
+            excluded_edges=np.flatnonzero(graph.edge_destinations() == spec.tail)
+        )
+        if marks is not None:
+            tail = ngc.Eligibility.intersect(marks, tail)
+        routing = te_config(spec.config, tail).routing
+    assert isinstance(routing, (ngc.DistributedTE, ngc.CentralizedTE))
+    return ngc.LspSet(spec.head, spec.tail, routing, eligibility=eligible)
 
 
 def lay_paths(
@@ -834,15 +803,8 @@ def lay_paths(
     Every row must use one LSP set, and `asks` add up to less than 2^62. Return the LSPs of each set and what their plans leave.
     Not known is what the traffic leaves, for which the claims must be admitted.
     """
-    sets, _, specs, _, _ = controlled_sets(
-        topology,
-        rows,
-        demands,
-        asks,
-        mask,
-        (available, available, plannable),
-        marks,
-        marked_nodes,
+    sets, _, specs, _ = controlled_sets(
+        topology, rows, demands, asks, mask, marks, marked_nodes
     )
     placed = native_forwarding(
         ngc.place_lsp_sets,
@@ -910,30 +872,57 @@ def _native_setup(spec, ledger, mask, amount, reserve):
         owner.remove()
 
 
-def _lay(topology, sets, allocations, masks, available, plannable):
-    """Lay the LSPs of all controllers of a priority together, and return what they leave."""
+def _lay(
+    topology, sets, choices, asks, masks, marks, marked_nodes, available, plannable
+):
+    """Lay the LSPs of all controllers of a priority together.
+
+    Return the LSPs of each set, what every row sends over it, and what the plans leave.
+    """
     keys = [key for key, spec in sets.items() if not spec.reserving]
+    allocations = {key: {} for key in keys}
     if not keys:
-        return {}, plannable.copy()
-    amounts = [sum(allocations[key].values()) for key in keys]
+        return {}, allocations, plannable.copy()
+    several = []
+    for i, group, units in _requests(sets, choices, asks, reserving=False):
+        if len(group) == 1:
+            allocations[group[0]][i] = units
+        else:
+            several.append((i, group, units))
+    ranks = {key: rank for rank, key in enumerate(keys)}
     placed = native_forwarding(
         ngc.place_lsp_sets,
         topology.graph,
         {
-            i: ngc.LspSet(
-                sets[key].head,
-                sets[key].tail,
-                sets[key].config.routing,
-                eligibility=masks[key],
+            rank: _native_set(
+                topology.graph, sets[key], masks[key], marks, marked_nodes
             )
-            for i, key in enumerate(keys)
+            for key, rank in ranks.items()
         },
         # A share of a wider design is wider than every link too.
-        {i: min(amount, LIMIT - 1) for i, amount in enumerate(amounts)},
+        {
+            rank: min(sum(allocations[key].values()), LIMIT - 1)
+            for key, rank in ranks.items()
+        },
         service=available,
         plannable=plannable,
+        choices=[(units, [ranks[key] for key in group]) for _, group, units in several],
     )
-    return dict(zip(keys, placed.sets.values(), strict=True)), placed.plannable.copy()
+    for (i, group, _), row in zip(several, placed.divisions, strict=True):
+        for key, units in zip(group, row, strict=True):
+            allocations[key][i] = units
+    setup = dict(zip(keys, placed.sets.values(), strict=True))
+    return setup, allocations, placed.plannable.copy()
+
+
+def _requests(sets, choices, asks, *, reserving):
+    """What each head of a row asks, with the LSP sets to choose among."""
+    return [
+        (i, group, units)
+        for i, groups in choices.items()
+        if sets[groups[0][0]].reserving is reserving
+        for group, units in zip(groups, split_units(asks[i], len(groups)), strict=True)
+    ]
 
 
 def _parts(sets, setup, allocations, count):
@@ -1193,21 +1182,25 @@ def _share_by_cost(units, offers):
 
 
 def _allocations(
-    topology, sets, choices, asks, set_masks, capacities, marks, marked_nodes
+    topology,
+    sets,
+    choices,
+    asks,
+    set_masks,
+    available,
+    unreserved,
+    marks,
+    marked_nodes,
 ):
-    """Divide what is asked among the LSP sets, as units by set and row.
+    """Divide what is asked among the LSP sets of head ends, as units by set and row.
 
     A row with a choice of tails sends its units where the paths cost least. Tails at one
     cost share them equally, and capacity only bounds what a tail gets.
-    `capacities` are those for traffic, for reservations and for the plans of controllers.
     """
     graph = topology.graph
-    available, unreserved, plannable = capacities
-    # A controller plans on what the plans of older priorities leave.
-    planning = {
-        True: ((available, unreserved), np.minimum(available, unreserved)),
-        False: ((plannable, plannable), plannable),
-    }
+    requests = _requests(sets, choices, asks, reserving=True)
+    sets = {key: spec for key, spec in sets.items() if spec.reserving}
+    room = np.minimum(available, unreserved)
     marked_tails = {topology._public_nodes[node] for node in marked_nodes}
     marked_edges = None if marks is None else ~marks.edge_allowed()
     clear_masks = {}
@@ -1221,8 +1214,7 @@ def _allocations(
         cache_key = key, amount, clear
         if cache_key not in probes:
             eligible = set_masks[key] if not clear else clear_masks[key]
-            (service, reservable), _ = planning[sets[key].reserving]
-            entry = ngc.FlowLedger(graph, service, reservation_baseline=reservable)
+            entry = ngc.FlowLedger(graph, available, reservation_baseline=unreserved)
             _, result = _native_setup(sets[key], entry, eligible, amount, False)
             # A set already has one absorbing tail. Its address contributes
             # exactly one mark per delivered unit, without changing its layout.
@@ -1253,13 +1245,7 @@ def _allocations(
             high = min(
                 limits[key],
                 spec.config.routing.tunnel_count.per_head
-                * _widest(
-                    graph,
-                    eligible,
-                    planning[spec.reserving][1],
-                    (spec.head,),
-                    {spec.tail},
-                ),
+                * _widest(graph, eligible, room, (spec.head,), {spec.tail}),
             )
             # Find the largest design that the clear set carries whole.
             low = 0
@@ -1272,34 +1258,21 @@ def _allocations(
             clear_caps[key] = low
         return clear_caps[key]
 
-    limits = (
-        {}
-        if any(len(group) > 1 for value in choices.values() for group in value)
-        else None
-    )
+    limits = {} if any(len(group) > 1 for _, group, _ in requests) else None
 
     allocations = {key: {} for key in sets}
-    entries = {}
+    entry = ngc.FlowLedger(graph, available, reservation_baseline=unreserved)
 
     def path_steps(key, eligible):
         """Return the paths to a tail for all it can take, as ((crossings, metric), size)."""
         spec = sets[key]
-        if spec.reserving not in entries:
-            (service, reservable), _ = planning[spec.reserving]
-            entries[spec.reserving] = ngc.FlowLedger(
-                graph, service, reservation_baseline=reservable
-            )
-        routing = spec.config.routing
         owner = ngc.FlowPolicy(
-            entries[spec.reserving],
+            entry,
             (spec.head,),
             (spec.tail,),
             ngc.FlowPolicyConfig(
                 routing=ngc.CentralizedTE(
-                    source_allocation=ngc.SourceAllocation.OPTIMIZED,
-                    support=routing.support
-                    if isinstance(routing, ngc.CentralizedTE)
-                    else None,
+                    source_allocation=ngc.SourceAllocation.OPTIMIZED
                 )
             ),
             eligible,
@@ -1322,11 +1295,7 @@ def _allocations(
         # Combined destinations remain one claim, divided among their tails.
         for key, spec in sets.items():
             limit = spec.config.routing.tunnel_count.per_head * _widest(
-                graph,
-                set_masks[key],
-                planning[spec.reserving][1],
-                (spec.head,),
-                {spec.tail},
+                graph, set_masks[key], room, (spec.head,), {spec.tail}
             )
             if limit:
                 paths[key] = path_steps(key, set_masks[key])
@@ -1349,14 +1318,6 @@ def _allocations(
                 result.append((cost, taken))
         return result
 
-    requests = [
-        (i, group, units)
-        for i, asked in enumerate(asks)
-        if i in choices
-        for group, units in zip(
-            choices[i], split_units(asked, len(choices[i])), strict=True
-        )
-    ]
     for i, group, rest in sorted(requests, key=lambda row: len(row[1])):
         if len(group) == 1:
             allocations[group[0]][i] = rest
@@ -1445,16 +1406,36 @@ def place(
         choices,
         asks,
         set_masks,
-        (available, unreserved, plannable),
+        available,
+        unreserved,
         marks,
         marked_nodes,
     )
     ledger = ngc.FlowLedger(graph, available, reservation_baseline=unreserved)
     owners = []
     try:
-        new = {key: spec for key, spec in sets.items() if key not in laid}
+        # LSPs that are laid already are followed, and only their rows are divided here.
+        held = {i for i, groups in choices.items() if groups[0][0] in laid}
         before = np.maximum(plannable - planned_loads(graph, laid.values()), 0)
-        planned, left = _lay(topology, new, allocations, set_masks, available, before)
+
+        def lay(rows, room):
+            chosen = {i: choices[i] for i in rows}
+            used = {key for groups in chosen.values() for g in groups for key in g}
+            return _lay(
+                topology,
+                {key: spec for key, spec in sets.items() if key in used},
+                chosen,
+                asks,
+                set_masks,
+                marks,
+                marked_nodes,
+                available,
+                room,
+            )
+
+        _, followed, _ = lay(held, plannable)
+        planned, divided, left = lay(choices.keys() - held, before)
+        allocations |= followed | divided
         setup = {
             **planned,
             **{key: _Placed(laid[key]) for key in sets if key in laid},

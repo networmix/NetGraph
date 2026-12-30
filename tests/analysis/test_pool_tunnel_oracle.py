@@ -166,7 +166,8 @@ def test_pool_layout_costs_and_failures(mesh, failed_node, failed_link, cheap, w
     )
     (job,) = resolve_cases(topology, (case,))
     mask = _intersect_exclusions(topology, job.nodes, job.edges)
-    expected = oracle(mesh, cheap, wide, 32)
+    # The LSPs are laid for what the two links have room for.
+    expected = oracle(mesh, cheap, wide, min(32, cheap + wide))
     ledger, owners = policy_roster(topology, demands._demands, mask)
     try:
         outputs = ngc.OutputOptions(

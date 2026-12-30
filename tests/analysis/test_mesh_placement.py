@@ -231,18 +231,19 @@ def test_reservations_follow_pair_address_not_demand_order(reverse):
     )
 
 
-def test_a_link_goes_to_the_tail_that_comes_first():
-    net = Network(("s", "m", "a", "z"), (0, 1, 1), (1, 2, 3), (10, 10, 10), (1, 1, 1))
+@pytest.mark.parametrize("names", ["az", "za"])
+def test_a_full_link_is_shared_between_the_tails(names):
+    net = Network(("s", "m", *names), (0, 1, 1), (1, 2, 3), (10, 10, 10), (1, 1, 1))
     mesh = ng.Mesh("gold", 1, ng.CentralizedTE("equal"), admission="none")
     rows = (
         Demand("first", 10, ng.Flow((0,), (3,)), mesh),
         Demand("second", 10, ng.Flow((0,), (2,)), mesh),
     )
     result = _place(net, rows)
-    # The LSP to a takes all of s-m, and none is left for one to z.
-    assert result.delivered.tolist() == [[0, 10]]
-    assert result.edge_drops.tolist() == [[0, 0]]
-    assert result.source_drops.tolist() == [[10, 0]]
+    # Each LSP is laid for its half of s-m, and the heads send everything into it.
+    assert result.delivered.tolist() == [[5, 5]]
+    assert result.edge_drops.tolist() == [[5, 5]]
+    assert result.source_drops.tolist() == [[0, 0]]
     assert result.outputs.edge_reservations.links.sum() == 0
 
 
@@ -309,7 +310,7 @@ def test_overlapping_combined_tails_lay_the_common_set_once():
         3: 1,
     }
     assert result.delivered.tolist() == [[10, 10]]
-    assert result.outputs.loads.tolist() == [[[1, 0], [19, 0], [0, 0]]]
+    assert result.outputs.loads.tolist() == [[[1, 0], [18, 0], [1, 0]]]
 
 
 def test_the_second_controlled_pair_goes_around_a_link_that_the_first_takes():
@@ -565,10 +566,8 @@ def test_max_scale_searches_a_shared_mesh_pair():
     assert first.pairs == (ng.PairPlan(0, 1, 16, 16, 16, 16),)
 
 
-@pytest.mark.parametrize(
-    ("admission", "delivered"), [("controlled", [1, 0]), ("none", [1, 1])]
-)
-def test_alternate_tail_binding_keeps_the_earlier_cheaper_choice(admission, delivered):
+@pytest.mark.parametrize("admission", ["controlled", "none"])
+def test_a_choice_leaves_the_cheap_tail_to_a_demand_without_one(admission):
     net = Network(("s", "cheap", "dear"), (0, 0), (1, 2), (1, 1), (1, 2))
     mesh = ng.Mesh("m", 1, ng.CentralizedTE("optimized"), admission=admission)
     rows = (
@@ -577,8 +576,8 @@ def test_alternate_tail_binding_keeps_the_earlier_cheaper_choice(admission, deli
     )
     p = ng_prepare(net, demands={"d": rows}, units=UnitsSettings(1))
     result = PlacementQuery("d").run(p, outputs=ng.Outputs(loads=True))
-    assert result.delivered.tolist() == [delivered]
-    assert result.outputs.loads.tolist() == [[[1, 0], [int(admission == "none"), 0]]]
+    assert result.delivered.tolist() == [[1, 1]]
+    assert result.outputs.loads.tolist() == [[[1, 0], [1, 0]]]
 
 
 def test_ordered_signaling_keeps_actual_holds_and_leaves_service_for_the_junior():

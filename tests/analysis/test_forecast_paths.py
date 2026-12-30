@@ -297,7 +297,7 @@ def test_paths_laid_without_admission_are_the_same():
 @pytest.mark.parametrize("admission", ["controlled", "none"])
 @pytest.mark.parametrize("first", [0, 1])
 def test_a_forecast_wider_than_one_demand_can_be(admission, first):
-    """With one unit over 2^62, the first of 8 LSPs is too large for the shorter link."""
+    """A forecast of 2^62 units or more is laid for its share, which is all that the links have."""
     network = Network(("a", "b"), (A, A), (B, B), (2**59, 3 * 2**58), (1, 2))
     model = ng.Mesh(
         "m",
@@ -313,4 +313,9 @@ def test_a_forecast_wider_than_one_demand_can_be(admission, first):
         result = place(
             network, rows, [(1, 0, 0)], outputs=ng.Outputs(loads=True, plan=plan)
         )
-        assert forward(result) == ([0, 1] if first else [1, 0])
+        assert forward(result) == [1, 0]
+        if plan:
+            (pair,) = result.outputs.plan[0, 0].pairs
+            assert pair.design_demand == 2**62 + first
+            # Eight LSPs of 5 * 2^55: three and four fit whole, and the last finds 4 * 2^55.
+            assert pair.bandwidth == 39 * 2**55

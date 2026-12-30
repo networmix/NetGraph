@@ -308,7 +308,7 @@ def test_marks_before_a_shared_last_link_cost_no_delivery(last, detour, lsps):
         ("controlled", ng.DistributedTE(), [5, 5]),
         ("controlled", ng.CentralizedTE("optimized"), [5, 5]),
         ("none", ng.DistributedTE(), [10, 0]),
-        ("none", ng.CentralizedTE("optimized"), [10, 0]),
+        ("none", ng.CentralizedTE("optimized"), [5, 5]),
     ],
 )
 def test_address_marks_do_not_move_a_mesh_claim_to_another_priority(
@@ -339,19 +339,9 @@ def test_address_marks_do_not_move_a_mesh_claim_to_another_priority(
         outputs=ng.Outputs(loads=True),
         workers=1,
     )
-    drained_tail = [expected] * 2
-    if admission == "controlled" and isinstance(routing, ng.CentralizedTE):
-        # T2 and T3 get equal shares and S-X is full, so d2 has no LSP. A demand with T2
-        # as its only tail gets the same.
-        assert placed.delivered.tolist() == [[10, 0]] * 2 + drained_tail
-    else:
-        assert placed.delivered.tolist() == [expected] * 2 + drained_tail
-    first, second = expected
-    # The first LSP of a controller takes all of S-X, so there is none to T2 for d2. The
-    # one to the drained T3 is laid for no demand, and admission shares S-X with it.
-    drained = admission == "controlled" and isinstance(routing, ng.CentralizedTE)
-    tails = [first, 0, second] if drained else [first, second, 0]
-    assert placed.outputs.loads[3, :, 0].tolist() == [10, *tails]
+    assert placed.delivered.tolist() == [expected] * 4
+    # T2 takes all of d2 while T3 is drained.
+    assert placed.outputs.loads[3, :, 0].tolist() == [10, *expected, 0]
 
 
 @pytest.mark.parametrize("routing", [ng.DistributedTE(), ng.CentralizedTE("optimized")])

@@ -56,12 +56,12 @@ def test_written_up_to_256_mesh_delivers_twelve():
 def test_up_to_plans_the_most_bandwidth_with_the_fewest_lsps():
     net, flow = _g01()
     mesh = ng.Mesh("shared", 10, ng.CentralizedTE("optimized"), up_to=True)
-    # The two paths pass 2 and 10. One LSP plans 10, two plan 7 + 3, three 5 + 4 + 2 and
-    # four 4 + 3 + 3 + 2, all of the capacity. Equal shares of 11 fit these four.
+    # The two paths pass 2 and 10, so the demand has a share of 12. Four LSPs of 3 plan 11 of
+    # it. Five plan it all, 3 + 3 + 2 + 2 on one path and 2 on the other.
     (row,) = _rows(_placement(net, (Demand("d", 13, flow, mesh),), q=1))
-    assert row.result.delivered == 11
+    assert row.result.delivered == 12
     (pair,) = row.result.plan.pairs
-    assert (pair.tunnel_count, pair.bandwidth) == (4, 12)
+    assert (pair.tunnel_count, pair.bandwidth) == (5, 12)
 
 
 def test_pinned_dag_pools_splits_where_pinned_routes_keep_them_separate():
