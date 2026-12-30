@@ -1661,7 +1661,7 @@ def _contended_tails(topology, rows, replays):
         ("demands", row.demand, *row.branch, "destinations"),
         f"mesh {row.forwarding.name}: an LSP to tail {names[tail]} "
         f"passes tail {names[through]} of the same combined destination. "
-        "Core cannot replay it as one claim on a congested direction. "
+        "Replay cannot keep the combined claim on a congested direction. "
         "Ask for the tails as separate demands or exclude the crossing",
         tuple(topology._public_names[node] for node in row.flow.destinations),
     )

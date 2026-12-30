@@ -198,7 +198,7 @@ questions:
     assert refusal.message == (
         f"question 'kept', study 0, case 1 (down {cut!r} in failure 'cut'): "
         "mesh net/gold: an LSP to tail b passes tail a of the same combined destination. "
-        "Core cannot replay it as one claim on a congested direction. "
+        "Replay cannot keep the combined claim on a congested direction. "
         "Ask for the tails as separate demands or exclude the crossing"
     )
 

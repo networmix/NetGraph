@@ -301,7 +301,7 @@ class _Rendered:
             raise InputError(
                 installed.destination_path,
                 f"{installed.where}an LSP to tail {tail} passes tail {through} "
-                "of the same combined destination. Core cannot replay it as one claim "
+                "of the same combined destination. Replay cannot keep the combined claim "
                 "on a congested direction. Ask for the tails as separate demands or "
                 "exclude the crossing",
                 tuple(

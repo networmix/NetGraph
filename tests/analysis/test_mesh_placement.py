@@ -413,7 +413,7 @@ def test_contended_combined_crossing_refuses_at_the_demand():
     assert err.value.path == ("demands", "combine", "destinations")
     assert err.value.reason == (
         "mesh gold: an LSP to tail b passes tail a of the same combined destination. "
-        "Core cannot replay it as one claim on a congested direction. "
+        "Replay cannot keep the combined claim on a congested direction. "
         "Ask for the tails as separate demands or exclude the crossing"
     )
 
