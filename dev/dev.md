@@ -29,7 +29,7 @@ with the documented results. The bandwidth unit and its checks are described in
 
 ## Publishing
 
-The [publish workflow](../.github/workflows/publish.yml) uploads to PyPI when a
-GitHub release is published. To run the build and checks without publishing, run
-the workflow manually with `test_pypi` unset. Set `test_pypi` to upload the result
-to Test PyPI.
+Pushing the tag and publishing its GitHub release are separate steps. Only
+publishing the GitHub release triggers the [PyPI upload](../.github/workflows/publish.yml).
+To run the build and checks, start the workflow manually with `test_pypi` unset.
+Set `test_pypi` to upload the result to Test PyPI.
