@@ -366,7 +366,8 @@ def deliver(
             rows = {i for wire in component for i in busy[wire]}
             previous = tuple(tuple(0 for _ in busy[wire]) for wire in component)
             before_previous = None
-            for _ in range(64 * len(component)):
+            kept = previous
+            for turn in range(1, 64 * len(component) + 1):
                 inputs = {i: _trace(walks[i], injections[i], carried[i]) for i in rows}
                 current = tuple(settle(wire, inputs) for wire in component)
                 for wire, values in zip(component, current, strict=True):
@@ -380,9 +381,16 @@ def deliver(
                     raise SharingFailure(
                         "does not settle (period two)", rows, component
                     )
+                # A round depends on the state before it alone. If an earlier state
+                # comes back, the rounds repeat themselves. One state is kept, and it
+                # is renewed at every power of two.
+                if current == kept or turn == 64 * len(component):
+                    raise SharingFailure(
+                        "does not settle (round limit)", rows, component
+                    )
+                if turn & (turn - 1) == 0:
+                    kept = current
                 before_previous, previous = previous, current
-            else:
-                raise SharingFailure("does not settle (round limit)", rows, component)
         sends = tuple(
             _trace(w, a, c) for w, a, c in zip(walks, injections, carried, strict=True)
         )

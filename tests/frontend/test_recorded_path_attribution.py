@@ -1,5 +1,7 @@
 """Recorded replay keeps final wire loads per walk and publishes their sums."""
 
+from types import SimpleNamespace
+
 import pytest
 from netlab_model import (
     Place,
@@ -12,6 +14,7 @@ from netlab_model import (
 )
 
 from ngraph import InputError, Outputs, frontend
+from ngraph.analysis import _table_replay
 from ngraph.analysis._table_replay import deliver
 
 
@@ -117,3 +120,25 @@ def test_two_demands_publish_link_loads_summed_over_their_walks():
     assert study.leaf_amounts["delivered"].tolist() == [[4, 2]]
     assert study.from_a.tolist() == [[3, 3]]
     assert study.scope_from_a.tolist() == [[[3, 3]]]
+
+
+def test_a_ring_that_repeats_itself_ends_soon(monkeypatch):
+    """Two walks lose traffic to each other on three links, and their states repeat with a
+    period above two. That is known long before the limit of 64 rounds for each link."""
+
+    def walk(*wires):
+        forward = [
+            SimpleNamespace(action="", arcs=((i, wire, 1),))
+            for i, wire in enumerate(wires, 1)
+        ]
+        return (*forward, SimpleNamespace(action="receive", arcs=()))
+
+    rounds = []
+    trace = _table_replay._trace
+    monkeypatch.setattr(
+        _table_replay, "_trace", lambda *args: rounds.append(args) or trace(*args)
+    )
+    with pytest.raises(_table_replay.SharingFailure, match="round limit") as error:
+        deliver((walk(0, 1, 2), walk(2, 0, 1)), (1, 2), {0: 1, 1: 1, 2: 2})
+    assert (error.value.rows, error.value.wires) == ((0, 1), (0, 1, 2))
+    assert len(rounds) < 64
