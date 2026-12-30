@@ -932,38 +932,106 @@ def test_lsps_keep_to_the_directions_that_the_most_traffic_leaves_them():
     assert min(seen.values()) > 20, seen
 
 
-def test_a_ring_with_room_for_the_direct_paths_loses_nothing():
-    # Every direction of a ring could carry both demands, which is more than it
-    # holds. But the direct paths have room for them, so no LSP takes the way around.
+def _both_ways(inner, flows):
+    """Two ASes of routers a, b and c, and heads that program new LSPs at different speed.
+
+    For a while both demands from outside are cut off, so the first LSPs after that are
+    laid for less than the traffic that comes.
+    """
     links = [
-        (f"{name}{ends}", name + ends[0], name + ends[1], 10, metric)
-        for name in "pq"
-        for ends, metric in (("ab", 1), ("cb", 1), ("ac", 5))
-    ]
-    links += [
-        ("X-in", "X", "pa", 60, 1),
-        ("U-pq", "pb", "qa", 60, 1),
-        ("Y2-out", "qb", "Y2", 60, 1),
-        ("Y-in", "Y", "qc", 60, 1),
-        ("V-qp", "qb", "pc", 60, 1),
-        ("X2-out", "pb", "X2", 60, 1),
+        (n + name, n + a, n + b, *rest) for n in "pq" for name, a, b, *rest in inner
     ]
     doc = _network(
         {a + b: n for a, n in (("p", 10), ("q", 20)) for b in "abc"}
         | {"X": 901, "X2": 902, "Y": 903, "Y2": 904},
         links,
-        [("u", "X", "Y2", 6, 0), ("v", "Y", "X2", 6, 0)],
-        [("m", ["u", "v"], 2)],
+        [("u", "X", "Y2", 6, 0), ("v", "Y", "X2", 6, 0), *flows],
+        [("m", ["u", "v", *(name for name, *_ in flows)], 1)],
     )
+    for name, node in doc["network"]["nodes"].items():
+        node["fib_update_time"] = 120 if name.endswith("a") else 2
+    doc["rules"][0]["set"].pop("fib_update_time")
+    doc["domains"]["wan"] |= {"controller_delay": 5, "controller_period": 100}
+    doc["failures"] = {"cut": {"links": ["X-in", "Y-in"], "any": "all"}}
     doc["questions"]["timed"] = {
         "type": "loss_over_time",
         "demands": "**",
-        "horizon": 120000,
+        "horizon": 8000,
+        "outages": [{"failures": "cut", "start": 250, "end": 600}],
     }
-    model = nm.build_model(doc)
+    return doc
+
+
+def _doors(doc, doors):
+    for name, a, b in doors:
+        doc["network"]["links"][name] = {"ends": [a, b], "capacity": 60, "metric": 1}
+    return nm.build_model(doc)
+
+
+def test_a_ring_with_room_for_the_direct_paths_loses_nothing():
+    # Every direction of a ring could carry both demands, which is more than it
+    # holds. But the direct paths have room for them, so no LSP takes the way around.
+    model = _doors(
+        _both_ways(
+            [("ab", "a", "b", 10, 1), ("cb", "c", "b", 10, 1), ("ac", "a", "c", 10, 5)],
+            [],
+        ),
+        [
+            ("X-in", "X", "pa"),
+            ("U-pq", "pb", "qa"),
+            ("Y2-out", "qb", "Y2"),
+            ("Y-in", "Y", "qc"),
+            ("V-qp", "qb", "pc"),
+            ("X2-out", "pb", "X2"),
+        ],
+    )
     study = _result(model)
     assert study.delivered.tolist() == [[6, 6]]
     assert [_settled(study, 0)] == list(_runs(model))
+
+
+def test_one_state_at_rest_over_parallel_links_is_no_answer():
+    # With all traffic both LSPs of an AS have a link of their own. But the plans swap
+    # these links as long as less comes from the other AS, and until the slower head
+    # follows, both LSPs share a link and lose traffic, so less comes again.
+    model = _doors(
+        _both_ways(
+            [
+                ("ab", "a", "b", 60, 4),
+                ("one", "b", "c", 6, 1),
+                ("two", "b", "c", 14, 1),
+            ],
+            [("a", "pa", "pc", 1, 0), ("b", "qa", "qc", 1, 0)],
+        ),
+        [
+            ("X-in", "X", "pb"),
+            ("U-pq", "pc", "qa"),
+            ("Y2-out", "qc", "Y2"),
+            ("Y-in", "Y", "qb"),
+            ("V-qp", "qc", "pa"),
+            ("X2-out", "pc", "X2"),
+        ],
+    )
+    request = nm.ask(model, "timed")
+    answer = sim.run(
+        request,
+        controller=lambda read: frontend.place_tunnels(
+            request, read.topology, read.offers
+        ),
+        outputs=sim.Outputs(delivery=True),
+    )
+    nm.attach(model, request, answer)
+    (run,) = answer.studies[0].runs
+    rows = [
+        (rates["interval"][0], rates["delivered"])
+        for rates in run.delivery
+        if rates["leaf"]["demand"] == "u" and rates["interval"][0] > 4000
+    ]
+    assert len(rows) > 20 and len({delivered for _, delivered in rows}) > 1, rows
+    request = nm.ask(model, "static")
+    result = frontend.run(request, workers=1, evidence=True)
+    with pytest.raises(nm.BoundRefused, match="can depend on what happened before"):
+        nm.attach(model, request, result)
 
 
 _EVENTS = {

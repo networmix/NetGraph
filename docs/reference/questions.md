@@ -428,8 +428,11 @@ laid before. For each direction it adds up what all LSPs that can come to use it
 may carry. An LSP takes a path of more metric only if each cheaper path has a
 direction that can be full by this count. So two regions with rings and demands
 both ways have an answer as long as the LSPs of least metric fit. Each of several
-parallel links is counted as if all LSPs over them were on that one, so a case can
-be left open although only one outcome is possible.
+parallel links is counted as if all LSPs over them were on that one, because the
+LSPs of an earlier laying and of the present one can meet there. A case can thus
+be left open although only one state is at rest. Such a network need not come to
+it: if one head programs its table later than another, the controllers can change
+between two layings for ever.
 
 A case also fails if the routers of one AS send traffic round in a loop, which
 they can do if their `allowas_in` differs. The message names these routers. A

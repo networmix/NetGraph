@@ -185,6 +185,19 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
 - **Default failure states.** A placement normally computes forwarding in each failed network. A
   [separate replay question](reference/api.md#replay) uses an earlier installation. Consider returning both by
   default when studies routinely need the comparison and can justify the extra computation and result rows.
+- **A narrower refusal for parallel links under BGP meshes.** [`Part.fill`](../ngraph/frontend/_bgp_history.py)
+  counts all LSPs over a bundle on each of its links. So a case with demands both ways through two ASes has no
+  answer once the LSPs over a bundle offer more than one of its links holds, even if the bundle has room. On random
+  regions with bundles of 2 or 4 links this left 9 % of the cases open at a light load, 46 % at twice and 67 % at
+  three times that load. That only one state is at rest does not suffice for an answer. Take two ASes with routers
+  a, b, c, a link a–b of 60 and parallel links b–c of 6 and 14, one LSP per pair, one unit a→c in each AS, and two
+  demands of 6 that go b→c in one AS and a→c in the other. The controller puts a→c on the link of 6 and b→c on that
+  of 14 while up to 5 units come from the other AS, and swaps them at 6. Only the state with both demands whole is
+  at rest. But with a controller period of 100 ms and a FIB update of 120 ms at a and 2 ms at b, NetLab-Sim changes
+  between both layings for ever after a repair, because the mixture of them loses. A bound for a bundle exists: if
+  the LSPs over it carry at most U, none has a share above s, and its links have r₁, r₂, … left, then each LSP
+  finds room if U − s < Σ max(0, rᵢ − s + 1). It holds within one laying. A narrower refusal must also show that
+  no mixture of two layings loses, or that the losses of a mixture cannot come back.
 - **Python work under the interpreter lock.** [`_placement_workers`](../ngraph/analysis/placement.py) already
   keeps short per-demand native calls on one thread when all priorities use that path. On a 96-pod DC-BB
   model with eight workers, measure time waiting for the lock in failure solving outside the native batch.

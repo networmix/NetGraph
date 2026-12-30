@@ -16,6 +16,10 @@ to a direction fits, that direction never turns an LSP away, and an LSP never ta
 path that costs more than its cheapest one over such directions. The directions that
 can be full follow from this one after the other, whatever has been laid before.
 
+Heads take new LSPs at different times, so old and new ones carry traffic side by side.
+The bound holds for every such mixture: it counts all traffic of a head and a tail on
+each direction that any of their LSPs can ever use, not on the paths of one laying.
+
 An LSP visits no router twice either. So it crosses a link without a way around it in
 one direction only, and where links form rings, it never comes back to the router at
 which it entered them, nor leaves again the one at which it goes on.
