@@ -12,7 +12,7 @@ import netgraph_core as ngc
 import netlab_model as nm
 import numpy as np
 
-from ngraph._errors import UnitRangeError
+from ngraph._errors import UnitRangeError, core_batch_case
 from ngraph.analysis.cases import Case
 from ngraph.analysis.costs import path_cost_report
 from ngraph.analysis.meshes import _set_masks, _sets
@@ -30,6 +30,7 @@ from ngraph.analysis.placement_values import (
 from ngraph.analysis.units import required_units
 from ngraph.frontend import _load_selection
 from ngraph.frontend import _placement_reader as reader
+from ngraph.frontend._capacity_refusal import case_location
 from ngraph.frontend._controller import _prepare_round
 from ngraph.frontend._outputs import _Edges
 from ngraph.model._typed_network import _read_only
@@ -582,15 +583,31 @@ def placement(request, bound, query, outputs, workers, evidence, selection):
     if selection is not None and not outputs.loads:
         loads = tuple([0] * extra + column for column in selection)
     budget = _run_options(outputs, workers)
-    result = ngc.place_cases(
-        t.graph,
-        priorities,
-        jobs,
-        order=order,
-        loads=loads,
-        costs=outputs.cost_distribution or (controlled and outputs.cost),
-        workers=min(n, budget, 8),
-    )
+    try:
+        result = ngc.place_cases(
+            t.graph,
+            priorities,
+            jobs,
+            order=order,
+            loads=loads,
+            costs=outputs.cost_distribution or (controlled and outputs.cost),
+            workers=min(n, budget, 8),
+        )
+    except (ValueError, RuntimeError) as error:
+        if (failure := core_batch_case(error)) is not None:
+            packed_position, detail = failure
+            case = packed_position - extra
+            where = f"question {request.question!r}"
+            if case < 0:
+                where += ", healthy reference"
+            else:
+                for study_index, count in enumerate(counts):
+                    if case < count:
+                        where = case_location(request, study_index, case)
+                        break
+                    case -= count
+            error.args = (f"{where}: {detail}",)
+        raise
     answer = _result(
         request,
         work,

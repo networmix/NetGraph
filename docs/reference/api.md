@@ -50,10 +50,12 @@ Two exceptions report bad input. [`InputError`](api-full.md#ngraphinputerror)
 concerns an argument and has a `path`, a `reason` and a `value`. For example,
 `workers=0` fails at the path `("workers",)`. `netlab_model.Refused` concerns
 the model, and its `refusals` have messages and places in the model. Forwarding
-refusals use the model's field names and values. Refusals during placement and
-replay name the question, study, case and active failure causes when known. A reading
-that a question cannot give raises one or the other: `loads` of a `max_flow`
-question, for example, raises `Refused`, but with `evidence=True` it raises
+refusals use the model's field names and values. Case-specific errors during
+placement and replay name the question, study and case, with alternative
+combinations of failure causes where applicable. If a separate healthy reference
+is needed, an error in it names that reference instead of a study and case.
+For example, requesting `loads` of a `max_flow` question raises `Refused`.
+With `evidence=True`, requesting those loads raises
 `InputError` at the path `("outputs", "loads")`. Use `edge_flows` for the flow
 of each pair instead.
 

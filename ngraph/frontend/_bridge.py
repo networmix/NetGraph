@@ -3,6 +3,7 @@
 from collections.abc import Mapping as _Mapping
 from collections.abc import Sequence as _Sequence
 from dataclasses import replace as _replace
+from functools import partial as _partial
 from itertools import product as _product
 from typing import Any as _Any
 from typing import cast as _cast
@@ -48,7 +49,11 @@ from ngraph.analysis.topology import _ColumnInput
 from ngraph.analysis.units import UnitsSettings as _UnitsSettings
 from ngraph.frontend import _load_selection
 from ngraph.frontend._bgp import Bgp
-from ngraph.frontend._capacity_refusal import case_refusal, missing_weight_refusal
+from ngraph.frontend._capacity_refusal import (
+    case_location,
+    case_refusal,
+    missing_weight_refusal,
+)
 from ngraph.frontend._capacity_refusal import (
     written_capacity_refusal as _written_capacity_refusal,
 )
@@ -745,6 +750,7 @@ def _max_scale_result(request, bound, query, outputs, workers, *, evidence=False
                 request.scale_up_to,
                 outputs,
                 workers,
+                case_label=_partial(case_location, request, study_index),
                 down_nodes=tuple(down for _, _, down in conditions),
                 deliveries=tuple(
                     delivery.case if delivery.dropped else None

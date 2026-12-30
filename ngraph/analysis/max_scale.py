@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from math import ceil
@@ -16,6 +17,7 @@ from ngraph._errors import (
     _CapacitySumRangeError,
     _PlacementCostRefusal,
     _PlacementDelayRefusal,
+    core_batch_case,
 )
 from ngraph.analysis.cases import (
     Case,
@@ -79,6 +81,7 @@ def _run_searches(
     *,
     deliveries=(),
     down_nodes=None,
+    case_label: Callable[[int], str] | None = None,
 ):
     check_case_sequence(cases)
     roster = query_roster(prepared, query.demands)
@@ -164,6 +167,15 @@ def _run_searches(
             raise error.located(offset=position) from error
         except InputError as error:
             error._case_position = (None, position)
+            raise
+        except (ValueError, RuntimeError) as error:
+            if (failure := core_batch_case(error)) is not None:
+                # Each native trial contains only this search's case.
+                _, detail = failure
+                where = (
+                    f"case {position}" if case_label is None else case_label(position)
+                )
+                error.args = (f"{where}: {detail}",)
             raise
 
     if down_nodes is None:

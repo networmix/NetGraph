@@ -24,6 +24,19 @@ def path_label(path: InputPath) -> str:
     ).removeprefix(".")
 
 
+def core_batch_case(error: ValueError | RuntimeError) -> tuple[int, str] | None:
+    """Split the case position from a case-specific error of Core's batch."""
+    header, separator, detail = str(error).partition(": ")
+    if (
+        separator
+        and header.startswith("case ")
+        and header[5:].isascii()
+        and header[5:].isdecimal()
+    ):
+        return int(header[5:]), detail
+    return None
+
+
 class InputError(ValueError):
     """An invalid input, with its `path`, the `reason` and the `value` that was given."""
 

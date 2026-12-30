@@ -164,6 +164,106 @@ def test_native_error_is_not_retried(tmp_path, monkeypatch):
     run(req, workers=1, outputs=Outputs(plan=True))
 
 
+@pytest.mark.parametrize(
+    ("native_case", "where"),
+    [
+        (0, "healthy reference"),
+        (1, "study 0, case 0"),
+    ],
+)
+def test_native_batch_error_distinguishes_the_reference_from_a_case(
+    tmp_path, monkeypatch, native_case, where
+):
+    _, req = question(tmp_path, 7, "controlled", drain=True)
+
+    def broken(graph, priorities, cases, **kwargs):
+        assert cases[0] == [0, 1]
+        raise ValueError(f"case {native_case}: forwarding entry limit exceeded")
+
+    monkeypatch.setattr(ngc, "place_cases", broken)
+    with pytest.raises(ValueError) as found:
+        run(req, workers=1)
+    assert str(found.value) == f"question 'q', {where}: forwarding entry limit exceeded"
+
+
+def test_native_batch_error_uses_case_zero_in_the_second_study(tmp_path, monkeypatch):
+    source = tmp_path / "input.yaml"
+    source.write_text("""units: {resolution: 1}
+network:
+  nodes: {A: {}, B: {}, C: {}}
+  links:
+    ab-small: {ends: [A, B], capacity: 4, metric: 2}
+    ab-large: {ends: [A, B], capacity: 30, metric: 1}
+    bc: {ends: [B, C], capacity: 30}
+domains:
+  net:
+    nodes: '**'
+    drain: {hard: exclude}
+    meshes:
+      one: {demands: '**', count: 1, routing: centralized_te, admission: none}
+demands:
+  first: {source: A, destination: C, rate: 6}
+  second: {source: A, destination: C, rate: 5}
+maintenance:
+  swap: {select: {links: ab-large}, phases: [{drain: hard}]}
+questions:
+  q: {type: placement, demands: '**', maintenance: [swap]}
+""")
+    model = nm.read_model(source)
+    request = nm.ask(model, "q")
+
+    def answer():
+        return run(request, workers=1, outputs=Outputs(calls=False), evidence=True)
+
+    document = nm.project_answers(
+        model,
+        [nm.attach(model, request, answer())],
+        versions={"ngraph": "test", "netgraph-core": "test"},
+    )
+    studies = document["answers"][0]["result"]["studies"]
+    assert [[case["index"] for case in study["cases"]] for study in studies] == [
+        [0],
+        [0],
+    ]
+
+    def broken(graph, priorities, cases, **kwargs):
+        assert cases[0] == [0, 1]
+        assert cases[2] == [1, 0, 1, 2]
+        raise ValueError("case 1: forwarding entry limit exceeded: 2 > 1")
+
+    monkeypatch.setattr(ngc, "place_cases", broken)
+    with pytest.raises(ValueError) as found:
+        answer()
+    assert str(found.value) == (
+        "question 'q', study 1, case 0: forwarding entry limit exceeded: 2 > 1"
+    )
+
+
+def test_scale_batch_error_names_the_outer_case(tmp_path, monkeypatch):
+    question(tmp_path, 7, "ecmp")
+    source = tmp_path / "input.yaml"
+    source.write_text(
+        source.read_text().replace(
+            "type: placement", "type: max_scale, resolution: 0.1, up_to: 3"
+        )
+    )
+    request = nm.ask(nm.read_model(source), "q")
+    native = ngc.place_cases
+
+    def broken(graph, priorities, cases, **kwargs):
+        if cases[2]:
+            assert cases[0] == [0]
+            raise RuntimeError("case 0: failed to place traffic")
+        return native(graph, priorities, cases, **kwargs)
+
+    monkeypatch.setattr(ngc, "place_cases", broken)
+    with pytest.raises(RuntimeError) as found:
+        run(request, workers=1)
+    assert str(found.value) == (
+        "question 'q', study 0, case 1 (down 'e0' in failure 'cut'): failed to place traffic"
+    )
+
+
 @pytest.mark.parametrize("mode", ["mesh", "controlled"])
 def test_selected_loads_across_studies(tmp_path, monkeypatch, mode):
     _, request = question(tmp_path, 4, mode)
