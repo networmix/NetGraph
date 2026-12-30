@@ -287,7 +287,7 @@ def test_stdout_is_the_same_utf8_document_under_a_latin1_encoding(tmp_path):
     assert json.loads(stdout.decode("utf-8"))["answers"][0]["question"] == "débit"
 
 
-def test_real_native_configuration_refusal_points_at_its_authored_field():
+def test_multi_source_configuration_refusal_points_at_its_authored_field():
     doc = _model({"ac": 100, "bc": 100, "cd": 17})
     doc["demands"]["d"].update(source=["A", "B"], mode="combine")
     doc["domains"]["net"]["forwarding"].update(
@@ -309,7 +309,13 @@ def test_real_native_configuration_refusal_points_at_its_authored_field():
             "routing",
             "tie_break",
         )
-        assert "requires tie_break=FEWER_HOPS" in fault.reason
+        assert issue.message == (
+            "shortest_paths with several sources and multipath: false "
+            "requires tie_break: fewer_hops, got 'higher_capacity'"
+        )
+    doc["domains"]["net"]["forwarding"]["tie_break"] = "fewer_hops"
+    request = nm.ask(nm.build_model(doc), "most")
+    frontend.run(request, workers=1)
 
 
 _AB = {"link": "ab", "from": "A"}
