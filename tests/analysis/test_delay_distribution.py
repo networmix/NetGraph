@@ -310,7 +310,18 @@ def _feasible_delays(order, outgoing, target, injected):
     return set(assign(0))
 
 
-def test_delay_bounds_enclose_full_enumeration():
+@pytest.mark.parametrize("compact", [False, True])
+def test_delay_bounds_enclose_full_enumeration(compact, monkeypatch):
+    if compact:
+        steps = delays._delay_steps
+        compacted = []
+
+        def compact_steps(events, budget):
+            rounded = steps(events, 2)
+            compacted.append(len(rounded) < len(events))
+            return rounded
+
+        monkeypatch.setattr(delays, "_delay_steps", compact_steps)
     rng = Random(7801)
     order = range(7)
     diamonds = ((1, 2), (3,), (3,), (4, 5), (6,), (6,))
@@ -347,6 +358,7 @@ def test_delay_bounds_enclose_full_enumeration():
         }
         feasible = _feasible_delays(order, outgoing, 6, injected)
         assert feasible and all(len(row) == delivered for row in feasible)
+        previous = (0, 0)
         for limit in (F(i, 2) for i in range(-1, 34)):
             counts = {sum(delay <= limit for delay in row) for row in feasible}
             uncertain += len(counts) > 1
@@ -356,7 +368,11 @@ def test_delay_bounds_enclose_full_enumeration():
             assert bounds is not None
             lo, hi = bounds
             assert 0 <= lo <= min(counts) <= max(counts) <= hi <= delivered
+            assert previous[0] <= lo and previous[1] <= hi
+            previous = bounds
     assert uncertain > 0 and loss > 0
+    if compact:
+        assert any(compacted)
 
 
 def test_two_sources_cannot_witness_ambiguous_delivery():

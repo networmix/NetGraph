@@ -220,64 +220,80 @@ def _witness(stop: _Stop, order, outgoing, targets, injected, delivered):
     return pair if pair[0] != pair[1] else None
 
 
+def _delay_steps(
+    events: dict[Fraction, tuple[int, int]], budget: int
+) -> list[tuple[Fraction, tuple[int, int]]]:
+    """Keep monotone count increases, moving lower steps later and upper steps earlier."""
+    steps = sorted(events.items())
+    if len(steps) <= budget:
+        return steps
+    groups = budget // 2
+    width = (len(steps) + groups - 1) // groups
+    rounded = []
+    for start in range(0, len(steps), width):
+        group = steps[start : start + width]
+        lower = sum(change[0] for _, change in group)
+        upper = sum(change[1] for _, change in group)
+        if upper:
+            rounded.append((group[0][0], (0, upper)))
+        if lower:
+            rounded.append((group[-1][0], (lower, 0)))
+    return rounded
+
+
 def _within_bounds(
     order, outgoing, targets, injected, delivered: int, bound: int | Fraction
 ) -> tuple[int, int] | None:
     """Enclose the timely count of every assignment of units to carried paths."""
-    incoming: dict[int, dict[tuple[int, Fraction], int]] = {}
+    # The per-node step budget grows with the carried graph. Each link can add
+    # at most that many steps to its successor, even with exponentially many
+    # distinct path delays. The budget limits storage, not which cases run.
+    budget = max(2, len(order) + sum(map(len, outgoing.values())))
     totals = dict(injected)
-    prefixes = dict.fromkeys(injected, (_ZERO, _ZERO))
+    pending = {node: {_ZERO: (units, units)} for node, units in injected.items()}
+    lower = upper = 0
     for node in order:
-        arcs = outgoing.get(node, ())
-        if sum(arc.units for arc in arcs) > totals.get(node, 0):
+        events = pending.pop(node, {})
+        total = totals.get(node, 0)
+        if node in targets:
+            for delay, (lo, hi) in events.items():
+                if delay <= bound:
+                    lower += lo
+                    upper += hi
+            continue
+
+        exits: dict[tuple[int, Fraction], int] = {}
+        for arc in outgoing.get(node, ()):
+            key = arc.end, arc.delay
+            exits[key] = exits.get(key, 0) + arc.units
+        if sum(exits.values()) > total:
             return None
-        for arc in arcs:
-            totals[arc.end] = totals.get(arc.end, 0) + arc.units
-            links = incoming.setdefault(arc.end, {})
-            path = node, arc.delay
-            links[path] = links.get(path, 0) + arc.units
-            fast, slow = prefixes[node]
-            fast, slow = fast + arc.delay, slow + arc.delay
-            lo, hi = prefixes.get(arc.end, (fast, slow))
-            prefixes[arc.end] = min(lo, fast), max(hi, slow)
+        if not exits:
+            continue
+        steps = _delay_steps(events, budget)
+        for (end, delay), units in exits.items():
+            totals[end] = totals.get(end, 0) + units
+            arrivals = pending.setdefault(end, {})
+            before_lo = before_hi = lo = hi = 0
+            other = total - units
+            for time, (added_lo, added_hi) in steps:
+                lo += added_lo
+                hi += added_hi
+                # Other directions and losses together can take at most
+                # "other" units, whatever delay classes fill their slots.
+                after_lo = max(0, lo - other)
+                after_hi = min(hi, units)
+                if (after_lo, after_hi) != (before_lo, before_hi):
+                    arrival = time + delay
+                    old_lo, old_hi = arrivals.get(arrival, (0, 0))
+                    arrivals[arrival] = (
+                        old_lo + after_lo - before_lo,
+                        old_hi + after_hi - before_hi,
+                    )
+                    before_lo, before_hi = after_lo, after_hi
     if sum(totals.get(node, 0) for node in targets) != delivered:
         return None
-    if bound < 0:
-        return 0, 0
-
-    # Work backwards to find the deadlines that affect the answer. A prefix
-    # counts at its successor if it meets the deadline minus the link delay.
-    needed = {node: {bound} for node in targets if node in totals}
-    counts: dict[tuple[int, int | Fraction], tuple[int, int]] = {}
-    for node in reversed(order):
-        for limit in needed.get(node, ()):
-            fast, slow = prefixes[node]
-            # Deadlines outside the possible prefix span need no propagation.
-            if limit < fast or limit >= slow:
-                exact = totals[node] if limit >= slow else 0
-                counts[node, limit] = exact, exact
-                continue
-            for start, delay in incoming.get(node, {}):
-                needed.setdefault(start, set()).add(limit - delay)
-
-    for node in order:
-        for limit in needed.get(node, ()):
-            if (node, limit) in counts:
-                continue
-            lower = upper = injected.get(node, 0)
-            for (start, delay), units in incoming.get(node, {}).items():
-                lo, hi = counts[start, limit - delay]
-                # The remaining slots include other links and all losses at
-                # this node, regardless of which delay classes fill them.
-                lower += max(0, lo - (totals[start] - units))
-                upper += min(hi, units)
-            # At a merge the contributions can be correlated. Their sum
-            # still encloses every assignment, but need not be attainable.
-            counts[node, limit] = lower, upper
-    return (
-        sum(counts.get((node, bound), (0, 0))[0] for node in targets),
-        sum(counts.get((node, bound), (0, 0))[1] for node in targets),
-    )
+    return lower, upper
 
 
 def _within(bins: _Bins, bound: int | Fraction) -> int:
@@ -375,6 +391,12 @@ def _project_delay(
                 "not-covered", "carried units do not account for final delivery"
             )
         lower, upper = counts
+        if sum(walk.classes.values()) == sum(injected.values()) == result.delivered:
+            # Every admitted unit passes this stop and is delivered. Its
+            # exact arrival class there and the suffix span bound its count.
+            shortest, longest = spans[walk.node]
+            lower = max(lower, _within(walk.classes, bound - longest))
+            upper = min(upper, _within(walk.classes, bound - shortest))
         if lower == upper:
             return lower
         return _DelayRange(lower, upper, walk.explain(topology))
