@@ -23,6 +23,42 @@ from ngraph.model._typed_network import DirectedLink
 from ngraph.utils.values import Number, as_fraction
 
 
+def _case_cause_text(request: Request, study_index: int, case: int) -> str:
+    cases = request.studies[study_index].cases
+    causes = cases.causes[case]
+    inherited = (
+        ()
+        if request.base is None
+        else tuple(cause for fault in request.base.causes for cause in fault.causes)
+    )
+
+    def describe(picks):
+        return " and ".join(
+            f"{effect} {element!r} in failure {name!r}"
+            for (effect, _), (name, element) in zip(
+                picks, cause_labels(request.model, picks), strict=True
+            )
+        )
+
+    groups = []
+    for indices, weight in cases.cause_weights[case]:
+        if weight:
+            picks = tuple(dict.fromkeys((*inherited, *(causes[i] for i in indices))))
+            groups.append(describe(picks))
+    groups = list(dict.fromkeys(groups))
+    if len(groups) > 1:
+        return " or ".join(f"[{group or 'no failure'}]" for group in groups)
+    if groups:
+        return groups[0]
+    return describe(tuple(dict.fromkeys(inherited)))
+
+
+def case_location(request: Request, study_index: int, case: int) -> str:
+    where = f"question {request.question!r}, study {study_index}, case {case}"
+    detail = _case_cause_text(request, study_index, case)
+    return f"{where} ({detail})" if detail else where
+
+
 def case_refusal(
     request: Request,
     study_index: int,
@@ -32,22 +68,10 @@ def case_refusal(
     located: bool = False,
 ) -> Refused:
     """Keep the original issue and add the request's case and authored cause."""
-    causes = request.studies[study_index].cases.causes[case]
-    if request.base is not None:
-        inherited = (cause for fault in request.base.causes for cause in fault.causes)
-        causes = tuple(dict.fromkeys((*inherited, *causes)))
-    detail = ", ".join(
-        f"{effect} {element!r} in failure {name!r}"
-        for (effect, _), (name, element) in zip(
-            causes, cause_labels(request.model, causes), strict=True
-        )
-    )
-    question = f"question {request.question!r}"
-    where = f"{question}, study {study_index}, case {case}"
-    if detail:
-        where += f" ({detail})"
     if located:
         # Cost and delay readings already prefix their explanation with the case.
+        question = f"question {request.question!r}"
+        detail = _case_cause_text(request, study_index, case)
         issues = tuple(
             replace(
                 issue,
@@ -57,6 +81,7 @@ def case_refusal(
             for issue in refusal.refusals
         )
     else:
+        where = case_location(request, study_index, case)
         issues = tuple(
             replace(issue, message=f"{where}: {issue.message}")
             for issue in refusal.refusals

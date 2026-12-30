@@ -281,6 +281,32 @@ def _split_after_cut(limit, path):
 
 
 @pytest.mark.parametrize(
+    ("count", "causes"),
+    [
+        (1, "([down 'risk/z1' in failure 'cut'] or [down 'risk/z2' in failure 'cut'])"),
+        (2, "(down 'risk/z1' in failure 'cut' and down 'risk/z2' in failure 'cut')"),
+    ],
+)
+def test_histogram_refusal_distinguishes_alternatives_and_joint_causes(
+    count, causes, tmp_path
+):
+    doc = _split_after_cut_document(4)
+    doc["domains"]["risk"] = {
+        "domains": {name: {"links": "st", "failure": {}} for name in ("z1", "z2")}
+    }
+    doc["failures"] = {"cut": {"domains": ["risk/z1", "risk/z2"], "any": count}}
+    _, request = _ask_placement(doc, tmp_path / "causes.yaml")
+    with pytest.raises(n.Refused) as refused:
+        frontend.run(request, workers=1, outputs=HISTOGRAM)
+    (issue,) = refused.value.refusals
+    assert issue.places[0].key_path == ("questions", "placed")
+    assert issue.message.startswith(
+        "question 'placed', study 0, case 1: demand 'd': ambiguous:"
+    )
+    assert issue.message.endswith(causes)
+
+
+@pytest.mark.parametrize(
     ("percentile", "verdict"), [(95, "held"), (98, "ambiguous"), (99, "violated")]
 )
 def test_uncertain_delay_count_can_decide_bound(tmp_path, percentile, verdict):
