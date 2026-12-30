@@ -558,6 +558,7 @@ def _random(rng, meshed):
 
 
 @pytest.mark.parametrize("meshed", [False, True])
+@pytest.mark.timeout(120)
 def test_random_policies_settle_as_in_the_simulator(meshed):
     rng, repeated, settled = random.Random(11), 0, 0
     for _ in range(30):

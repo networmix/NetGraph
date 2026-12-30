@@ -731,6 +731,7 @@ def _random_ring(rng):
     return _network(nodes, links, flows, meshes)
 
 
+@pytest.mark.timeout(120)
 def test_random_rings_settle_as_in_the_simulator():
     rng, settled = random.Random(7), 0
     for _ in range(60):
