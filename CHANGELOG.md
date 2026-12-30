@@ -3,7 +3,7 @@
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.30.0] - YYYY-MM-DD
+## [0.30.0] - 2026-12-30
 
 Placement and scale questions now cover BGP domains, and placement questions also uncertain demand. A controller now lays the LSPs of all its meshes of one priority one at a time, and demands that share LSPs divide them as in NetLab-Sim, so answers for models with meshes differ from those of 0.29.0. `residual` of a `max_flow` question could be wrong after a drain or a failure. NetGraph 0.30.0 needs NetLab-Model 0.5.0, where limits by class have a new form.
 
