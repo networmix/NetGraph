@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
@@ -490,6 +490,7 @@ def _place(
     offers: Sequence[Sequence[Number]] | None = None,
     case_offers: _CaseOffers | None = None,
     taken: Mapping[DirectedLink, int] | None = None,
+    case_label: Callable[[int], str] | None = None,
 ):
     """Place the query's roster on every case.
 
@@ -617,13 +618,19 @@ def _place(
             if delay_groups is None
             else partial(_publish, delay_groups=delay_groups)
         )
-        return publish(
-            work,
-            budget,
-            outputs,
-            tuple(job.record.pattern for job in jobs),
-            evaluated(executor),
-        )
+        try:
+            return publish(
+                work,
+                budget,
+                outputs,
+                tuple(job.record.pattern for job in jobs),
+                evaluated(executor),
+            )
+        except (ValueError, RuntimeError) as error:
+            position = vars(error).get("_placement_position")
+            if case_label is not None and position is not None:
+                error.args = (f"{case_label(position)}: {error}",)
+            raise
 
 
 def _forecast(roster) -> bool:
@@ -978,6 +985,13 @@ def _compute_case(work, roster, topology, job, **options):
         return _compute(work, roster, topology, job, **options)
     except InputError as error:
         error._case_position = (None, int(job.record.id.removeprefix("case-")))
+        raise
+    except (ValueError, RuntimeError) as error:
+        # Preserve structured refusals and retain the original native exception.
+        if type(error) in (ValueError, RuntimeError):
+            vars(error)["_placement_position"] = int(
+                job.record.id.removeprefix("case-")
+            )
         raise
 
 

@@ -49,7 +49,11 @@ from ngraph.analysis.demands import _leaf_expansions
 from ngraph.analysis.flow_results import Unavailable
 from ngraph.analysis.placement import _CaseOffers, _excused_leaves, _forecast, _place
 from ngraph.analysis.units import _check_capacity_quantum, capacity_units
-from ngraph.frontend._capacity_refusal import case_refusal, reduced_capacity_refusal
+from ngraph.frontend._capacity_refusal import (
+    case_location,
+    case_refusal,
+    reduced_capacity_refusal,
+)
 from ngraph.frontend._evidence import placement_evidence
 from ngraph.frontend._outputs import _Edges
 from ngraph.model._typed_network import DirectedLink, SyntheticIngress, _read_only
@@ -344,6 +348,9 @@ def _projection(request, bound, query, outputs, workers):
             if drawn
             else None,
             case_offers=shared,
+            case_label=lambda position: case_location(
+                request, study_index, start + position
+            ),
         )
 
     seen = {}
@@ -931,6 +938,7 @@ def placement_result(
             replace(_placement_options(request, outputs), delay_distribution=False),
             workers,
             check_weights=False,
+            case_label=lambda _: f"question {request.question!r}, healthy reference",
         )
     if not outputs.loads:
         kept = replace(healthy.outputs, loads=None, scope_loads=None)

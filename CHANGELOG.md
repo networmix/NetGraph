@@ -43,7 +43,7 @@ Placement and scale questions now cover BGP domains, and placement questions als
 ### Fixed
 
 - **Forwarding refusals** suggest values you can write in the model, including `admission: controlled` for `centralized_te` without tunnels and `shortest_paths` with optimized allocation.
-- **Placement and replay errors** identify the question, study, case and possible combinations of failure causes while keeping the diagnostic and its place in the model. Batch errors use the question's case numbers.
+- **Placement and replay errors** identify the question, study, case and possible combinations of failure causes while keeping the diagnostic and its place in the model. Both native batches and individual placement runs use the question's case numbers.
 - **Placement delay limits** give a proven range in `within` when the exact timely count is unavailable but both bounds yield the same verdict. A violation based on a range gives the corresponding shares in `value`.
 - **Traffic beside a controller's meshes**: `place_tunnels` placed LSPs as if traffic of older priorities outside the meshes took no capacity. A mesh now gets what that traffic leaves, as in a placement question.
 - **`place_tunnels` on overloaded links** could fail with "the placement of the controller's tunnels did not finish", although it only needed the paths. It no longer computes how demands share a full link.

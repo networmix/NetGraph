@@ -186,9 +186,7 @@ def test_native_batch_error_distinguishes_the_reference_from_a_case(
     assert str(found.value) == f"question 'q', {where}: forwarding entry limit exceeded"
 
 
-def test_native_batch_error_uses_case_zero_in_the_second_study(tmp_path, monkeypatch):
-    source = tmp_path / "input.yaml"
-    source.write_text("""units: {resolution: 1}
+_MAINTENANCE_MESH = """units: {resolution: 1}
 network:
   nodes: {A: {}, B: {}, C: {}}
   links:
@@ -208,7 +206,12 @@ maintenance:
   swap: {select: {links: ab-large}, phases: [{drain: hard}]}
 questions:
   q: {type: placement, demands: '**', maintenance: [swap]}
-""")
+"""
+
+
+def test_native_batch_error_uses_case_zero_in_the_second_study(tmp_path, monkeypatch):
+    source = tmp_path / "input.yaml"
+    source.write_text(_MAINTENANCE_MESH)
     model = nm.read_model(source)
     request = nm.ask(model, "q")
 
@@ -236,6 +239,39 @@ questions:
         answer()
     assert str(found.value) == (
         "question 'q', study 1, case 0: forwarding entry limit exceeded: 2 > 1"
+    )
+
+
+@pytest.mark.parametrize(
+    ("removed", "where"),
+    [("ab-large", "study 0, case 0"), ("bc", "healthy reference")],
+)
+def test_plan_error_distinguishes_the_reference_from_a_case(
+    tmp_path, monkeypatch, removed, where
+):
+    text = _MAINTENANCE_MESH.replace(
+        "maintenance: [swap]", "maintenance: {swap: {any: 1}}"
+    )
+    if removed == "bc":
+        text = text.replace("links: ab-large", "links: bc")
+        text = "".join(
+            line
+            for line in text.splitlines(keepends=True)
+            if not line.startswith("    ab-large:")
+        )
+    source = tmp_path / "input.yaml"
+    source.write_text(text)
+    request = nm.ask(nm.read_model(source), "q")
+
+    def broken(graph, replays, **kwargs):
+        assert [len(row.program.tunnels) for row in replays] == [1, 1]
+        raise ValueError("forwarding entry limit exceeded: 2 > 1")
+
+    monkeypatch.setattr(ngc, "replay_forwarding", broken)
+    with pytest.raises(ValueError) as found:
+        run(request, workers=1, outputs=Outputs(calls=False, plan=True), evidence=True)
+    assert str(found.value) == (
+        f"question 'q', {where}: forwarding entry limit exceeded: 2 > 1"
     )
 
 

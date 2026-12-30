@@ -52,8 +52,9 @@ concerns an argument and has a `path`, a `reason` and a `value`. For example,
 the model, and its `refusals` have messages and places in the model. Forwarding
 refusals use the model's field names and values. Case-specific errors during
 placement and replay name the question, study and case, with alternative
-combinations of failure causes where applicable. If a separate healthy reference
-is needed, an error in it names that reference instead of a study and case.
+combinations of failure causes where applicable. This includes placements
+computed individually for `Outputs(plan=True)`. An error in a separate healthy
+run identifies it as the healthy reference.
 For example, requesting `loads` of a `max_flow` question raises `Refused`.
 With `evidence=True`, requesting those loads raises
 `InputError` at the path `("outputs", "loads")`. Use `edge_flows` for the flow
