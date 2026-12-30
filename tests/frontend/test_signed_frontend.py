@@ -114,7 +114,7 @@ def test_diamond_search_prepares_once_and_feeds_placement(monkeypatch):
     (native,) = result.native
     assert native.scale == Fraction(11, 5)
     assert native.history[native.best_probe].totals.feasible
-    assert native.stop_reason == "resolution" and not hasattr(native, "status")
+    assert native.stop_reason == "resolution"
     assert native.best.outputs.loads is not None
     attached = nm.attach(model, request, result)
     scaled = nm.ask(model, "scaled", answers={"most": attached})

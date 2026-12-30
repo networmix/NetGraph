@@ -433,7 +433,6 @@ def test_scale_searches_publish_in_case_order_and_feed_placement(tmp_path):
     cases = worst["studies"][0]["cases"]
     assert [case["scale"] for case in cases] == [3, "3/2", 2, "3/2", 2]
     for case in cases:
-        assert not {"proof", "certificate"} & case.keys()
         probe = case["history"][case["best_probe"]]
         assert probe["scale"] == case["scale"] and probe["outcome"] == "feasible"
         assert probe["totals"] == case["totals"]

@@ -6,10 +6,6 @@ import pytest
 from ngraph import Outputs
 from ngraph.frontend import run
 
-pytestmark = pytest.mark.skipif(
-    not hasattr(n.TimeRequest, "open_r_timers"), reason="requires Model with Open/R"
-)
-
 
 @pytest.mark.parametrize(
     ("other", "expected"), [(10, [0, 10]), (12, [5, 5]), (15, [10, 0])]

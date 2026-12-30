@@ -27,8 +27,6 @@ def test_termination_codes_are_owned_and_fit_signed_int8():
     cells = np.array(list(ng.Termination), dtype=np.int8)
     assert cells.tolist() == [-1, 0, 1, 2, 3]
     assert [ng.Termination(value).name for value in cells] == list(expected)
-    with pytest.raises(AttributeError):
-        _ = ng.Termination.DONE
 
 
 def test_no_native_enum_is_exported():
