@@ -204,13 +204,13 @@ class _Routes:
                     self.external[a].append((b, wire))
                     self.external[b].append((a, wire))
                 continue
-            if not (ca or cb) or open_r and not (ca and cb):
+            if not (ca and cb):
                 continue
             ab = case.metrics.get(owner.direction[i, a], ab)
             ba = case.metrics.get(owner.direction[i, b], ba)
             if open_r:
                 ab = ba = max(ab, ba)
-            inner[wire] = (a, b, ab if ca else 0, ba if cb else 0, ca, cb)
+            inner[wire] = (a, b, ab, ba, ca, cb)
             adjacent[a].add(wire)
             adjacent[b].add(wire)
         remaining = set(adjacent)

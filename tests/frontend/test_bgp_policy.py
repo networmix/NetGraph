@@ -362,39 +362,39 @@ def test_a_link_without_capacity_does_not_join_an_as(
 @pytest.mark.parametrize(
     ("routers", "links", "demands", "meshed", "delivered"),
     [
-        ({"A": 1, "B": 1}, {"AB": "A"}, ["AB", "BA"], False, [8, 0]),
-        # What a mesh takes follows BGP into an LSP, and BGP needs the session.
+        ({"A": 1, "B": 1}, {"AB": "A"}, ["AB", "BA"], False, [0, 0]),
         ({"A": 1, "B": 1}, {"AB": "A"}, ["AB", "BA"], True, [0, 0]),
-        # Only BGP knows X, and A does not hear of it from B.
+        # B and X still reach each other over eBGP.
         (
             {"A": 1, "B": 1, "X": 2},
             {"AB": "A", "BX": ""},
             ["AB", "AX", "XA", "XB"],
             False,
-            [8, 0, 0, 8],
+            [0, 0, 0, 8],
         ),
-        # A gets to B and C, which have a session with each other and none with A.
+        # B and C keep their iBGP session, and C still reaches X through B.
         (
             {"A": 1, "B": 1, "C": 1, "X": 2},
             {"AB": "A", "BC": "", "CA": "A", "BX": ""},
             ["AB", "AX", "CA", "CX"],
             False,
-            [8, 0, 0, 8],
+            [0, 0, 0, 8],
         ),
-        # Round a ring both have a way to the other, and so a session.
+        # The directed ring has no adjacency even though each router could
+        # reach the others if the individual directions were used.
         (
             {"A": 1, "B": 1, "C": 1, "X": 2},
             {"AB": "A", "BC": "B", "CA": "C", "BX": ""},
             ["AB", "BA", "AX", "XA"],
             False,
-            [8, 8, 8, 8],
+            [0, 0, 0, 0],
         ),
-        # S gets there over the IGP. What it hears of B from A is no way to B.
+        # A cannot announce a route to B over its eBGP session with S.
         ({"S": 2, "A": 1, "B": 1}, {"SA": "", "AB": "A"}, ["SB"], False, [0]),
     ],
     ids=["ip", "mesh", "behind", "third", "ring", "outside"],
 )
-def test_the_igp_has_the_addresses_of_its_as_without_a_session(
+def test_one_way_igp_links_do_not_connect_routers(
     routers, links, demands, meshed, delivered
 ):
     """A link has capacity from the named end only, or from both."""
@@ -417,20 +417,24 @@ def test_the_igp_has_the_addresses_of_its_as_without_a_session(
     model = nm.build_model(document)
     study = _result(model)
     assert study.delivered.tolist() == [delivered]
-    assert [_settled(study, 0)] == list(_runs(model))
+    with pytest.raises(nm.Refused, match="give the link capacity in both directions"):
+        list(_runs(model))
 
 
-@pytest.mark.parametrize(("limit", "over"), [(0, "ST"), (1, "SP")])
-def test_a_route_from_another_as_is_preferred_to_the_igp(limit, over):
+@pytest.mark.parametrize(("limit", "delivered"), [(0, 0), (1, 8)])
+def test_a_one_way_link_leaves_only_the_route_through_another_as(limit, delivered):
     model = nm.build_model(_triangle({"S": 100, "T": 0}, limit))
     study = _result(model)
-    assert study.delivered.tolist() == [[8]]
-    link = model.links.addresses.index(over)
-    assert study.from_a[0, link] + study.from_b[0, link] == 8
-    assert [_settled(study, 0)] == list(_runs(model))
-    # The IGP brings the traffic there, so the refused route does no harm.
+    assert study.delivered.tolist() == [[delivered]]
+    loads = dict(
+        zip(model.links.addresses, study.from_a[0] + study.from_b[0], strict=True)
+    )
+    assert loads == {"SP": delivered, "PT": delivered, "ST": 0}
+    with pytest.raises(nm.Refused, match="give the link capacity in both directions"):
+        list(_runs(model))
     assert nm.divided_systems(model) == {65100}
-    assert frontend.refused_routes(model) == ()
+    found = [(one.node, one.as_path) for one in frontend.refused_routes(model)]
+    assert found == ([] if delivered else [("S", (65001, 65100))])
 
 
 def test_no_lsp_is_expected_over_a_link_without_capacity():

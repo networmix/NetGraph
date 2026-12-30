@@ -354,10 +354,13 @@ NetLab-Sim.
 A domain with `routing: bgp` and `admission: none` is computed with the routes
 on which BGP settles after each failure and in each maintenance state. Give each
 router its `asn`, and inside an AS choose `igp: shortest_paths` or
-`igp: open_r`. No timers are needed. The rules come from
+`igp: open_r`. Both IGPs use an adjacency only while the link has capacity in
+both directions. A `down` failure in either direction removes the adjacency.
+A `drop` failure leaves it up and loses data sent in the affected direction.
+No timers are needed. The rules come from
 [NetLab-Sim](https://github.com/networmix/NetLab-Sim/blob/v0.4.0/docs/reference.md#shared-bgp-rules),
-so the answer is the state in which a time question about the same change comes
-to rest.
+so for changes Sim can run, the answer is the state in which the time question
+comes to rest. Sim refuses an authored one-way link and a directional `down`.
 
 Here two backbone planes, each an AS with a controller placement of its own,
 join the sites S and T. The demand is one between the sites, and BGP divides it

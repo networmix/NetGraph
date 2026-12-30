@@ -318,6 +318,31 @@ def _network(nodes, links, flows, meshes):
     return doc
 
 
+@pytest.mark.parametrize("igp", ["shortest_paths", "open_r"])
+@pytest.mark.parametrize("missing", ["capacity", "down"])
+def test_internal_igp_detours_around_a_link_that_lost_one_direction(igp, missing):
+    doc = _network(
+        {"A": 1, "B": 1, "C": 1},
+        [("ab", "A", "B", 100, 1), ("ac", "A", "C", 100, 3), ("bc", "B", "C", 100, 3)],
+        [("d", "A", "B", 80, 0)],
+        [],
+    )
+    doc["domains"]["wan"]["forwarding"]["igp"] = igp
+    case = 0
+    if missing == "capacity":
+        doc["network"]["links"]["ab"]["capacity"] = {"A": 100, "B": 0}
+    else:
+        doc["failures"]["cut"] = {"links": "ab", "from": "B", "effect": "down"}
+        doc["questions"]["static"]["failures"] = "cut"
+        case = 1
+    study = _result(nm.build_model(doc))
+    assert study.delivered[case].tolist() == [80]
+    assert study.from_a[case].tolist() == [0, 80, 0]
+    assert study.from_b[case].tolist() == [0, 0, 80]
+    if case:
+        assert study.from_a[0].tolist() == [80, 0, 0]
+
+
 def _crossing(links, rates):
     # The demands cross the two ASes in opposite order. Each controller
     # sees the traffic that survived the other one's bottleneck.
