@@ -17,7 +17,7 @@ def check_config(config: ngc.FlowPolicyConfig, heads: int = 0) -> None:
         if source_allocation == weighted:
             raise InputError(
                 source_path,
-                "weighted source allocation requires uncounted CentralizedTE",
+                "weighted source allocation requires centralized_te without tunnels",
                 "weighted",
             )
         if (
@@ -26,13 +26,13 @@ def check_config(config: ngc.FlowPolicyConfig, heads: int = 0) -> None:
         ):
             raise InputError(
                 source_path,
-                "ShortestPaths with EQUAL or WEIGHTED requires source_allocation=EQUAL",
+                "shortest_paths with allocation: equal or weighted requires source_allocation: equal",
                 "optimized",
             )
         if uncontrolled and routing.allocation == ngc.RouteAllocation.OPTIMIZED:
             raise InputError(
                 ("admission",),
-                "ShortestPaths OPTIMIZED requires admission=LOSSLESS",
+                "shortest_paths with allocation: optimized requires admission: controlled",
                 "none",
             )
         if routing.tie_break != ngc.RouteTieBreak.FEWER_HOPS:
@@ -40,20 +40,20 @@ def check_config(config: ngc.FlowPolicyConfig, heads: int = 0) -> None:
             if routing.multipath and routing.parallel_edges:
                 raise InputError(
                     path,
-                    "ShortestPaths tie_break requires multipath=False or parallel_edges=False",
+                    "This shortest_paths tie_break requires multipath: false or parallel_edges: false",
                     routing.tie_break.name.lower(),
                 )
             if heads > 1 and not routing.multipath:
                 raise InputError(
                     path,
-                    "ShortestPaths with multiple input sources requires tie_break=FEWER_HOPS when multipath=False",
+                    "shortest_paths with several sources and multipath: false requires tie_break: fewer_hops",
                     routing.tie_break.name.lower(),
                 )
     if isinstance(routing, ngc.CentralizedTE):
         if routing.tunnel_count is None and uncontrolled:
             raise InputError(
                 ("admission",),
-                "CentralizedTE without tunnel_count requires admission=LOSSLESS",
+                "centralized_te without tunnels requires admission: controlled",
                 "none",
             )
         if (
@@ -63,7 +63,7 @@ def check_config(config: ngc.FlowPolicyConfig, heads: int = 0) -> None:
         ):
             raise InputError(
                 ("routing", "source_allocation"),
-                "CentralizedTE with tunnel_count and several sources requires source_allocation=EQUAL",
+                "centralized_te tunnels with several sources require source_allocation: equal",
                 "optimized",
             )
 

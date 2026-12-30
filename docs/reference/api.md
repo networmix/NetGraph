@@ -49,7 +49,8 @@ their rates.
 Two exceptions report bad input. [`InputError`](api-full.md#ngraphinputerror)
 concerns an argument and has a `path`, a `reason` and a `value`. For example,
 `workers=0` fails at the path `("workers",)`. `netlab_model.Refused` concerns
-the model, and its `refusals` have messages and places in the model. A reading
+the model, and its `refusals` have messages and places in the model. Forwarding
+refusals use the model's field names and values. A reading
 that a question cannot give raises one or the other: `loads` of a `max_flow`
 question, for example, raises `Refused`, but with `evidence=True` it raises
 `InputError` at the path `("outputs", "loads")`. Use `edge_flows` for the flow

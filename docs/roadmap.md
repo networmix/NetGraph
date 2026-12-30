@@ -117,13 +117,8 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
   carry the whole input, share a next node and add equal delay. Extend that rule where every unit entering the
   split is delivered with the same added delay. For other splits, prove the count despite hidden pairings or
   downstream loss before replacing a refusal. Agree any new count guarantees with NetLab-Model.
-- **Unexercised input and forwarding errors.** For a model using `centralized_te` without `tunnel_count`,
-  [`check_config`](../ngraph/analysis/validation.py) reports
-  `CentralizedTE without tunnel_count requires admission=LOSSLESS, got 'none'`.
-  Make the refusal suggest the Model spelling `admission: controlled`. Test the diagnostic and
-  `domains.net.forwarding.admission` through the public frontend for both placement and maximum scale.
-  When touching validation, exercise each reachable refusal in the affected area and preserve its authored place.
-  Remove a branch only after proving it is unreachable.
+- **Unexercised input and forwarding errors.** When touching validation, exercise each reachable refusal in the
+  affected area and preserve its authored place. Remove a branch only after proving it is unreachable.
 - **An agent skill for `ngraph run` and the Python API.** The [question examples](reference/questions.md) cover
   writing NetLab-Model files, using the CLI and calling `netlab_model.ask`, `ngraph.frontend.run` and
   `netlab_model.attach`. When publishing a skill, teach that workflow with examples checked at the current entry points.

@@ -109,6 +109,66 @@ def test_cli_declared_invalid_route_has_no_traceback(tmp_path):
     assert target.read_bytes() == b"old"
 
 
+@pytest.mark.parametrize("kind", ["placement", "max_scale"])
+@pytest.mark.parametrize(
+    ("policy", "field", "suggestion", "repair"),
+    [
+        (
+            {"routing": "centralized_te", "admission": "none"},
+            "admission",
+            "admission: controlled",
+            {"admission": "controlled"},
+        ),
+        (
+            {
+                "routing": "shortest_paths",
+                "allocation": "optimized",
+                "admission": "none",
+            },
+            "admission",
+            "admission: controlled",
+            {"admission": "controlled"},
+        ),
+        (
+            {"routing": "shortest_paths", "tie_break": "higher_capacity"},
+            "tie_break",
+            "multipath: false or parallel_edges: false",
+            {"parallel_edges": False},
+        ),
+        (
+            {
+                "routing": "shortest_paths",
+                "tie_break": "higher_capacity",
+                "multipath": False,
+            },
+            "tie_break",
+            "tie_break: fewer_hops",
+            {"tie_break": "fewer_hops"},
+        ),
+    ],
+)
+def test_forwarding_refusals_suggest_model_values(
+    kind, policy, field, suggestion, repair
+):
+    doc = _model({"ad": 10, "bd": 10})
+    doc["domains"]["net"]["forwarding"] = policy
+    if policy.get("multipath") is False:
+        doc["demands"]["d"].update(source=["A", "B"], mode="combine")
+    question = {"type": kind, "demands": "d"}
+    if kind == "max_scale":
+        question["resolution"] = 1
+    doc["questions"] = {"q": question}
+    request = nm.ask(nm.build_model(doc), "q")
+    with pytest.raises(nm.Refused) as refused:
+        frontend.run(request, workers=1)
+    (issue,) = refused.value.refusals
+    assert issue.rule == "engine-refused"
+    assert issue.places[0].key_path == ("domains", "net", "forwarding", field)
+    assert suggestion in issue.message
+    doc["domains"]["net"]["forwarding"] = policy | repair
+    frontend.run(nm.ask(nm.build_model(doc), "q"), workers=1)
+
+
 def test_untyped_native_validation_error_is_not_classified_by_its_message(monkeypatch):
     from ngraph.analysis import validation
 
