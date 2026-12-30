@@ -19,6 +19,9 @@ NetGraph needs Python 3.11 or later. In a virtual environment, run
 
     python -m pip install ngraph
 
+The [installation guide](https://github.com/networmix/NetGraph/blob/v0.30.0/docs/getting-started/installation.md)
+describes the roles of NetGraph-Core, NetLab-Model and NetLab-Sim.
+
 ## Run the two-path model
 
 Data centre DC1 sends 80 Gb/s to DC2 through two points of presence (PoPs).
@@ -78,11 +81,12 @@ routing has converged after the failure, all of it takes the remaining path
 and leaves 20 Gb/s free.
 
 In the file, the maximum flow of a case is under
-`pairs[].result.delivered_units`. The delivered demand is under
-`demands[].delivered_units`, and its traffic in each direction of a link is
-under `rows[].edge_flows.links`. The
+`pairs[].result.delivered_units`. Placement stores its readings in columns.
+Use `netlab_model.unfold_case` to read the delivered demand under
+`demands[].delivered_units` and the traffic in each link direction under
+`rows[].edge_flows.links`. The
 [answers file guide](https://github.com/networmix/NetGraph/blob/v0.30.0/docs/reference/answers.md)
-describes the other fields.
+shows how to read both kinds of result.
 
 Placement delivers less than the maximum flow when the routing policy cannot
 use all the capacity. The
@@ -90,10 +94,10 @@ use all the capacity. The
 shows this on two parallel links of different capacity, where an equal split
 fills the small link and leaves most of the large one empty.
 
-A failure can also be physical. If the model describes the ducts under the
-links, one failure of a duct takes down every link that runs through it, and
-NetGraph calculates what the rest of the network delivers. The NetLab-Model
-README shows how to describe such a duct.
+A failure can also be physical. A duct failure removes every circuit that
+runs through it. A link goes down if it loses all its circuits. When some
+circuits survive, NetGraph computes delivery with the capacity that remains.
+The NetLab-Model README shows how to describe a duct.
 
 ## Documentation
 
@@ -109,6 +113,8 @@ README shows how to describe such a duct.
   setup and checks.
 
 [NetLab](https://github.com/networmix/NetLab/blob/v0.12.0/README.md) uses
-NetGraph to run sets of models and compare their results. NetGraph itself has
-no notion of time. To study the traffic lost while routing converges, use
-[NetLab-Sim](https://github.com/networmix/NetLab-Sim/blob/v0.4.0/README.md).
+NetGraph to run sets of models and compare their results. NetGraph calculates
+the network after routing settles in each case, and can replay forwarding
+that was already installed.
+[NetLab-Sim](https://github.com/networmix/NetLab-Sim/blob/v0.4.0/README.md)
+shows how traffic delivery changes over time, including while routing converges.

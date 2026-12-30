@@ -45,19 +45,20 @@ to get rates in `rate_unit`.
 
 ## Find a case
 
-The document starts with `provenance`, which has the digest of the network and
-the versions of the packages. The array `answers` lists the questions in the
-order in which they ran, including questions that ran only because another
-needed them. Each answer gives its `question`, `type` and `solver`.
+The document starts with `provenance`, which records the digest of the model's
+resolved view and the versions of the packages. The array `answers` lists the
+questions in the order in which they ran, including any prerequisite that
+produced a separate answer. Each answer gives its `question`, `type` and `solver`.
 
 The measurements are under `result.studies`. A study has a name and, for a
 question about a maintenance plan, a `state`, and its cases are numbered by
 `index`. A case lists what fails (`down` and `drop`), lost circuits and the
 causes. If different failures leave the same network, they share one case.
-`cause_weights` then gives the share of each combination of causes in the
-`chance` or the `occurrences` of the case, and its `causes` are positions in
-the case's list of causes. A case that could not be computed has a failure
-diagnostic in place of measurements, so check for it first.
+`cause_weights` gives each combination's contribution to the case's `chance`
+or `occurrences`. Its `causes` are zero-based positions in the case's list
+of causes. The weights sum to the case's probability or occurrence count.
+A case that could not be computed has a failure diagnostic in place of
+measurements, so check for it first.
 
 | Question or mode | Where to look in a measured case |
 | --- | --- |
@@ -65,6 +66,11 @@ diagnostic in place of measurements, so check for it first.
 | `max_flow` | `pairs`, one for each pair of endpoints |
 | `max_scale` | `scale` and `history`. If a factor fits, `rows`, `totals` and the requested loads in `scopes` describe the placement at the largest one |
 | Recorded table | `table`, `digest_check`, `pairs`, `most_loaded_wires` and `edge_flows` |
+
+`unfold_case` also gives `fullest` for a computed placement. The reading
+identifies the link direction with the largest load-to-capacity ratio and
+gives `load_units`, `capacity_units` and `ties`. If no direction has positive
+capacity, `fullest` is JSON `null` (Python `None`).
 
 The answer to a placement with limits also has `verdict` and `violations`.
 Each violation gives the state, study, case, limit and measured value, and the

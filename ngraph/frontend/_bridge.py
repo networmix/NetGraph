@@ -909,8 +909,8 @@ def run(
     cannot contain installed forwarding.
 
     For a computed placement, `load_selection=(required, groups, candidates)`
-    selects loads in study and case order. Give boolean or 0/1 flags and nonnegative
-    group numbers. The result's `selected_loads` maps case numbers in each
+    selects loads in study and case order. Give boolean or 0/1 flags and group
+    numbers from 0 to 2**63 - 1. The result's `selected_loads` maps case numbers in each
     study to arrays by scope, link and direction. It includes successful
     required cases and every candidate tied at its group's largest positive loss.
     Requesting all loads with `outputs.loads` keeps those too. Use
@@ -921,10 +921,11 @@ def run(
 
     **Raises**
 
-    - `ngraph.InputError` if an argument is invalid, or if a requested reading
-      cannot be published.
-    - `netlab_model.Refused` if the model or the question cannot be computed.
-      Its `refusals` name the places in the model.
+    - `ngraph.InputError` if an argument is invalid. With `evidence=True`, an
+      unsupported publication option also raises this error at `outputs`.
+    - `netlab_model.Refused` if the model or the question cannot be computed,
+      including unsupported readings reported against the question. Its
+      `refusals` name the places in the model.
     """
     _check_request(request)
     selection = _load_selection.checked(request, load_selection)

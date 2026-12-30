@@ -19,14 +19,15 @@ def place_tunnels(
 ) -> tuple[Tunnel, ...]:
     """Compute the tunnels of a controller for all offers together.
 
-    The result is that of a placement question on ``topology``, which holds the
-    directions that the controller knows, with their metrics, capacities and loads.
-    The controllers of a priority plan on what is left by the plans of older meshes and by
-    the measured load of older traffic beside the meshes.
+    `topology` holds the directions the controller knows, with their metrics,
+    capacities and loads. For each priority, the controller plans on the capacity
+    left after accounting for the planned bandwidth of earlier meshes and the
+    measured load of earlier traffic outside the meshes.
 
-    As in an IGP, a link counts only if both of its directions are known. An offer of
-    zero gets tunnels too, and an offer whose tail cannot be reached gets none. LSPs
-    of one offer that take the same path are returned as one tunnel with their numbers.
+    A link counts only if both of its directions are known. An offer whose tail
+    is unreachable produces no tunnel. An offer of zero can still produce tunnels
+    if its tail is reachable. Each NetLab-Model `Tunnel` groups the LSPs of one
+    offer that take the same path and lists their numbers in `lsps`.
     """
     cols = request.network
     names = dict(

@@ -2,8 +2,8 @@
 
 This page shows model questions in Python, from a first placement to the
 replay of a recorded forwarding table. Run its Python blocks in order in one
-session, because later examples reuse the model of the first. Only the [last
-example](#ties-follow-the-models-order) reads a YAML file. The [Python
+session, because later examples reuse the model of the first. The [example on
+ties](#ties-follow-the-models-order) reads a YAML file. The [Python
 API](api.md) page explains the readings in detail.
 
 ## Ask, run and attach
@@ -407,9 +407,9 @@ healthy 160 160 0 0
 plane 1 down 160 100 60 0
 ```
 
-The columns are the offered, delivered, lost and excused units. With plane 1
-down, BGP sends all 160 into plane 2, which carries 100. Nothing is excused,
-because both ends of the demand are up.
+The columns give the offer, delivery, capacity loss and excused traffic in
+Gb/s. With plane 1 down, BGP sends all 160 into plane 2, which carries 100.
+Both endpoints remain up, so the full offer counts toward the loss.
 
 Before it settles a case, NetGraph checks that it can come to rest in one state
 only. It can come to several if the losses of one AS change what the LSPs of
@@ -438,12 +438,15 @@ A case also fails if the routers of one AS send traffic round in a loop, which
 they can do if their `allowas_in` differs. The message names these routers. A
 time question gives the loss.
 
-`frontend.refused_routes(model)` finds the routers that a demand needs and that
-have no route on because the AS paths they hear contain their own AS number more
-than `allowas_in` times. It reads the BGP questions of a model without their
-failures, static ones in each of their maintenance states, and those about time
-without work and with each work alone, in each of its phases. It returns one
-`RefusedRoute` for each AS number and limit. NetLab shows them as warnings.
+`frontend.refused_routes(model)` finds routers that lack a route to a demand's
+destination because they rejected announcements whose AS paths contain their own
+AS number more times than `allowas_in` permits. It checks questions that
+`netlab_model.ask` can bind without other answers, so it skips placements that
+depend on a `max_scale` answer. For a static question it checks each maintenance
+state with no failures. For a time question it checks the network without
+maintenance, then each task individually in each of its distinct drain states.
+It returns one representative `RefusedRoute` for each AS number and limit.
+NetLab displays these as warnings.
 
 `cost`, `min_cut` and `plan` are marked
 `inapplicable`, and `forwarding`, `delay_distribution` and `cost_distribution`
@@ -464,11 +467,12 @@ number of distinct readings and the loads retained.
 For a computed placement, pass `load_selection=frontend.LoadSelection(required,
 groups, candidates)` to `frontend.run`. A three-tuple works too. Each column
 contains one entry per case, in study order and then case order. Group numbers
-are nonnegative integers. The two masks accept booleans and integers 0 and 1. For example, with three
-cases, `LoadSelection([1, 0, 0], [0, 0, 0], [0, 1, 1])` retains a successful
-control and compares the two failures. Both are kept if they tie for a positive
-loss. A failed calculation never supplies loads. Each group compares the loss
-in units after excusing failed ends, even when it spans several studies.
+are integers from 0 to 2⁶³ − 1. The two masks accept booleans and integers 0
+and 1. For three cases, `LoadSelection([1, 0, 0], [0, 0, 0], [0, 1, 1])`
+retains a successful control and compares the two failures. Both are kept if
+they tie for a positive loss. Only successful cases supply loads. Each group
+compares the loss in units after excusing failed endpoints, even when it spans
+several studies.
 
 The returned `frontend.SelectedResult` has one mapping in `selected_loads`
 per study. A key is the zero-based case number in that study. Its value is

@@ -33,10 +33,10 @@ Placement and scale questions now cover BGP domains, and placement questions als
 
 ### Added
 
-- **BGP in placement and scale questions**: NetGraph computes the routes on which a `routing: bgp` domain settles after each failure and in each maintenance state, with the LSPs that a controller lays in each AS. Several backbone planes can thus be ASes that share one demand between two sites. A case that could settle in more than one state, depending on earlier failures, fails and says why. Nodes with `ebgp_export: own` announce only routes with an empty AS path to other ASes, and nodes with `allowas_in` accept their own AS number up to that many times. `frontend.refused_routes` names the routers that this check leaves without a route although nothing has failed. See [Settled BGP](docs/reference/questions.md#settled-bgp).
+- **BGP in placement and scale questions**: NetGraph computes the routes on which a `routing: bgp` domain settles after each failure and in each maintenance state, with the LSPs that a controller lays in each AS. Several backbone planes can thus be ASes that share one demand between two sites. A case that could settle in more than one state, depending on earlier failures, fails and says why. Nodes with `ebgp_export: own` announce only routes with an empty AS path to other ASes, and nodes with `allowas_in` accept their own AS number up to that many times. For questions that bind without other answers, `frontend.refused_routes` names routers left without a route by this check even when nothing has failed. See [Settled BGP](docs/reference/questions.md#settled-bgp).
 - **Addresses inside an AS**: under BGP, both IGPs use a link only while it has capacity in both directions. If one direction goes down, the placement takes another route or records the loss. A directional `drop` still loses data along the selected route. A router can reach an address of its own AS over an IGP path without learning it through iBGP. A mesh still needs the session.
-- **Loads of selected cases**: with [`frontend.LoadSelection`](docs/reference/questions.md#retain-loads-of-selected-cases) as `load_selection`, `frontend.run` keeps the loads of the cases that you name and of all that tie for the largest positive loss, and returns them in `selected_loads` of a `frontend.SelectedResult`.
-- **Fullest direction of every case**: each case of a placement, also of a replayed table, has the direction with the greatest share of its capacity in use, without `max_utilization` or any extra output, and the number of others with the same share. Read it with `study.fullest(case)`.
+- **Loads of selected cases**: with [`frontend.LoadSelection`](docs/reference/questions.md#retain-loads-of-selected-cases), `frontend.run` keeps link loads for the required cases that succeed and for all candidates tied at the largest positive loss in each group. The result is a `frontend.SelectedResult` with those readings in `selected_loads`.
+- **Fullest direction**: `study.fullest(case)` reports the direction with the greatest share of its capacity in use and the number of others with the same share. It works for computed and replayed placements without `max_utilization` or any extra output. A case with no direction of positive capacity returns `None`.
 - **Uncertain demand**: a placement question places each draw of the demand as a case of its own, together with its failures. See [Draw uncertain demand](docs/reference/questions.md#draw-uncertain-demand).
 - **Paths laid for a forecast**: NetGraph supports `traffic_matrix` and `headroom` of domains and meshes with `centralized_te`. With `traffic_matrix: forecast`, a placement computes the paths once for each failure state, for the mean demand times `headroom`, and each case sends its own offers over them. A scale search still computes them for each scale that it tries. See [Paths laid for a forecast](docs/reference/api.md#paths-laid-for-a-forecast).
 - **Loads of a scale search**: `ngraph run --loads` and `Outputs(loads=True)` keep the loads of each case at the scale that its search found. Read them with `study.loads(case, rows)`, or under `scopes` in the answers file.
@@ -51,6 +51,7 @@ Placement and scale questions now cover BGP domains, and placement questions als
 - **Tunnel controller**: `place_tunnels` keeps each computed path with the mesh and endpoints that asked for it, even when offers arrive out of priority order. Rerun `loss_over_time` questions if your controller passed offers to NetGraph out of priority order. NetLab's built-in controller receives offers in priority order from NetLab-Sim.
 - **`residual` of `max_flow`** was wrong in two cases. If a drain raised a metric, it could show capacity on a failed link and none on a working one. If routers of the network carry no transit traffic for a pair, it showed their free capacity. Run questions again if you read `residual`.
 - **`saturated_boundary_edges` of `max_flow`** failed with a `ValueError` if a drain or a failure removed the source and another failure dropped traffic. It is now empty for such a source.
+- **Reduced link capacity**: when a circuit loss leaves a link with positive capacity below one unit, the refusal identifies the question, study, case and causes as well as the affected link.
 - **Link capacity in `ngraph inspect`**: the hierarchy counted only the direction from the first end of a link. It now takes the mean of both directions, as the statistics do.
 - **Numbers in `ngraph inspect`** no longer depend on the `decimal` context of a Python program that calls the command.
 
@@ -212,7 +213,7 @@ Placement and scale questions now cover BGP domains, and placement questions als
 - The `--profile` report's CPU time is each step's process CPU time, all threads and native code included (0.24 showed the profiled wall time), and its advice for CPU-intensive steps no longer suggests parallelization.
 - A `hardware` value that is not a mapping, on a node, a link or a link end, is refused; 0.24 crashed or ignored it. `CostPower` also refuses an invalid hardware `count` on a disabled link or a link to a disabled node, and a count too large for a float is a `ValueError` (was `OverflowError`).
 - The explorer counts both optic ends of a self-loop as used ports, so a node without the ports is refused.
-- The bundled NSFNET scenario now follows Merit's 1992 T3 map and May 1992 node list, so its results differ throughout from 0.24.1; see [the scenario](scenarios/nsfnet.yaml) for sites, circuits and units. Sites are `core/<city>` and `end/<place>`, the new `single_connection_failure` step fails one core connection per draw, and `availability_1992` is renamed `assumed_random_failures` because its failure rates are assumptions.
+- The bundled NSFNET scenario now follows Merit's 1992 T3 map and May 1992 node list, so its results differ throughout from 0.24.1; see [the scenario](https://github.com/networmix/NetGraph/blob/v0.25.0/scenarios/nsfnet.yaml) for sites, circuits and units. Sites are `core/<city>` and `end/<place>`, the new `single_connection_failure` step fails one core connection per draw, and `availability_1992` is renamed `assumed_random_failures` because its failure rates are assumptions.
 
 ## [0.24.1] - 2026-10-24
 
@@ -424,7 +425,7 @@ Other fixes.
 
 ### Changed
 
-- **BREAKING**: DSL syntax refinement with renamed fields and restructured expansion blocks; see updated [DSL reference](docs/reference/dsl.md)
+- **BREAKING**: DSL syntax refinement with renamed fields and restructured expansion blocks; see updated [DSL reference](https://github.com/networmix/NetGraph/blob/v0.17.0/docs/reference/dsl.md)
 
 ## [0.16.0] - 2025-12-21
 

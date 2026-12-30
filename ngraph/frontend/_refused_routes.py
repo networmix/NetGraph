@@ -16,10 +16,10 @@ from ngraph.model._typed_network import DirectedLink
 
 @dataclass(frozen=True, slots=True)
 class RefusedRoute:
-    """A router that has no route to a destination of a demand, as it refused what it heard.
+    """A rejected BGP announcement that helps explain a missing route to a demand's destination.
 
-    Traffic comes to it, or would have come if it had the route. The best of the routes that
-    it refused stands for all of them.
+    The route represents one router and destination. The rejection occurs because the
+    AS path contains the router's own ASN more times than `allowas_in` allows.
     """
 
     node: str
@@ -221,11 +221,13 @@ def _flows(request):
 
 
 def refused_routes(model: nm.Model) -> tuple[RefusedRoute, ...]:
-    """One route for each AS number and limit that leave a demand without a way.
+    """Find representative BGP route rejections, grouped by ASN and `allowas_in` limit.
 
-    This reads the questions over BGP with nothing failed, and with the works that they
-    name. A question about time has each work alone. A question that the model cannot ask
-    yet is left out.
+    Check questions that `netlab_model.ask` can bind without other answers. This
+    skips placements that depend on a `max_scale` answer. For a static question,
+    check each maintenance state without failures. For a time question, check the
+    network without maintenance and each task individually in its distinct drain
+    states.
     """
     names = model.questions.addresses
     divided = bool(nm.divided_systems(model))

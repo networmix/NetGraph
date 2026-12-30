@@ -17,7 +17,14 @@ from ngraph.utils.values import integer
 
 
 class LoadSelection(NamedTuple):
-    """Cases to keep, comparison groups and candidates for the largest loss."""
+    """Choose which computed placement cases retain link loads.
+
+    Supply one entry per case, ordered by study and then by case. `required`
+    marks cases to retain when successful. Each integer in `groups` is in
+    `[0, 2**63)`. `candidates` marks cases to compare within their group. Both
+    masks accept booleans or 0 and 1. The comparison retains every successful
+    candidate tied for the largest positive loss in its group.
+    """
 
     required: Sequence[int]
     groups: Sequence[int]
@@ -26,7 +33,12 @@ class LoadSelection(NamedTuple):
 
 @dataclass(frozen=True, slots=True, eq=False)
 class SelectedResult(nm.Result[nm.ResultStudy]):
-    """Placement with loads by study and local case number, in scope, link and direction order."""
+    """Placement with retained loads keyed by local case number in each study.
+
+    Each retained array is read-only and counts units of `q`. Its axes follow
+    `request.scope_keys`, `request.network.link_rows` and the link's sending
+    end, A then B.
+    """
 
     selected_loads: tuple[Mapping[int, NDArray[np.int64]], ...] = field(
         default=(), kw_only=True

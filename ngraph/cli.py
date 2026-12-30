@@ -248,7 +248,9 @@ def main(argv: list[str] | None = None) -> None:
     run = commands.add_parser("run", help="Answer a model's questions")
     inspect = commands.add_parser("inspect", help="Show what a model contains")
     for command in (run, inspect):
-        command.add_argument("model", type=Path, help="Model YAML file")
+        command.add_argument(
+            "model", type=Path, help="Model file in NetLab-Model format"
+        )
         command.allow_abbrev = False
         command.add_argument(
             "--library",
@@ -264,7 +266,7 @@ def main(argv: list[str] | None = None) -> None:
         action="append",
         default=[],
         metavar="NAME",
-        help="Answer this question and those it depends on; may be repeated (default: all)",
+        help="Select a question by name. Repeat to select more (default: all).",
     )
     for name, help_text in {
         "loads": "Report the load of each link direction by domain or mesh",
@@ -272,7 +274,7 @@ def main(argv: list[str] | None = None) -> None:
         "residual": "Report the capacity left on each link direction",
         "edge_reservations": "Report the bandwidth reserved on each link direction",
         "drops_by_edge": "Report the losses of each flow on each link direction",
-        "calls": "Report what the last step of the calculation changed for each flow",
+        "calls": "Report delivery, loss and forwarding changes from the last engine call",
         "min_cut": "Report minimum cuts",
         "saturated_boundary_edges": "Report the full directions around the part of the network that the sources can still reach",
         "by_source": "Report the traffic by source",
@@ -306,7 +308,7 @@ def main(argv: list[str] | None = None) -> None:
     run.add_argument(
         "--profile",
         choices=("time", "memory"),
-        help="Print the time, or time and memory, that each question took to stderr",
+        help="Report elapsed and CPU time per question on stderr. Memory mode adds peak traced memory.",
     )
     inspect.add_argument(
         "--detail",
