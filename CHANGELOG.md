@@ -28,7 +28,7 @@ Placement and scale questions now cover BGP domains, and placement questions als
 - **Scale search in Python**: **BREAKING** `MaxScaleAnalysis.probes`, which was `None` for every question, is removed. Read `history` and `best`.
 - **Refusals**: **BREAKING** the rule `release-1` is now `not-implemented`.
 - **Large LSP meshes**: `plan`, `forwarding` and `cost_distribution` are no longer refused when the demands of one mesh ask for more than 2^63 - 1 units together between two nodes.
-- **Groups that fail through a member**: answers of questions with `expand_groups: true` can change. See the [changes of NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md).
+- **Shared-risk failures**: **BREAKING** Update older policies to name what fails. Select the failure domain, for example `{domains: duct}`, to take down all its members. Select the link for a single port failure. See [shared risks and single ports](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#shared-risks-and-single-ports).
 
 ### Added
 
