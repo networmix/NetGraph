@@ -223,9 +223,11 @@ def _flows(request):
 def refused_routes(model: nm.Model) -> tuple[RefusedRoute, ...]:
     """Find representative BGP route rejections, grouped by ASN and `allowas_in` limit.
 
-    Check static BGP questions in each maintenance state without failures. For time
-    questions, check the network without maintenance and each task individually in
-    its distinct drain states. Inspect questions that `netlab_model.ask` can bind.
+    Check questions that `netlab_model.ask` can bind without other answers. This
+    skips placements that depend on a `max_scale` answer. For a static question,
+    check each maintenance state without failures. For a time question, check the
+    network without maintenance and each task individually in its distinct drain
+    states.
     """
     names = model.questions.addresses
     divided = bool(nm.divided_systems(model))

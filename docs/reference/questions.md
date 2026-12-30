@@ -440,11 +440,13 @@ time question gives the loss.
 
 `frontend.refused_routes(model)` finds routers that lack a route to a demand's
 destination because they rejected announcements whose AS paths contain their own
-AS number more times than `allowas_in` permits. It checks each maintenance state
-of a static BGP question with no failures. For a time question it checks the
-network without maintenance, then each task individually in each of its distinct
-drain states. It returns one representative `RefusedRoute` for each AS number
-and limit. NetLab displays these as warnings.
+AS number more times than `allowas_in` permits. It checks questions that
+`netlab_model.ask` can bind without other answers, so it skips placements that
+depend on a `max_scale` answer. For a static question it checks each maintenance
+state with no failures. For a time question it checks the network without
+maintenance, then each task individually in each of its distinct drain states.
+It returns one representative `RefusedRoute` for each AS number and limit.
+NetLab displays these as warnings.
 
 `cost`, `min_cut` and `plan` are marked
 `inapplicable`, and `forwarding`, `delay_distribution` and `cost_distribution`

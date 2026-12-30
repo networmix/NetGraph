@@ -24,9 +24,10 @@ def place_tunnels(
     left after accounting for the planned bandwidth of earlier meshes and the
     measured load of earlier traffic outside the meshes.
 
-    A link counts only if both of its directions are known. An offer of zero can
-    receive tunnels if its tail is reachable. Each NetLab-Model `Tunnel` groups
-    the LSPs of one offer that take the same path and lists their numbers in `lsps`.
+    A link counts only if both of its directions are known. An offer whose tail
+    is unreachable produces no tunnel. An offer of zero can still produce tunnels
+    if its tail is reachable. Each NetLab-Model `Tunnel` groups the LSPs of one
+    offer that take the same path and lists their numbers in `lsps`.
     """
     cols = request.network
     names = dict(

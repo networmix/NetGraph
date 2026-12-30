@@ -69,7 +69,8 @@ measurements, so check for it first.
 
 `unfold_case` also gives `fullest` for a computed placement. The reading
 identifies the link direction with the largest load-to-capacity ratio and
-gives `load_units`, `capacity_units` and `ties`.
+gives `load_units`, `capacity_units` and `ties`. If no direction has positive
+capacity, `fullest` is JSON `null` (Python `None`).
 
 The answer to a placement with limits also has `verdict` and `violations`.
 Each violation gives the state, study, case, limit and measured value, and the

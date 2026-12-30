@@ -37,8 +37,9 @@ the same JSON to standard output. `-r` is short for `--results`. With
 `--no-results` the questions run and no answers are written.
 
 NetGraph writes the answers file atomically after all selected questions
-have run. If it refuses the model or a question, it leaves an existing
-destination in place and publishes no JSON. Time questions of the type
+have run. If it refuses the model or a question, it leaves an existing file
+intact, creates no missing destination directory and leaves standard output
+empty. Time questions of the type
 `loss_over_time` need [NetLab-Sim](https://github.com/networmix/NetLab-Sim/blob/v0.4.0/README.md).
 If the selection includes one, NetGraph names it and stops before answering
 any question. Use `--question` to select the static questions.

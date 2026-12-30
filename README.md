@@ -19,6 +19,9 @@ NetGraph needs Python 3.11 or later. In a virtual environment, run
 
     python -m pip install ngraph
 
+The [installation guide](https://github.com/networmix/NetGraph/blob/v0.30.0/docs/getting-started/installation.md)
+describes the roles of NetGraph-Core, NetLab-Model and NetLab-Sim.
+
 ## Run the two-path model
 
 Data centre DC1 sends 80 Gb/s to DC2 through two points of presence (PoPs).
@@ -110,6 +113,8 @@ The NetLab-Model README shows how to describe a duct.
   setup and checks.
 
 [NetLab](https://github.com/networmix/NetLab/blob/v0.12.0/README.md) uses
-NetGraph to run sets of models and compare their results. NetGraph itself has
-no notion of time. To study the traffic lost while routing converges, use
-[NetLab-Sim](https://github.com/networmix/NetLab-Sim/blob/v0.4.0/README.md).
+NetGraph to run sets of models and compare their results. NetGraph calculates
+the network after routing settles in each case, and can replay forwarding
+that was already installed.
+[NetLab-Sim](https://github.com/networmix/NetLab-Sim/blob/v0.4.0/README.md)
+shows how traffic delivery changes over time, including while routing converges.

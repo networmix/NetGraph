@@ -743,9 +743,10 @@ capacities and loads. For each priority, the controller plans on the capacity
 left after accounting for the planned bandwidth of earlier meshes and the
 measured load of earlier traffic outside the meshes.
 
-A link counts only if both of its directions are known. An offer of zero can
-receive tunnels if its tail is reachable. Each NetLab-Model `Tunnel` groups
-the LSPs of one offer that take the same path and lists their numbers in `lsps`.
+A link counts only if both of its directions are known. An offer whose tail
+is unreachable produces no tunnel. An offer of zero can still produce tunnels
+if its tail is reachable. Each NetLab-Model `Tunnel` groups the LSPs of one
+offer that take the same path and lists their numbers in `lsps`.
 
 ### ngraph.frontend.refused_routes
 
@@ -753,9 +754,11 @@ the LSPs of one offer that take the same path and lists their numbers in `lsps`.
 
 Find representative BGP route rejections, grouped by ASN and `allowas_in` limit.
 
-Check static BGP questions in each maintenance state without failures. For time
-questions, check the network without maintenance and each task individually in
-its distinct drain states. Inspect questions that `netlab_model.ask` can bind.
+Check questions that `netlab_model.ask` can bind without other answers. This
+skips placements that depend on a `max_scale` answer. For a static question,
+check each maintenance state without failures. For a time question, check the
+network without maintenance and each task individually in its distinct drain
+states.
 
 ### ngraph.frontend.run
 
