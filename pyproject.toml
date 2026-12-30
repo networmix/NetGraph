@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ngraph"
 dynamic = ["version"]
-description = "A tool and a library for network modeling and analysis."
+description = "Calculate network capacity and traffic delivery after routing converges."
 readme = "README.md"
 authors = [{ name = "Andrey Golovanov" }]
 license = "MIT"
@@ -38,7 +38,10 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/networmix/NetGraph"
+Repository = "https://github.com/networmix/NetGraph"
+Documentation = "https://networmix.github.io/NetGraph/"
+Changelog = "https://github.com/networmix/NetGraph/blob/main/CHANGELOG.md"
+Issues = "https://github.com/networmix/NetGraph/issues"
 
 # Dev / CI extras
 [project.optional-dependencies]

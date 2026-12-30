@@ -131,12 +131,6 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
 - **Offline NetGraph setup.** [`.superset/workspace.sh setup`](../.superset/workspace.sh) installs dependencies from pip, including
   NetGraph-Core. When worktrees must be prepared without network access, let setup collect a constrained wheel set
   during an online preparation and install from it offline.
-- **Documented-client gate guidance.** [Executable examples](../tests/integration/test_documented_clients.py) check
-  public records through the Python API and CLI. Link that check from the development guide when documenting how
-  public record changes are reviewed.
-- **Publishing trigger instructions.** [The workflow](../.github/workflows/publish.yml) publishes to PyPI on a
-  published GitHub release and to Test PyPI when selected in a manual dispatch. Record these entry points in
-  maintainer instructions so a release can be prepared from the repository. Pushing a tag does not trigger a publish.
 - **In-domain group failure states.** [`check_case_tables`](../ngraph/analysis/controller.py) refuses computed
   cases when `group` scope programs a router inside the IGP domain.
   [`test_failure_policy_refuses_igp_programming_at_the_authored_group`](../tests/frontend/test_placement.py)

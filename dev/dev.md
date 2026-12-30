@@ -22,6 +22,14 @@ The [API reference](../docs/reference/api-full.md) is generated from the
 source, so run `make docs` after you change a public signature or a docstring.
 `make validate` answers a maximum-flow question on the command line, compares
 the answers written to a file with those written to stdout and checks them with
-NetLab-Model. How NetGraph chooses the bandwidth unit, and how that choice is
-checked, is described in
+NetLab-Model. The [documentation tests](../tests/integration/test_documented_clients.py)
+run the examples from the pages through the Python API and CLI and compare them
+with the documented results. The bandwidth unit and its checks are described in
 [Choosing the bandwidth quantum from a static count](../docs/design/static-q/README.md).
+
+## Publishing
+
+Pushing the tag and publishing its GitHub release are separate steps. Only
+publishing the GitHub release triggers the [PyPI upload](../.github/workflows/publish.yml).
+To run the build and checks, start the workflow manually with `test_pypi` unset.
+Set `test_pypi` to upload the result to Test PyPI.

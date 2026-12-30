@@ -11,9 +11,11 @@ After a change to a docstring, run `make docs` and review the difference in the
 generated page. Check what the documentation says about the API against the
 implementation and the bindings.
 
-Setup installs the published NetGraph-Core. For a change that involves Core, run
-`bash dev/check_core_integration.sh /absolute/path/to/NetGraph-Core-worktree`,
-which builds a wheel from that worktree and tests NetGraph with it in a separate
+Setup installs compatible releases of NetGraph-Core, NetLab-Model and
+NetLab-Sim. The [development guide](dev/dev.md) shows how to use the exact
+versions tested in CI. For a change that involves Core, run
+`bash dev/check_core_integration.sh /absolute/path/to/NetGraph-Core-worktree`.
+It builds a wheel from that worktree and tests NetGraph with it in a separate
 environment. The results stay under `build/core-integration/`.
 
 Confirm a suspected defect in the source and with a reproducer. A claim about
