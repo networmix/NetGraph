@@ -62,126 +62,131 @@ available until its row says so.
 
 Not scheduled. One entry per item: what it is, and why it is not scheduled or what would make it worth doing.
 
-- **Reuse an ECMP forwarding DAG across probes of one failure state.** With 61 searches on a 0.01 grid,
-  `max_scale` made 305 calls to `place_cases` (183 for estimates and 122 for checks). They took 1.67 of 12.15
-  command CPU seconds, an upper bound of 13.7% savings even if all probe work inside those calls disappeared.
-  Start in `ngraph/analysis/placement_batch.py` with `ecmp_scale_hint` and `ecmp_probe` for uncontrolled
-  shortest paths. Measure DAG preparation separately. Reuse it only while topology, costs, exclusions and
-  destinations agree. Retain the grid, rounding, search history, first error and full evidence at the winning point.
-- **Keep multi-end flows in a placement batch.** One two-source `combine` flow among 1,406 demands sent all
-  25 cases through `_compute_case` in an ECMP study. Those calls cost 0.58 of 3.71 command CPU seconds.
-  Less than 16% can be saved there, since routing and contention still have to be solved. Start with two
-  sources and one destination at the roster check in `ngraph/frontend/_placement_cases.py`. Compare each
-  end's allocation, whole-unit remainders, competition for shared capacity, failed endpoints and loss causes
-  against the general solver before adding more destinations. Keep `max_flow` separate.
-
-- **Path costs for hop-by-hop tables and replay**: attribute final delivered units to actual path costs
-  for mixed-cost DAGs, WCMP controller tables, and native or recorded replay. Start when a study needs
-  this reading on one of those forwardings. The [placement tests](../tests/analysis/test_final_path_attribution.py)
-  show that final directed loads and source delivery suffice for the tested WCMP tree and installed shortest
-  paths; installed explicit paths and optimized shortest paths keep delivery by entry. Pinned split supports
-  need Core to keep delivery and carried units by route. After a merge and split, attribution depends
-  on whether computed forwarding fixes how arrivals pair with departures. Refuse an undetermined histogram.
-  [Recorded replay](../tests/frontend/test_recorded_path_attribution.py) keeps each walk's final units per
-  directed link but publishes them summed over demands. It does not accumulate cost along each walk.
-- **Path delays for other forwarding modes**: Enable WCMP and installed forwarding
-  after testing the installed program and final delivery for each mode. Recorded-table
-  replay needs final directed loads published separately for each demand leaf, and
-  pinned split supports need final delivery and carried units per route from Core.
-- **The refused BGP route behind each loss**: `refused_routes` reads a model without failures. For a failure case the
-  answer has only `lost_path`, which does not tell a missing link from a route that a router refused because of its own
-  AS number. `_Settled` in `ngraph/frontend/_refused_routes.py` already finds the route for one state. A record for each
-  case needs a place in the answer of NetLab-Model, and one for each time the same reading from NetLab-Sim. Worth doing
-  when a study with a limit on `allowas_in` has to explain losses after failures.
-- **Delay verdicts with an uncertain count**: A question can be refused even when every feasible reading
-  gives the same verdict. If 95 units arrive at 3 ms and a further four can contribute zero to two within
-  5 ms, between 95 and 97 of 99 are within 5 ms. The 95% bound always holds, but is refused today.
-  The two counts in an `ambiguous` refusal can be interior values. One example shows 1 and 2 within
-  the bound while the feasible counts run from 0 to 3. Agree a result contract
-  with NetLab-Model for proven group bounds `L ≤ within ≤ U`. The bound holds when `L` meets the
-  required share. It is violated when `U` falls below that share. A threshold between them still
-  requires a refusal.
-- **Exact delay counts beyond the current projection**: A split after a merge can report `not-covered`
-  even when the data settle the count. The current projection passes classes through parallel
-  directions that carry the whole input, share a next node and add equal delay. To extend this rule, prove
-  that every unit entering the split reaches delivery with the same added delay. Loss at the split
-  or farther along can hide which units arrived. Changing those refusals to counts requires agreement
-  with NetLab-Model.
-- **Unexercised input and forwarding errors**. Identify refusals that lack a test case. Exercise each
-  reachable refusal and remove only branches proved unreachable. Preserve the public error for valid
-  refusal paths.
-- **An agent skill for `ngraph run` and the Python API**. Teach agents to write NetLab-Model files, run and inspect
-  them with the CLI, and answer questions with `netlab_model.ask`, `ngraph.frontend.run` and `netlab_model.attach`. Keep
-  the examples executable against the current entry points when an agent skill is published.
-- **Native fixed walks with shared physical direction budgets**: admit recorded-table walks across domain handoffs
-  even when a physical router is visited in more than one forwarding context. A compiled walk must charge each used direction
-  to its real shared budget. Until then use recorded offers or uncontrolled delivery for such walks.
-- **IGP fallback for unestablished LSPs**: instead of dropping the affected traffic at the source, let the
-  head forward it with the IGP when the model explicitly chooses that behavior.
-- **Combined mesh replay as one claim**: replay a combined demand whose LSP passes another of its tails after
-  Core accepts an explicit tunnel path through another destination. Until then, replay refuses when the
-  fragments must share a congested direction that carries traffic.
-- **Shared links between the tails of combined demands**: a mesh divides a combined demand by the room to each tail on its
-  own, and does not see that the ways to two tails can share a link. Three sites are joined in two empty planes with
-  links of 100, at metric 1 in the first plane and 2 in the second. Of A–B and A–C with 160 each, 260 of 320 arrive,
-  because each counts on the detour in plane 1 over the link that the other one fills. A tail that lies on the way to
-  another one is counted twice in the same manner. Dividing each demand on what the earlier ones leave would fix the
-  first case, at a cost for each failure case that has to be measured (`_allocations` in `ngraph/analysis/meshes.py`).
-  A ban on ways through other tails, for the estimate of the room alone, is no general remedy: it raises what a net of
-  six nodes with controlled admission delivers from 39 to 157 of 160, and lowers another one from 160 to 134.
-  The count has to know the limit of the LSPs as well. With few LSPs and drained links, more traffic than necessary can
-  now cross a drain, or a dearer drained path. Take one LSP for each tail and 50 from S to A or B, with a clear link of
-  10 and a drained one of metric 2 to A. If two clear links of 20 and a drained one of metric 90 lead to B, 40 take the
-  drained link to B, where 30 over the one to A would do. If the three lead to X instead, X–B has 41 and A only its
-  clear link, then 10 to A and 40 to B is the plan that delivers all. A single order of all paths delivered 40 there: it
-  counted the room of X–B as used by both clear links, although one LSP can use only one of them.
-- **LSPs that are planned for nothing**: a controller lays an LSP for a tail with no share even over a full link, and
-  controlled admission then uses it. Of two demands of 10 over a common link of 10, one to T1 and one to T2 or T3, the
-  second gets nothing, but 5 once T3 is drained: its traffic then takes the empty LSP into the drained node. Decide
-  whether such an LSP is laid, and whether an LSP whose share fits nowhere stays without a path.
-- **Common route tie rule across engines**: define this only if engines must produce identical lower-priority
-  outcomes. Equal earlier service can use different routes and leave different residual capacities.
-- **Offline NetGraph setup**: let `.superset/workspace.sh setup` prepare constrained dependency wheels so a worktree
-  prepared once online can run its checks offline, including its required Core package; pursue this when preparing
-  workers without network rather than relying on an incidental pip cache.
-- **Documented-client gate guidance**. Point maintainers changing public records to the
-  [executable examples](../tests/integration/test_documented_clients.py) when documenting the review process.
-- **Publishing trigger instructions**. Document the published GitHub release trigger and the manual
-  Test PyPI route in the release instructions. A tag alone does not publish the package.
-- **In-domain group failure states**: support converged forwarding for `group` scope at a programmed router
-  inside the IGP domain without spilling a dead group's cap, dropping unrelated transit traffic or creating a cycle; the
-  current explicit refusal stays until a representation can satisfy all three constraints.
-- **Threads for capacity questions**. Placement and `max_scale` already use one thread where many short native calls
-  would make more threads slower. Compare `max_flow` workloads at several limits before giving them such a rule.
-- **Runtime errors identify their question**: attach the question's name to exceptions raised while it runs, preserving
-  the original exception type and cause; construction errors already carry locations, and this becomes worthwhile when
-  several questions of the same type cannot otherwise be distinguished.
-- **Field presence in answers**. If a schema-based check is needed, test whether a property can have
-  a valid value before using it to decide which fields can be absent. NetLab-Model validates the
-  [answers document](reference/schemas.md).
-- **Small-model execution overhead**. Measure fixed topology compilation, construction and export
-  costs for small combined demands before choosing a phase to optimize.
-- **Optional WCMP weight recipes**: offer clearly named configured or advertised link-bandwidth and
-  disjoint-chain-bottleneck recipes alongside controller-derived weights if a model needs them, without treating
-  independent next-hop maximum flows as jointly deliverable capacity. A user who wants each router to split by the
-  long-haul capacity behind its next hops now computes and writes every weight. Start when NetLab-Model has a field that
-  names the recipe.
-- **Explain flattened whole-unit groups**: document that flattening nested forwarding-group shares is an approximation
-  to nested whole-unit splitting, with an offer of 2 giving flat `[2,0,0]` instead of nested `[1,1,0]`; the
-  implementation and regression already distinguish the answers, so the remaining change is an explanation beside the
-  group rules, not a native group splitter.
-- **Default failure states**. Decide whether placement should return both recomputed and previously
-  installed forwarding by default. Reporting both increases computation and the number of result rows.
-- **A narrower check for settled BGP**: a case is left open if demands of one priority cross two ASes with meshes in
-  opposite order and a link there could lose traffic. The check in `ngraph/frontend/_bgp_history.py` lets each LSP use every
-  link, in every direction, that is on some path without a loop between its routers, all at the same time. Two loaded
-  regions that are ASes with many rings are therefore nearly always left open. Bounding what several LSPs can carry over
-  one link together, from their metrics and the room on it, would answer more. It is worth doing when users ask for such networks.
-- **Python work under the interpreter lock**. Measure time waiting for the lock during failure analysis
-  on a 96-pod DC-BB model with eight workers. Compare with
-  free-threaded CPython 3.14t. CPU time outside Core calls alone cannot establish that the lock limits
-  throughput.
-- **Reuse of baseline routes**. Evaluate NetGraph-Core's route reuse for controlled equal splits on shortest
-  paths. Check how priority turns affect reuse, how to schedule the baseline and how much memory to retain.
-  Compare single-worker and parallel placement before enabling it.
-- **Precision bounds beyond equal splits**. Find an inexpensive bound for supplied programs with repeated split contexts and for weighted, controller-built or interacting lossy programs, without per-case propagation. Graph counts alone cannot bound repeated contexts (`supplied_dags` in `docs/design/static-q/`).
+- **Reuse an ECMP forwarding DAG across scale probes.** On uncontrolled equal shortest paths,
+  [`ecmp_scale_hint` and `ecmp_probe`](../ngraph/analysis/placement_batch.py) call Core for a single failure case at
+  a time. Measure DAG preparation separately to see whether reuse pays off. Reuse a DAG only while topology, costs,
+  exclusions and destinations agree. Preserve the search grid, rounding, probe history and the evidence at the winning point.
+- **Batch failure probes for controlled TE in maximum scale.** Eligible single-pair, measured controlled TE without
+  tunnels runs the failure cases of a placement together. In [`max_scale`](../ngraph/analysis/max_scale.py) each case
+  searches independently and its controlled probes use the general placement solver. A four-node model with one demand
+  and two link cuts needs one Core call for all three placement cases and six single-case solves for the scale question.
+  Uncontrolled equal shortest paths on the same model use one placement batch and 25 single-case Core calls in the
+  scale question, including load estimates. Try batching ready probes at the same stage when controlled scale studies
+  with many failures warrant it. Preserve each case's search order, refusals and winning evidence.
+- **Keep multi-end flows in a placement batch.** The [roster check](../ngraph/frontend/_placement_cases.py) requires
+  one source and one destination per demand. In a three-case placement, one demand over two sources sends all three
+  cases to the general solver. Start with two sources and one destination if measured workloads justify adding a
+  batch representation. Check each source's whole-unit allocation, contention for shared capacity, failed endpoints and
+  loss causes against the general solver. Capacity questions use a separate solver.
+- **Path costs for hop-by-hop tables and replay.** Attribute delivered units to actual path costs when a study
+  needs a mode that currently declines to publish those bins. Final directed loads and source delivery suffice for
+  some trees. When paths merge and split, the [placement tests](../tests/analysis/test_final_path_attribution.py)
+  show that identical final loads can admit different pairings and costs. Installed explicit paths and optimized
+  shortest paths retain delivery by entry. Pinned split supports need Core to supply carried and delivered units by
+  route. [Recorded replay](../tests/frontend/test_recorded_path_attribution.py) publishes final directed loads
+  summed over demands and does not accumulate the path cost of each walk.
+- **Path delays for other forwarding modes.** The [delay readings](../tests/frontend/test_delay_publication.py)
+  refuse computed WCMP controller tables and installed or recorded replay. Extend them mode by mode when a study
+  needs the final delivered delay. For replay, retain the final walk and demand leaf through delivery. For pinned
+  split supports, obtain carried and delivered units per route from Core and verify their delays before publishing bins.
+- **The refused BGP route behind a loss.** [`refused_routes`](reference/questions.md#settled-bgp) reads the healthy model.
+  A failure result can report path loss without distinguishing an unreachable link from an announcement refused
+  because it contains the router's own ASN. Extend the single-state reading when a study using `allowas_in` needs
+  that explanation after failures. Publishing it would require a per-case record in NetLab-Model and a corresponding
+  reading from NetLab-Sim for time questions.
+- **Delay verdicts with an uncertain count.** A bound can be refused even when every feasible reading gives the
+  same verdict. If 95 units arrive within 4 ms and one or two of the other three are within the bound, 96 or 97 of
+  98 are within it and either count meets 95%. [`_project_delay`](../ngraph/analysis/delays.py) returns two
+  feasible witnesses for `ambiguous`. Those witnesses do not establish the extrema. Agree a result contract with
+  NetLab-Model for proven group bounds. The bound holds if the lower count meets the required share and is
+  violated if the upper count falls below it. A threshold between them still needs a refusal.
+- **Exact delay counts beyond the current projection.** Two units arrive at a merge at 1 ms and one at 3 ms in the
+  [merge-and-split example](../tests/analysis/test_delay_distribution.py).
+  The two units taking the 2 ms exit are always within 5 ms, and the unit taking the 5 ms exit is always outside.
+  The bound currently reports `not-covered`. The current projection can carry classes through full parallel
+  directions with a common next node and equal added delay. To extend it, prove which units arrive within
+  the bound even when a split or a later loss hides their identities. Agree any new count guarantees with NetLab-Model.
+- **Unexercised input and forwarding errors.** Some defensive branches have no direct refusal witness, including the
+  [no-tunnel centralized TE admission check](../ngraph/analysis/validation.py) reached through a model's forwarding
+  declaration. When touching validation, exercise each reachable branch in the affected area through its public entry
+  point. Remove a branch only after proving it is unreachable.
+- **An agent skill for `ngraph run` and the Python API.** The [question examples](reference/questions.md) cover
+  writing NetLab-Model files, using the CLI and calling `netlab_model.ask`, `ngraph.frontend.run` and
+  `netlab_model.attach`. When publishing a skill, teach that workflow with examples checked at the current entry points.
+- **Native fixed walks with shared physical direction budgets.** A recorded walk can revisit a physical router in
+  two forwarding contexts after a domain handoff. [Replay tests](../tests/frontend/test_replay_capacity.py) cover
+  the refusal when capture must compute controlled admission and the supported alternatives of recorded offers or
+  uncontrolled capture. Add native support when such a study needs capture admission. Every visit must charge its
+  physical direction's shared budget.
+- **IGP fallback for unestablished LSPs.** A head can currently report source loss when no LSP is established.
+  Let it forward that traffic using the IGP once the model can explicitly request the fallback and define which
+  failures trigger it. Retain the source-loss behavior for models without that choice.
+- **Combined mesh replay as one claim.** [The crossing-tail replay test](../tests/frontend/test_mesh_placement.py)
+  shows a combined demand refused when an LSP passes another tail and the fragments compete on a congested
+  direction. Support that replay when Core can represent such an explicit path as part of one claim. Keep the
+  demand's admission order and shared-capacity charging when the path passes a different tail.
+- **Shared capacity between the tails of combined demands.** [`_allocations`](../ngraph/analysis/meshes.py)
+  estimates room for each tail separately before laying the LSPs. Two tails behind the same 10-unit prefix can each
+  appear to have room for 10, though together they can take only 10. The count also has to respect the number
+  of LSPs per tail. With one LSP to each tail, a clear link of 10 to A, two clear links of 20 to B, and drained
+  alternatives at metrics 2 to A and 90 to B, an offer of 50 sends 10 on the clear link to A and 40 on the
+  costlier drained link to B. The offer could instead send 30 on the drained link to A and 20 clear to B. If
+  the links to B meet before a shared last link of 41 and A has only its clear link, the current plan delivers all
+  50. Any change must keep that delivery while jointly accounting for shared links and preferring clear paths.
+  Measure the extra work per failure case before changing how one demand sees the capacity left by earlier ones.
+- **LSPs that are planned for nothing.** In [the drained-tail test](../tests/analysis/test_drain_preferences.py),
+  two 10-unit demands share a 10-unit link. With a one-LSP centralized TE mesh and controlled admission, the
+  first demand gets 10 and the second gets zero. Marking the second demand's tail T3 as last resort changes
+  delivery to 5 each because admission uses an LSP laid with no planned traffic. Decide whether to lay a zero-share
+  LSP and whether a positive-share LSP that finds no room should remain unestablished.
+- **Common route tie rule across engines.** Equally good routes for an earlier priority can leave different residual
+  capacities for later priorities. Define a shared tie rule when NetGraph and another engine must return
+  identical lower-priority results, and compare the actual directed routes as well as total service.
+- **Offline NetGraph setup.** [Workspace setup](../.superset/workspace.sh) installs dependencies from pip, including
+  NetGraph-Core. When worktrees must be prepared without network access, let setup collect a constrained wheel set
+  during an online preparation and install from it offline.
+- **Documented-client gate guidance.** [Executable examples](../tests/integration/test_documented_clients.py) check
+  public records through the Python API and CLI. Link that check from the development guide when documenting how
+  public record changes are reviewed.
+- **Publishing trigger instructions.** [The workflow](../.github/workflows/publish.yml) publishes to PyPI on a
+  published GitHub release and to Test PyPI when selected in a manual dispatch. Record these entry points in
+  maintainer instructions so a release can be prepared from the repository. Pushing a tag does not trigger a publish.
+- **In-domain group failure states.** The [controller check](../ngraph/analysis/controller.py) refuses computed
+  cases when `group` scope programs a router inside the IGP domain. Extend it when a representation can retain
+  a dead group's cap without moving that share to other groups, dropping unrelated transit traffic or creating a cycle.
+- **Threads for capacity questions.** The [capacity solver](../ngraph/analysis/capacity.py) passes its worker
+  limit to the solve. Placement and scale limit the worker count when priorities make many short native calls
+  per leaf. Compare maximum-flow workloads at several worker limits before applying a similar rule there.
+- **Identify the question and failure case in runtime errors.** Preserve authored places and causes, and attach
+  the question and case to errors raised while solving. A [congested combined replay](../tests/frontend/test_mesh_placement.py) points to the demand
+  when a circuit cut makes its routes contend.
+  The same refusal can come from different circuit cuts and omits the failing case. Carry the study and case
+  identity through the solver and frontend before an exception leaves the case. Preserve the exception type,
+  diagnostic and cause. Delay and missing-weight diagnostics already have case-aware paths.
+- **Small-model execution overhead.** A run binds topology and demands, solves, then projects the answer.
+  Measure compilation, result construction and answer export separately on small combined demands when fixed
+  overhead matters. Optimize the phase that dominates that workload.
+- **Explain flattened whole-unit groups.** [The controller test](../tests/controller/test_tables.py) gives two
+  whole units to two equal groups, the first with one member and the second with two equal members. Flattening
+  the weights to `[2, 1, 1]` delivers `[2, 0, 0]`, while splitting first among groups would deliver
+  `[1, 1, 0]`. Explain the existing whole-unit outcome alongside the weight and group rules when documenting
+  how nested groups behave.
+- **Default failure states.** A placement normally computes forwarding in each failed network. A
+  [separate replay question](reference/api.md#replay) uses an earlier installation. Consider returning both by
+  default when studies routinely need the comparison and can justify the extra computation and result rows.
+- **A narrower check for settled BGP.** [The history check](../ngraph/frontend/_bgp_history.py) looks for an
+  LSP installation that can affect its own inputs through losses. In a biconnected block it sums the full
+  offers of LSPs that could use a direction, subject to their entry and exit routers, even if they cannot
+  all load it simultaneously. A tighter directed bound that takes metrics and capacity into account could
+  prove more cases settle. Pursue it when a study needs a currently refused network and has a reproducible case.
+- **Python work under the interpreter lock.** The [placement worker rule](../ngraph/analysis/placement.py) already
+  keeps short per-demand native calls on one thread when all priorities use that path. Measure time waiting
+  for the lock in failure solving outside the native batch before changing the rule. Compare standard and
+  free-threaded CPython on the same case roster and worker counts. Time spent outside Core alone cannot establish
+  lock contention.
+- **Reuse of baseline routes.** Evaluate reuse of controlled equal-shortest-path programs once Core supports
+  capturing a baseline and pruning its routes. Check how priority turns affect reuse, when the baseline must be
+  scheduled and how much memory it retains. Compare single-worker and parallel placement on representative failures.
+- **Precision bounds beyond equal splits.** Find an inexpensive bound for supplied programs with repeated split
+  contexts and for weighted, controller-built or interacting lossy programs, without per-case propagation. Graph
+  counts alone cannot bound repeated contexts, as [the supplied DAG example](design/static-q/PROOFS.md) shows.
