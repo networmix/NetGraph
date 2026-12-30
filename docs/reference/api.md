@@ -253,9 +253,12 @@ at `("outputs", "reference_cost")`.
 A `max_delay` limit on a placement counts the units that arrive within a
 one-way delay. `study.delay_within(case)` gives the counts in the order of the
 demand groups. The required share refers to the offered traffic without the
-traffic that is excused because its own endpoint failed. If the count cannot
-be determined for a case that contributes to the verdict, `attach` raises
-`netlab_model.BoundRefused`.
+traffic that is excused because its own endpoint failed. Each reading's
+`within` is an integer for an exact count or a pair `(lower, upper)` when
+both proven bounds give the same verdict. A group meets the limit if the
+lower count meets the required share. It violates the limit if the upper
+count falls short. If the bounds straddle the threshold in a case that
+contributes to the verdict, `attach` raises `netlab_model.BoundRefused`.
 
 For the full histogram, request `Outputs(delay_distribution=True)` and read
 `study.output("delay_distribution", case)`. Every forwarding direction then

@@ -113,6 +113,10 @@ that does not apply has an `unavailable` reason. An empty cut is written as `[]`
   `delay_bounds`. Each measured case then has `delay_within` in the order of
   the limits, where `key` is the position of a limit in the list that the
   question states. The fields `within`, `delivered` and `offered` count units.
+  `within` is either an exact integer or two proven bounds, such as `[96, 97]`.
+  Both ends of the interval give the same verdict. A violation based on a
+  range gives the two shares of offered traffic that could have missed the
+  limit in increasing order in `value`, such as `["1/98", "1/49"]`.
   A case that does not count for the verdict can have the reason of a refusal
   instead.
 - [`--delay-distribution`](cli.md#delay-histograms) adds to each measured

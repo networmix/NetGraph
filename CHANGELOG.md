@@ -44,6 +44,7 @@ Placement and scale questions now cover BGP domains, and placement questions als
 
 - **Forwarding refusals** suggest values you can write in the model, including `admission: controlled` for `centralized_te` without tunnels and `shortest_paths` with optimized allocation.
 - **Placement and replay refusals** identify the question, study, case and active failure causes while keeping the diagnostic and its place in the model.
+- **Placement delay limits** give a proven range in `within` when the exact timely count is unavailable but both bounds yield the same verdict. A violation based on a range gives the corresponding shares in `value`.
 - **Traffic beside a controller's meshes**: `place_tunnels` placed LSPs as if traffic of older priorities outside the meshes took no capacity. A mesh now gets what that traffic leaves, as in a placement question.
 - **`place_tunnels` on overloaded links** could fail with "the placement of the controller's tunnels did not finish", although it only needed the paths. It no longer computes how demands share a full link.
 - **Tunnel controller**: `place_tunnels` keeps each computed path with the mesh and endpoints that asked for it, even when offers arrive out of priority order. Rerun `loss_over_time` questions if your controller passed offers to NetGraph out of priority order. NetLab's built-in controller receives offers in priority order from NetLab-Sim.

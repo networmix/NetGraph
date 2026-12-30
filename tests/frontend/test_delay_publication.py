@@ -280,17 +280,76 @@ def _split_after_cut(limit, path):
     return _ask_placement(_split_after_cut_document(limit), path)
 
 
-@pytest.mark.parametrize("second_refusal", [False, True])
 @pytest.mark.parametrize(
-    ("limit", "kind", "phrase"),
-    [
-        (4, "ambiguous", "1 and 2 units within 4 both fit"),
-        (5, "not-covered", "node 'M' holds [2 at delay 1, 1 at delay 3]"),
-    ],
+    ("percentile", "verdict"), [(95, "held"), (98, "ambiguous"), (99, "violated")]
 )
-def test_bound_refusal_is_case_data_and_located_by_attach(
-    limit, kind, phrase, second_refusal, tmp_path
-):
+def test_uncertain_delay_count_can_decide_bound(tmp_path, percentile, verdict):
+    doc = _split_after_cut_document(4)
+    doc["network"]["nodes"].update(X={}, Y={})
+    doc["network"]["links"]["xy"] = {
+        "ends": ["X", "Y"],
+        "capacity": 95,
+        "delay": 1,
+    }
+    doc["demands"]["always"] = {"source": "X", "destination": "Y", "rate": 95}
+    doc["questions"]["placed"].update(demands="**", delay_percentile=percentile)
+    model, request = _ask_placement(doc, tmp_path / "decidable.yaml")
+    result = frontend.run(request, workers=1, evidence=True)
+    if verdict == "ambiguous":
+        entry = result.studies[0].delay_within[1][0]
+        assert isinstance(entry, n.DelayRefusal)
+        assert entry.kind == "ambiguous" and "96 to 97" in entry.message
+        with pytest.raises(n.BoundRefused):
+            n.attach(model, request, result)
+        return
+    assert result.studies[0].delay_within == ((98,), ((96, 97),))
+    answer = n.attach(model, request, result)
+    assert answer.verdict == verdict
+    expected_violations = ((F(1, 98), F(1, 49)),) if verdict == "violated" else ()
+    assert tuple(item.value for item in answer.violating) == expected_violations
+    (reading,) = answer.studies[0].delay_within(1)
+    assert (reading.within, reading.delivered, reading.offered) == ((96, 97), 98, 98)
+    (saved,) = n.project_answers(model, [answer], versions=VERSIONS)["answers"]
+    assert n.unfold_case(saved, 0, 1)["delay_within"] == [
+        {"key": None, "within": [96, 97], "delivered": 98, "offered": 98}
+    ]
+    assert saved["violations"] == (
+        [
+            {
+                "case": 1,
+                "study": "cut",
+                "state": [],
+                "bound": "max_delay",
+                "value": ["1/98", "1/49"],
+                "limit": "1/100",
+            }
+        ]
+        if expected_violations
+        else []
+    )
+    saved_file = tmp_path / "decidable.answers.json"
+    main(
+        [
+            "run",
+            str(tmp_path / "decidable.yaml"),
+            "-r",
+            str(saved_file),
+            "--quiet",
+            "--workers",
+            "1",
+        ]
+    )
+    (reopened,) = n.read_answers(saved_file)["answers"]
+    assert (
+        n.unfold_case(reopened, 0, 1)["delay_within"]
+        == n.unfold_case(saved, 0, 1)["delay_within"]
+    )
+    assert reopened["violations"] == saved["violations"]
+
+
+@pytest.mark.parametrize("second_refusal", [False, True])
+def test_bound_refusal_is_case_data_and_located_by_attach(second_refusal, tmp_path):
+    limit, kind = 4, "ambiguous"
     doc = _split_after_cut_document(limit)
     doc["network"]["nodes"].update(X={}, Y={})
     doc["network"]["links"]["xy"] = {"ends": ["X", "Y"], "capacity": 10, "delay": 1}
@@ -308,13 +367,18 @@ def test_bound_refusal_is_case_data_and_located_by_attach(
         },
     }
     doc["questions"]["placed"]["max_delay"] = [{"demands": "group/*", "limit": limit}]
+    doc["questions"]["placed"]["delay_percentile"] = 50 if second_refusal else 70
     model, request = _ask_placement(doc, tmp_path / "stages.yaml")
     assert request.delay_bounds == (n.DemandBound(0, limit, (1, 2)),)
     result = frontend.run(request, workers=2, evidence=True)
     (raw,) = result.studies
     assert raw.delay_within[0] == ((6 if second_refusal else 5),)
     (entry,) = raw.delay_within[1]
-    assert (entry.kind, entry.demand) == (kind, 1) and phrase in entry.message
+    assert (entry.kind, entry.demand) == (kind, 1)
+    assert (
+        "proven group count is " + ("2 to 4" if second_refusal else "3 to 4")
+        in entry.message
+    )
     assert (
         "used links ['mc (C, M)' to 'C' (2 units), 'md (D, M)' to 'D' (1 units)]"
         in entry.message

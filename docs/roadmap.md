@@ -103,20 +103,11 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
   contains the router's own ASN. Start with [`_Settled`](../ngraph/frontend/_refused_routes.py), which finds the
   route for one state, when a study using `allowas_in` needs that explanation after failures. Publishing it would
   require a per-case record in NetLab-Model and a corresponding reading from NetLab-Sim at each requested time.
-- **Delay verdicts with an uncertain count.** A bound can be refused even when every feasible reading gives the
-  same verdict. If 95 units arrive within 4 ms and one or two of the other three are within the bound, 96 or 97 of
-  98 are within it and either count meets 95%. [`_project_delay`](../ngraph/analysis/delays.py) returns two
-  feasible witnesses for `ambiguous`. In the example recorded in 0.28.0 they are 1 and 2, while the feasible
-  counts run from 0 to 3. Agree a result contract with NetLab-Model for proven group bounds `L ≤ within ≤ U`.
-  The bound holds if `L` meets the required share and is violated if `U` falls below it. A threshold between
-  them still needs a refusal.
-- **Exact delay counts beyond the current projection.** Two units arrive at a merge at 1 ms and one at 3 ms in the
-  [merge-and-split example](../tests/analysis/test_delay_distribution.py).
-  The two units taking the 2 ms exit are always within 5 ms, and the unit taking the 5 ms exit is always outside.
-  The bound currently reports `not-covered`. The projection passes classes through parallel directions that
-  carry the whole input, share a next node and add equal delay. Extend that rule where every unit entering the
-  split is delivered with the same added delay. For other splits, prove the count despite hidden pairings or
-  downstream loss before replacing a refusal. Agree any new count guarantees with NetLab-Model.
+- **Tighter delay counts after branches rejoin.** [The count bounds](../ngraph/analysis/delays.py)
+  sum independently proven contributions at a merge. If five timely and five late units split between two
+  equal-delay branches carrying five each, then rejoin without loss, each branch can independently carry
+  zero to five timely units. Exactly five arrive in time across both branches. Preserve that joint constraint
+  when it decides a limit that the separate bounds leave ambiguous.
 - **Unexercised input and forwarding errors.** When touching validation, exercise each reachable refusal in the
   affected area and preserve its authored place. Remove a branch only after proving it is unreachable.
 - **An agent skill for `ngraph run` and the Python API.** The [question examples](reference/questions.md) cover

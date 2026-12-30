@@ -39,7 +39,12 @@ from ngraph._errors import (
     _SubQuantumCapacityError,
 )
 from ngraph.analysis.cases import Case, Elements
-from ngraph.analysis.delays import _INSTALLED_DELAY_REASON, _DelayGroups
+from ngraph.analysis.delays import (
+    _INSTALLED_DELAY_REASON,
+    _DelayGroups,
+    _DelayRefusal,
+    _GroupReading,
+)
 from ngraph.analysis.demands import _leaf_expansions
 from ngraph.analysis.flow_results import Unavailable
 from ngraph.analysis.placement import _CaseOffers, _excused_leaves, _forecast, _place
@@ -697,6 +702,36 @@ def _reference_costs(roster):
     return tuple(costs)
 
 
+def _delay_readings(
+    request: Request, row: tuple[_GroupReading, ...], offered
+) -> tuple[int | tuple[int, int] | DelayRefusal, ...]:
+    percentile = request.delay_percentile
+    assert percentile is not None
+    readings = []
+    for bound, value in zip(request.delay_bounds, row, strict=True):
+        if isinstance(value, int):
+            readings.append(value)
+            continue
+        demand, reading = value
+        if isinstance(reading, _DelayRefusal):
+            readings.append(DelayRefusal(reading.kind, demand, reading.detail))
+            continue
+        total = sum(int(offered[pos]) for pos in bound.positions)
+        lower, upper = reading.lower, reading.upper
+        required = percentile * total
+        if lower * 100 >= required or upper * 100 < required:
+            readings.append((lower, upper))
+        else:
+            readings.append(
+                DelayRefusal(
+                    "ambiguous",
+                    demand,
+                    f"{reading.detail}; proven group count is {lower} to {upper} within {bound.limit}",
+                )
+            )
+    return tuple(readings)
+
+
 def placement_result(
     request, bound, query, outputs, workers, *, evidence=False, selected=None
 ):
@@ -766,23 +801,6 @@ def placement_result(
                         delay_within.append(None)
                     continue
                 assert result is not None
-                if request.delay_bounds:
-                    if source is not None:
-                        delay_within.append(replay_delay)
-                    else:
-                        assert result._delay_within is not None
-                        row = result._delay_within[local]
-                        assert row is not None
-                        delay_within.append(
-                            tuple(
-                                value
-                                if isinstance(value, int)
-                                else DelayRefusal(
-                                    value[1].kind, value[0], value[1].detail
-                                )
-                                for value in row
-                            )
-                        )
                 caps = _capacity_grid(bound, delivery.case)
                 assert case_loads is not None
                 fullest.append(reader.find(caps, case_loads))
@@ -826,6 +844,14 @@ def placement_result(
                         values = reference, arrived, lost - path, path, 0
                     leaf_values[:, i, leaf_positions[pos]] = values
                     totals[:, i, pos[0]] += values
+                if request.delay_bounds:
+                    if source is not None:
+                        delay_within.append(replay_delay)
+                    else:
+                        assert result._delay_within is not None
+                        row = result._delay_within[local]
+                        assert row is not None
+                        delay_within.append(_delay_readings(request, row, totals[0, i]))
                 if case_evidence is not None or selected is not None:
                     scope_totals = tuple(
                         tuple(

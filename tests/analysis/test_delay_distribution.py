@@ -1,6 +1,8 @@
 """Path-delay readings use delivery on the case that actually ran."""
 
 from fractions import Fraction as F
+from itertools import permutations
+from random import Random
 from types import SimpleNamespace
 
 import numpy as np
@@ -241,24 +243,23 @@ def test_equal_parallel_directions_preserve_delay_classes(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("options", "kind", "stop"),
+    ("options", "bounds", "kind", "stop"),
     [
-        ({"last_capacity": 4}, "not-covered", "M"),
-        ({"last_delay": 7}, "ambiguous", "M"),
-        ({"distinct": True}, "ambiguous", "M"),
-        ({"downstream": True}, "not-covered", "U"),
+        ({"last_capacity": 4}, (4, 5), "not-covered", "M"),
+        ({"last_delay": 7}, (0, 5), "ambiguous", "M"),
+        ({"distinct": True}, (0, 5), "ambiguous", "M"),
+        ({"downstream": True}, (4, 5), "not-covered", "U"),
     ],
     ids=("loss-at-merge", "different-delays", "different-next-nodes", "later-loss"),
 )
 def test_parallel_directions_stop_when_classes_cannot_be_followed(
-    options, kind, stop, monkeypatch
+    options, bounds, kind, stop, monkeypatch
 ):
     p = _parallel_after_merge(**options)
     (count,) = _read_bounds(p, (7,), monkeypatch)
-    assert isinstance(count, delays._DelayRefusal)
-    assert count.kind == kind and count.detail.startswith(f"node {stop!r} holds")
-    if kind == "ambiguous":
-        assert count.detail.endswith("0 and 5 units within 7 both fit")
+    assert isinstance(count, delays._DelayRange)
+    assert (count.lower, count.upper) == bounds
+    assert count.detail.startswith(f"node {stop!r} holds")
     with pytest.raises(ng.InputError) as found:
         _bins(p)
     assert found.value.reason.startswith(
@@ -270,22 +271,92 @@ def test_parallel_directions_stop_when_classes_cannot_be_followed(
 
 @pytest.mark.parametrize(
     ("limit", "expected"),
-    [(2, 0), (4, "ambiguous"), (5, "not-covered"), (8, 3)],
+    [(2, 0), (4, (1, 2)), (5, 2), (8, 3)],
 )
 def test_bound_returns_count_or_reason_without_building_histograms(
     monkeypatch, limit, expected
 ):
     (value,) = _read_bounds(_stages(5), (limit,), monkeypatch)
-    if isinstance(expected, str):
-        assert isinstance(value, delays._DelayRefusal)
-        assert value.kind == expected
+    if isinstance(expected, tuple):
+        assert isinstance(value, delays._DelayRange)
+        assert (value.lower, value.upper) == expected
         assert value.detail.startswith("node 'M'")
-        if limit == 4:
-            assert value.detail.endswith("1 and 2 units within 4 both fit")
-        else:
-            assert "both fit" not in value.detail
     else:
         assert value == expected
+
+
+def _feasible_delays(order, outgoing, target, injected):
+    """Enumerate assignments to labelled link slots and drop the unused slots."""
+    at = [[] for _ in order]
+    for node, units in injected.items():
+        at[node] = [F(0)] * units
+
+    def assign(node):
+        if node == target:
+            yield tuple(sorted(at[node]))
+            return
+        arcs = outgoing.get(node, ())
+        for arrivals in set(permutations(at[node])):
+            offset = 0
+            for arc in arcs:
+                at[arc.end].extend(
+                    delay + arc.delay for delay in arrivals[offset : offset + arc.units]
+                )
+                offset += arc.units
+            yield from assign(node + 1)
+            for arc in reversed(arcs):
+                del at[arc.end][-arc.units :]
+
+    return set(assign(0))
+
+
+def test_delay_bounds_enclose_full_enumeration():
+    rng = Random(7801)
+    order = range(7)
+    diamonds = ((1, 2), (3,), (3,), (4, 5), (6,), (6,))
+    uncertain = loss = 0
+    for trial in range(90):
+        # Two diamonds in series. Two units traverse different branches all
+        # the way so every graph includes a merge after each split.
+        ends = [list(destinations) for destinations in diamonds]
+        shipped = [[1] * len(destinations) for destinations in ends]
+        for start, end in ((0, 3), (1, 4), (2, 5), (3, 6)):
+            if rng.randrange(2):
+                ends[start].append(end)
+                shipped[start].append(0)
+        injected = {0: 2}
+        delivered = 2
+        for _ in range(rng.randrange(1, 4)):
+            node = 0 if trial % 2 else rng.choice((0, 1, 3))
+            injected[node] = injected.get(node, 0) + 1
+            while node != 6 and rng.randrange(5):
+                branch = rng.randrange(len(ends[node]))
+                shipped[node][branch] += 1
+                node = ends[node][branch]
+            delivered += node == 6
+        loss += sum(injected.values()) > delivered
+        outgoing = {
+            node: [
+                delays._Arc(branch, end, F(rng.randrange(9), 2), units)
+                for branch, (end, units) in enumerate(
+                    zip(destinations, shipped[node], strict=True)
+                )
+                if units
+            ]
+            for node, destinations in enumerate(ends)
+        }
+        feasible = _feasible_delays(order, outgoing, 6, injected)
+        assert feasible and all(len(row) == delivered for row in feasible)
+        for limit in (F(i, 2) for i in range(-1, 34)):
+            counts = {sum(delay <= limit for delay in row) for row in feasible}
+            uncertain += len(counts) > 1
+            bounds = delays._within_bounds(
+                order, outgoing, {6}, injected, delivered, limit
+            )
+            assert bounds is not None
+            lo, hi = bounds
+            assert 0 <= lo <= min(counts) <= max(counts) <= hi <= delivered
+    assert uncertain > 0 and loss > 0
 
 
 def test_two_sources_cannot_witness_ambiguous_delivery():
@@ -742,10 +813,10 @@ def test_side_check_requires_every_delivering_source_to_be_on_one_side(monkeypat
         p, (2, 3, 8, 9, 19, 20), monkeypatch
     )
     assert (low, at_last, between, all_within) == (0, 4, 4, 6)
-    for refusal in (at_first, before_last):
-        assert isinstance(refusal, delays._DelayRefusal)
-        assert refusal.kind == "not-covered"
-        assert refusal.detail.startswith("node 'M'")
+    for reading, expected in ((at_first, (0, 2)), (before_last, (2, 4))):
+        assert isinstance(reading, delays._DelayRange)
+        assert (reading.lower, reading.upper) == expected
+        assert reading.detail.startswith("node 'M'")
 
 
 def test_a_continuation_that_stops_again_is_not_a_witness():

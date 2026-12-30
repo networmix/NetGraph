@@ -14,6 +14,7 @@ from ngraph._errors import _PlacementCostRefusal, _PlacementDelayRefusal
 from ngraph.analysis.delays import (
     _INSTALLED_DELAY_REASON,
     _DelayGroups,
+    _DelayRange,
     _DelayRefusal,
     _GroupReading,
     _project_delay,
@@ -612,7 +613,9 @@ def _publish(
                     leaf.demand, ()
                 ):
                     count = groups[group]
-                    if not isinstance(count, int):
+                    if not isinstance(count, int) and isinstance(
+                        count[1], _DelayRefusal
+                    ):
                         continue
                     histogram = cells.get("delay_distribution")
                     if histogram is not None:
@@ -626,9 +629,33 @@ def _publish(
                         within = read_delay(topology, leaf, draw, bound=limit)
                     if isinstance(within, _DelayRefusal):
                         groups[group] = (demand, within)
+                    elif isinstance(count, int):
+                        if isinstance(within, _DelayRange):
+                            groups[group] = (
+                                demand,
+                                _DelayRange(
+                                    count + within.lower,
+                                    count + within.upper,
+                                    within.detail,
+                                ),
+                            )
+                        else:
+                            assert isinstance(within, int)
+                            groups[group] = count + within
                     else:
-                        assert isinstance(within, int)
-                        groups[group] = count + within
+                        first, reading = count
+                        assert isinstance(reading, _DelayRange)
+                        if isinstance(within, _DelayRange):
+                            lo, hi = within.lower, within.upper
+                        else:
+                            assert isinstance(within, int)
+                            lo = hi = within
+                        groups[group] = (
+                            first,
+                            _DelayRange(
+                                reading.lower + lo, reading.upper + hi, reading.detail
+                            ),
+                        )
             if calls is not None and call_drops is not None and call_flags is not None:
                 calls[:, i, j] = (
                     result.delivered,

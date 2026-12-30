@@ -1,4 +1,4 @@
-"""Exact delay projections from one leaf's final placement records."""
+"""Delay projections from one leaf's final placement records."""
 
 from __future__ import annotations
 
@@ -34,7 +34,14 @@ class _DelayRefusal:
     detail: str
 
 
-_GroupReading = int | tuple[int, _DelayRefusal]
+@dataclass(frozen=True)
+class _DelayRange:
+    lower: int
+    upper: int
+    detail: str
+
+
+_GroupReading = int | tuple[int, _DelayRange | _DelayRefusal]
 
 
 class _DelayGroups:
@@ -213,6 +220,66 @@ def _witness(stop: _Stop, order, outgoing, targets, injected, delivered):
     return pair if pair[0] != pair[1] else None
 
 
+def _within_bounds(
+    order, outgoing, targets, injected, delivered: int, bound: int | Fraction
+) -> tuple[int, int] | None:
+    """Enclose the timely count of every assignment of units to carried paths."""
+    incoming: dict[int, dict[tuple[int, Fraction], int]] = {}
+    totals = dict(injected)
+    prefixes = dict.fromkeys(injected, (_ZERO, _ZERO))
+    for node in order:
+        arcs = outgoing.get(node, ())
+        if sum(arc.units for arc in arcs) > totals.get(node, 0):
+            return None
+        for arc in arcs:
+            totals[arc.end] = totals.get(arc.end, 0) + arc.units
+            links = incoming.setdefault(arc.end, {})
+            path = node, arc.delay
+            links[path] = links.get(path, 0) + arc.units
+            fast, slow = prefixes[node]
+            fast, slow = fast + arc.delay, slow + arc.delay
+            lo, hi = prefixes.get(arc.end, (fast, slow))
+            prefixes[arc.end] = min(lo, fast), max(hi, slow)
+    if sum(totals.get(node, 0) for node in targets) != delivered:
+        return None
+    if bound < 0:
+        return 0, 0
+
+    # Work backwards to find the deadlines that affect the answer. A prefix
+    # counts at its successor if it meets the deadline minus the link delay.
+    needed = {node: {bound} for node in targets if node in totals}
+    counts: dict[tuple[int, int | Fraction], tuple[int, int]] = {}
+    for node in reversed(order):
+        for limit in needed.get(node, ()):
+            fast, slow = prefixes[node]
+            # Deadlines outside the possible prefix span need no propagation.
+            if limit < fast or limit >= slow:
+                exact = totals[node] if limit >= slow else 0
+                counts[node, limit] = exact, exact
+                continue
+            for start, delay in incoming.get(node, {}):
+                needed.setdefault(start, set()).add(limit - delay)
+
+    for node in order:
+        for limit in needed.get(node, ()):
+            if (node, limit) in counts:
+                continue
+            lower = upper = injected.get(node, 0)
+            for (start, delay), units in incoming.get(node, {}).items():
+                lo, hi = counts[start, limit - delay]
+                # The remaining slots include other links and all losses at
+                # this node, regardless of which delay classes fill them.
+                lower += max(0, lo - (totals[start] - units))
+                upper += min(hi, units)
+            # At a merge the contributions can be correlated. Their sum
+            # still encloses every assignment, but need not be attainable.
+            counts[node, limit] = lower, upper
+    return (
+        sum(counts.get((node, bound), (0, 0))[0] for node in targets),
+        sum(counts.get((node, bound), (0, 0))[1] for node in targets),
+    )
+
+
 def _within(bins: _Bins, bound: int | Fraction) -> int:
     return sum(units for delay, units in bins.items() if delay <= bound)
 
@@ -231,8 +298,8 @@ def _project_delay(
     draw: _Draw,
     *,
     bound: int | Fraction | None = None,
-) -> DeliveredByPathDelay | int | _DelayRefusal:
-    """Read final delivery in one leaf. A bound returns only a count or refusal."""
+) -> DeliveredByPathDelay | int | _DelayRange | _DelayRefusal:
+    """Read final delivery in one leaf, with count bounds for a single limit."""
     routing = draw.demand.config.routing
     result = cast("_Described", draw.delivery)
     if (bins := _entry_bins(topology, column, draw)) is not None:
@@ -299,21 +366,27 @@ def _project_delay(
             "not-covered", "carried units do not account for final delivery"
         )
 
+    if bound is not None:
+        counts = _within_bounds(
+            order, outgoing, targets, injected, result.delivered, bound
+        )
+        if counts is None:
+            return _DelayRefusal(
+                "not-covered", "carried units do not account for final delivery"
+            )
+        lower, upper = counts
+        if lower == upper:
+            return lower
+        return _DelayRange(lower, upper, walk.explain(topology))
+
     detail = walk.explain(topology)
     pair = _witness(walk, order, outgoing, targets, injected, result.delivered)
     if pair is not None:
-        if bound is None:
-            choices = [
-                "(" + ", ".join(f"({d}, {n})" for d, n in sorted(bins.items())) + ")"
-                for bins in pair
-            ]
-            return _DelayRefusal(
-                "ambiguous", f"{detail}; {choices[0]} and {choices[1]} both fit"
-            )
-        counts = sorted(_within(bins, bound) for bins in pair)
-        if counts[0] != counts[1]:
-            return _DelayRefusal(
-                "ambiguous",
-                f"{detail}; {counts[0]} and {counts[1]} units within {bound} both fit",
-            )
+        choices = [
+            "(" + ", ".join(f"({d}, {n})" for d, n in sorted(bins.items())) + ")"
+            for bins in pair
+        ]
+        return _DelayRefusal(
+            "ambiguous", f"{detail}; {choices[0]} and {choices[1]} both fit"
+        )
     return _DelayRefusal("not-covered", detail)
