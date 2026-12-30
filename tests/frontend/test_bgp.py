@@ -11,7 +11,8 @@ from netlab_sim.bgp import tunnel_pairs
 import ngraph as ng
 from ngraph import frontend
 from ngraph.frontend import _bgp
-from ngraph.frontend._bgp_history import _Blocks
+from ngraph.frontend._bgp_history import Part
+from ngraph.model.demand import CentralizedTE, Mesh
 
 
 def _planes(igp="shortest_paths", meshes=True):
@@ -841,34 +842,128 @@ def test_opposite_demands_over_two_planes_do_not_share_a_direction(rate, status)
     assert [_settled(_result(model), 0)] == list(_runs(model))
 
 
+def _part(rng):
+    """The number of routers and the links of a connected part of an AS."""
+    size = rng.randint(2, 6)
+    ends = [(rng.randrange(i), i) for i in range(1, size)]
+    ends += [tuple(rng.sample(range(size), 2)) for _ in range(rng.randint(0, 5))]
+    layout = tuple(
+        (a, b, *rng.choices((1, 1, 2, 5), k=2), *rng.choices((4, 9, 20), k=2))
+        for a, b in ends
+    )
+    return size, layout
+
+
 def test_paths_between_two_routers_use_only_the_directions_of_their_blocks():
     rng = random.Random(3)
     for _ in range(200):
-        nodes = rng.sample(range(50), rng.randint(2, 6))
-        links = [(nodes[rng.randrange(i)], nodes[i]) for i in range(1, len(nodes))]
-        links += [tuple(rng.sample(nodes, 2)) for _ in range(rng.randint(0, 4))]
-        blocks = _Blocks(links)
-        steps = links + [(b, a) for a, b in links]
+        size, layout = _part(rng)
+        # No direction has room, so an LSP can be on any path.
+        full = tuple((*link[:4], 1, 1) for link in layout)
+        part = Part(_bgp._igp, size, full)
+        steps = [(a, b) for x, y, *_ in full for a, b in ((x, y), (y, x))]
 
-        def walk(path, tail, used, steps=steps):
+        def walk(path, tail, found, steps=steps):
             if path[-1] == tail:
-                used.update(itertools.pairwise(path))
+                found.update(itertools.pairwise(path))
                 return
             for a, b in steps:
                 if a == path[-1] and b not in path:
-                    walk([*path, b], tail, used)
+                    walk([*path, b], tail, found)
 
-        for head, tail in itertools.permutations(nodes, 2):
-            used = set()
-            walk([head], tail, used)
-            crossed = {block: ends for block, *ends in blocks.crossed(head, tail)}
-            allowed = set()
-            for a, b in steps:
-                enter, leave = crossed.get(blocks.of(a, b), (b, a))
-                if b != enter and a != leave:
-                    allowed.add((a, b))
-            assert used <= allowed
-            assert {frozenset(e) for e in used} == {frozenset(e) for e in allowed}
+        for head, tail in itertools.permutations(range(size), 2):
+            found = set()
+            walk([head], tail, found)
+            pair = {(head, tail): 2}
+            _, closed, used = part.fill([0] * len(steps), pair)
+            allowed = {steps[i] for i in used[0].nonzero()[0]}
+            assert found <= allowed
+            assert {frozenset(e) for e in found} == {frozenset(e) for e in allowed}
+            assert closed.tolist() == used[0].tolist()
+
+
+def test_lsps_keep_to_the_directions_that_the_most_traffic_leaves_them():
+    """This must hold for any part of the traffic, and for any LSPs laid before."""
+    rng = random.Random(4)
+    seen = {"open": 0, "detour": 0, "any path": 0}
+    for _ in range(300):
+        size, layout = _part(rng)
+        part = Part(_bgp._igp, size, layout)
+        ends = list(itertools.permutations(range(size), 2))
+        ends = rng.sample(ends, min(len(ends), rng.randint(1, 6)))
+        units = [rng.randint(1, 9) for _ in ends]
+        older = [rng.choice((0, 0, 3)) for _ in part.edges]
+        pairs = dict(zip(ends, units, strict=True))
+        most, closed, used = part.fill(older, pairs)
+        assert most.tolist() == [
+            sum(n for n, row in zip(units, used, strict=True) if row[i])
+            for i in range(len(older))
+        ]
+        meshes = {
+            name: (Mesh(name, count, CentralizedTE("optimized"), admission="none"), 1)
+            for name, count in (("one", 1), ("three", 3))
+        }
+        for mesh, _ in itertools.product(meshes, range(4)):
+            offers = [rng.randint(0, n) for n in units]
+            loads = tuple(
+                ((i // 2, layout[i // 2][i % 2]), ((0, rng.randint(1, n)),))
+                for i, n in enumerate(older)
+                if n
+            )
+            groups = _bgp._controller(
+                None,
+                meshes,
+                size,
+                layout,
+                tuple((mesh, *pair, n) for pair, n in zip(ends, offers, strict=True)),
+                loads,
+            )
+            for paths, (head, _), allowed in zip(groups, ends, used, strict=True):
+                for path in paths:
+                    node = head
+                    for link in path:
+                        a, b, *_ = layout[link]
+                        assert allowed[2 * link + (node == b)]
+                        node = b if node == a else a
+        everywhere = part.fill([99] * len(older), pairs)[2]
+        seen["open"] += not closed.any()
+        seen["detour"] += bool(closed.any() and (used < everywhere).any())
+        seen["any path"] += bool((used == everywhere).all())
+    assert min(seen.values()) > 20, seen
+
+
+def test_a_ring_with_room_for_the_direct_paths_loses_nothing():
+    # Every direction of a ring could carry both demands, which is more than it
+    # holds. But the direct paths have room for them, so no LSP takes the way around.
+    links = [
+        (f"{name}{ends}", name + ends[0], name + ends[1], 10, metric)
+        for name in "pq"
+        for ends, metric in (("ab", 1), ("cb", 1), ("ac", 5))
+    ]
+    links += [
+        ("X-in", "X", "pa", 60, 1),
+        ("U-pq", "pb", "qa", 60, 1),
+        ("Y2-out", "qb", "Y2", 60, 1),
+        ("Y-in", "Y", "qc", 60, 1),
+        ("V-qp", "qb", "pc", 60, 1),
+        ("X2-out", "pb", "X2", 60, 1),
+    ]
+    doc = _network(
+        {a + b: n for a, n in (("p", 10), ("q", 20)) for b in "abc"}
+        | {"X": 901, "X2": 902, "Y": 903, "Y2": 904},
+        links,
+        [("u", "X", "Y2", 6, 0), ("v", "Y", "X2", 6, 0)],
+        [("m", ["u", "v"], 2)],
+    )
+    doc["questions"]["timed"] = {
+        "type": "loss_over_time",
+        "demands": "**",
+        "horizon": 120000,
+    }
+    model = nm.build_model(doc)
+    study = _result(model)
+    assert study.delivered.tolist() == [[6, 6]]
+    assert [_settled(study, 0)] == list(_runs(model))
 
 
 _EVENTS = {

@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 from fractions import Fraction
-from functools import lru_cache
+from functools import lru_cache, partial
 from heapq import heappop, heappush
 
 from netlab_model import ForwardingFailure
@@ -19,7 +19,7 @@ from ngraph.analysis.placement_values import _Draw, _Evaluation
 from ngraph.analysis.states import not_settled
 from ngraph.analysis.topology import _ColumnInput
 from ngraph.analysis.units import UnitsSettings
-from ngraph.frontend._bgp_history import parts_with_a_way_back
+from ngraph.frontend._bgp_history import Part, parts_with_a_way_back
 from ngraph.frontend._bgp_sharing import Row, Sharing, SharingDidNotSettle
 from ngraph.frontend._controller import _ControllerFailure, _paths, _programs
 from ngraph.frontend._placement_cases import ControllerBatch
@@ -506,6 +506,7 @@ class Wiring:
             for n in (a, b)
         }
         self.igp = lru_cache(256)(_igp)
+        self.part = lru_cache(64)(partial(Part, self.igp))
 
 
 class Bgp(Wiring):

@@ -185,12 +185,6 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
 - **Default failure states.** A placement normally computes forwarding in each failed network. A
   [separate replay question](reference/api.md#replay) uses an earlier installation. Consider returning both by
   default when studies routinely need the comparison and can justify the extra computation and result rows.
-- **A narrower check for settled BGP.** [`parts_with_a_way_back`](../ngraph/frontend/_bgp_history.py) looks for an
-  LSP installation that can affect its own inputs through losses, as when demands cross two ASes with meshes
-  in opposite order and each can cause loss in the other. In regions with rings, many loop-free paths can
-  join the same entry and exit routers. The check sums the full offers of LSPs that could use a direction
-  even if they cannot all load it at once. Try bounding their joint load from metrics and residual capacity
-  when a study needs a currently refused network and has a reproducible case.
 - **Python work under the interpreter lock.** [`_placement_workers`](../ngraph/analysis/placement.py) already
   keeps short per-demand native calls on one thread when all priorities use that path. On a 96-pod DC-BB
   model with eight workers, measure time waiting for the lock in failure solving outside the native batch.

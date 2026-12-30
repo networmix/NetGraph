@@ -423,6 +423,14 @@ has several parts that only other ASes join, the message also names a router of
 the part. The other cases have their results, but a question whose limit needs
 the failed case has no verdict.
 
+The check asks whether a full link can lose traffic on such a way, whatever was
+laid before. For each direction it adds up what all LSPs that can come to use it
+may carry. An LSP takes a path of more metric only if each cheaper path has a
+direction that can be full by this count. So two regions with rings and demands
+both ways have an answer as long as the LSPs of least metric fit. Each of several
+parallel links is counted as if all LSPs over them were on that one, so a case can
+be left open although only one outcome is possible.
+
 A case also fails if the routers of one AS send traffic round in a loop, which
 they can do if their `allowas_in` differs. The message names these routers. A
 time question gives the loss.
